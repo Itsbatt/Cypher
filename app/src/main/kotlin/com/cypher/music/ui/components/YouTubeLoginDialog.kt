@@ -61,29 +61,84 @@ fun YouTubeLoginDialog(
     onLoginSuccess: () -> Unit
 ) {
     var isLoading by remember { mutableStateOf(true) }
-    var currentUrl by remember { mutableStateOf("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=es") }
+    var currentUrl by remember { mutableStateOf(YouTubeAccountManager.YOUTUBE_MUSIC_LOGIN_URL) }
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var isSessionDetected by remember { mutableStateOf(false) }
     var currentDisplayUrl by remember { mutableStateOf("") }
+    var completionTriggered by remember { mutableStateOf(false) }
+    var bouncedToYouTube by remember { mutableStateOf(false) }
 
-    fun checkAndSaveSession(force: Boolean = false): Boolean {
+    fun checkAndSaveSession(authUser: String = "0", pageId: String? = null): Boolean {
         val allCookies = YouTubeAccountManager.collectAllYouTubeCookies()
-        val sapisid = YouTubeAccountManager.extractCookieValue(allCookies, "SAPISID")
-            ?: YouTubeAccountManager.extractCookieValue(allCookies, "__Secure-3PAPISID")
-            ?: YouTubeAccountManager.extractCookieValue(allCookies, "__Secure-1PAPISID")
-
-        val hasYouTubeAuth = !sapisid.isNullOrBlank() && (
-            allCookies.contains("LOGIN_INFO") || 
-            currentDisplayUrl.contains("music.youtube.com") ||
-            force
-        )
-
-        if (hasYouTubeAuth) {
+        if (YouTubeAccountManager.hasValidYouTubeCookies(allCookies)) {
             isSessionDetected = true
-            accountManager.saveCookies(allCookies)
+            accountManager.saveCookies(
+                rawCookie = allCookies,
+                authUser = authUser,
+                pageId = pageId
+            )
             return true
         }
         return false
+    }
+
+    fun completeWithWebContext(view: WebView?) {
+        if (completionTriggered) return
+        if (view == null) {
+            if (checkAndSaveSession()) {
+                completionTriggered = true
+                onLoginSuccess()
+            }
+            return
+        }
+        val script = """
+            (function() {
+                try {
+                    var c = window.ytcfg;
+                    if (!c || typeof c.get !== 'function') return '';
+                    return JSON.stringify({
+                        loggedIn: !!c.get('LOGGED_IN'),
+                        authUser: String(c.get('SESSION_INDEX') || '0'),
+                        pageId: String(c.get('DELEGATED_SESSION_ID') || '')
+                    });
+                } catch (e) {
+                    return '';
+                }
+            })();
+        """.trimIndent()
+
+        view.evaluateJavascript(script) { rawResult ->
+            if (completionTriggered) return@evaluateJavascript
+            var authUser = "0"
+            var pageId: String? = null
+            var explicitlyLoggedOut = false
+            try {
+                val unquoted = rawResult?.trim()?.removeSurrounding("\"")
+                    ?.replace("\\\"", "\"")
+                    ?.replace("\\\\", "\\")
+                if (!unquoted.isNullOrBlank() && unquoted.startsWith("{")) {
+                    val obj = org.json.JSONObject(unquoted)
+                    if (obj.has("loggedIn") && !obj.optBoolean("loggedIn", true)) {
+                        explicitlyLoggedOut = true
+                    }
+                    authUser = obj.optString("authUser", "0").ifBlank { "0" }
+                    pageId = obj.optString("pageId", "").takeIf { it.isNotBlank() }
+                }
+            } catch (_: Exception) {
+                // Ignore JS parse errors and rely on cookie check
+            }
+
+            val ytCookies = YouTubeAccountManager.collectAllYouTubeCookies()
+            val hasLoginInfo = !YouTubeAccountManager.extractCookieValue(ytCookies, "LOGIN_INFO").isNullOrBlank()
+            if (explicitlyLoggedOut && !hasLoginInfo) {
+                return@evaluateJavascript
+            }
+
+            if (checkAndSaveSession(authUser = authUser, pageId = pageId)) {
+                completionTriggered = true
+                onLoginSuccess()
+            }
+        }
     }
 
     Dialog(
@@ -197,38 +252,56 @@ fun YouTubeLoginDialog(
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                         super.onPageStarted(view, url, favicon)
                                         isLoading = true
-                                        currentDisplayUrl = url ?: ""
+                                        currentDisplayUrl = view?.url ?: url ?: ""
                                     }
 
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         super.onPageFinished(view, url)
                                         isLoading = false
-                                        val checkUrl = url ?: ""
-                                        currentDisplayUrl = checkUrl
+                                        val activeUrl = view?.url ?: url ?: ""
+                                        currentDisplayUrl = activeUrl
 
-                                        // Only auto-trigger completion when reaching YouTube Music domain
-                                        if (checkUrl.contains("music.youtube.com")) {
-                                            val ok = checkAndSaveSession(force = false)
-                                            if (ok) {
-                                                // Give a moment for passive cookies to settle, then notify
-                                                view?.postDelayed({
-                                                    if (checkAndSaveSession(force = true)) {
-                                                        onLoginSuccess()
-                                                    }
-                                                }, 1800)
+                                        // If Google completed account login on MyAccount instead of continuing
+                                        // to YouTube, bounce through YouTube's sign-in cookie exchange once.
+                                        if (YouTubeAccountManager.isGoogleAccountLandingUrl(activeUrl) && !bouncedToYouTube) {
+                                            bouncedToYouTube = true
+                                            view?.loadUrl(YouTubeAccountManager.YOUTUBE_SIGNIN_BOUNCE_URL)
+                                            return
+                                        }
+
+                                        // Strict host check: never trigger on `accounts.google.com` or `gds.google.com`
+                                        // even when their query string contains `continue=...music.youtube.com`.
+                                        if (YouTubeAccountManager.isYouTubeMusicUrl(activeUrl)) {
+                                            val ytCookies = YouTubeAccountManager.collectAllYouTubeCookies()
+                                            if (YouTubeAccountManager.hasValidYouTubeCookies(ytCookies)) {
+                                                isSessionDetected = true
+                                                if (!completionTriggered) {
+                                                    // Let passive Set-Cookie headers & ytcfg settle before closing
+                                                    view?.postDelayed({
+                                                        if (!completionTriggered && YouTubeAccountManager.isYouTubeMusicUrl(view.url)) {
+                                                            completeWithWebContext(view)
+                                                        }
+                                                    }, 1500)
+                                                }
+                                            } else if (!bouncedToYouTube) {
+                                                val googleCookies = try {
+                                                    CookieManager.getInstance().getCookie("https://accounts.google.com")
+                                                } catch (_: Exception) {
+                                                    null
+                                                }
+                                                if (!YouTubeAccountManager.extractSapisid(googleCookies).isNullOrBlank()) {
+                                                    bouncedToYouTube = true
+                                                    view?.loadUrl(YouTubeAccountManager.YOUTUBE_SIGNIN_BOUNCE_URL)
+                                                }
                                             }
                                         }
                                     }
 
-                                    // Keep the login surface restricted to Google/YouTube hosts: a
-                                    // redirect to any other site must not be loaded inside the session.
+                                    // Keep the login surface restricted to HTTP(S) Google/YouTube hosts and block
+                                    // `intent://` or third-party redirects from breaking the WebView session.
                                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                        val host = request?.url?.host?.lowercase() ?: return false
-                                        val allowed = host == "google.com" || host.endsWith(".google.com") ||
-                                            host == "youtube.com" || host.endsWith(".youtube.com") ||
-                                            host.endsWith(".gstatic.com") ||
-                                            host.endsWith(".googleusercontent.com")
-                                        return !allowed
+                                        val reqUrl = request?.url ?: return false
+                                        return !YouTubeAccountManager.isAllowedLoginNavigation(reqUrl.scheme, reqUrl.host)
                                     }
                                 }
 
@@ -258,21 +331,23 @@ fun YouTubeLoginDialog(
                     Button(
                         onClick = {
                             val web = webViewInstance
-                            val cur = currentDisplayUrl
-                            if (!cur.contains("music.youtube.com") && web != null) {
-                                // If user is finished on Google but not redirected yet, navigate to music.youtube.com
-                                web.loadUrl("https://music.youtube.com/")
+                            val cur = web?.url ?: currentDisplayUrl
+                            if (!YouTubeAccountManager.isYouTubeMusicUrl(cur) && web != null) {
+                                // Exchange Google session cookies into .youtube.com and continue to YouTube Music
+                                bouncedToYouTube = true
+                                web.loadUrl(YouTubeAccountManager.YOUTUBE_SIGNIN_BOUNCE_URL)
+                            } else if (YouTubeAccountManager.hasValidYouTubeCookies(YouTubeAccountManager.collectAllYouTubeCookies())) {
+                                completeWithWebContext(web)
                             } else {
-                                if (checkAndSaveSession(force = true)) {
-                                    onLoginSuccess()
-                                }
+                                bouncedToYouTube = true
+                                web?.loadUrl(YouTubeAccountManager.YOUTUBE_SIGNIN_BOUNCE_URL)
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
-                            text = if (isSessionDetected || currentDisplayUrl.contains("music.youtube.com")) "Completar sincronización" else "Detectar sesión",
+                            text = if (isSessionDetected || YouTubeAccountManager.isYouTubeMusicUrl(currentDisplayUrl)) "Completar sincronización" else "Ir a YouTube Music",
                             color = Color.Black,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp

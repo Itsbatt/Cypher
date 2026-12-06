@@ -303,7 +303,12 @@ class YouTubeRepository {
     // InnerTube Authenticated Sync (Google / YouTube Music)
     // -----------------------------------------------------------------------------------
 
-    private class InnerTubeAuth(val cookie: String, val authorization: String?)
+    private class InnerTubeAuth(
+        val cookie: String,
+        val authorization: String?,
+        val authUser: String = "0",
+        val pageId: String? = null
+    )
 
     suspend fun fetchLikedMusic(
         accountManager: YouTubeAccountManager,
@@ -336,6 +341,7 @@ class YouTubeRepository {
             if (!session.isLoggedIn || session.cookie.isNullOrBlank()) return@withContext emptyList()
             val auth = innerTubeAuth(accountManager)
 
+            var lastAuthError: String? = null
             for (browseId in listOf("FEmusic_liked_playlists", "FEmusic_library_playlists")) {
                 val result = pagedPlaylists(browseId, auth)
                 if (result.items.isNotEmpty()) {
@@ -345,6 +351,12 @@ class YouTubeRepository {
                     )
                     return@withContext result.items
                 }
+                if (!result.complete && (result.error?.contains("HTTP 401") == true || result.error?.contains("HTTP 403") == true)) {
+                    lastAuthError = result.error
+                }
+            }
+            if (lastAuthError != null) {
+                throw java.io.IOException("Sesión de YouTube Music no autorizada ($lastAuthError). Desvincula y vuelve a iniciar sesión.")
             }
             Log.d("AppleMusicPlayer", "fetchUserPlaylists found 0 playlists")
             emptyList()
@@ -394,7 +406,12 @@ class YouTubeRepository {
         if (session != null && session.isLoggedIn && !session.cookie.isNullOrBlank()) {
             var cookie = session.cookie
             if (!cookie.contains("SOCS=")) cookie = "$cookie; $CONSENT_COOKIE"
-            return InnerTubeAuth(cookie, accountManager.getInnerTubeAuthHeader())
+            return InnerTubeAuth(
+                cookie = cookie,
+                authorization = accountManager.getInnerTubeAuthHeader(),
+                authUser = session.authUser.ifBlank { "0" },
+                pageId = session.pageId?.takeIf { it.isNotBlank() }
+            )
         }
         return InnerTubeAuth(CONSENT_COOKIE, null)
     }
@@ -418,9 +435,10 @@ class YouTubeRepository {
             .header("Cookie", auth.cookie)
             .header("X-YouTube-Client-Name", "67")
             .header("X-YouTube-Client-Version", "1.20240901.01.00")
-            .header("X-Goog-AuthUser", "0")
+            .header("X-Goog-AuthUser", auth.authUser)
             .header("User-Agent", ANDROID_USER_AGENT)
             .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+        auth.pageId?.let { builder.header("X-Goog-PageId", it) }
         auth.authorization?.let { builder.header("Authorization", it) }
 
         val response = client.newCall(builder.build()).execute()

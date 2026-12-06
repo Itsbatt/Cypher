@@ -22,7 +22,7 @@ data class CypherPackManifest(
     val format: String = "cypherpack",
     val version: Int = 1,
     val app: String = "Cypher",
-    val appVersion: String = "1.3.0",
+    val appVersion: String = "1.3.2",
     val createdAt: Long = System.currentTimeMillis(),
     val device: String = "Windows",
     val tracksCount: Int = 0,
@@ -152,6 +152,18 @@ object CypherPack {
                 }
             }
 
+            zip.getEntry("cypher-lyrics.json")?.let { lyricsEntry ->
+                runCatching {
+                    val lyricsRaw = zip.getInputStream(lyricsEntry).use { it.bufferedReader(Charsets.UTF_8).readText() }
+                    val extraLyrics = parseAndroidLyrics(lyricsRaw)
+                    if (extraLyrics.isNotEmpty() && incomingData != null) {
+                        incomingData = incomingData!!.copy(
+                            lyrics = (incomingData!!.lyrics + extraLyrics).distinctBy { it.trackId }
+                        )
+                    }
+                }
+            }
+
             // Extract covers into local cache
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
@@ -197,6 +209,81 @@ object CypherPack {
         }
     }
 
+    private fun normalizeAndroidTrack(
+        tObj: kotlinx.serialization.json.JsonObject,
+        parsedTracks: MutableList<Track>,
+        parsedRemoteTracks: MutableList<RemoteTrack>
+    ): String? {
+        val rawId = tObj["id"]?.jsonPrimitive?.content ?: return null
+        val sourceType = tObj["sourceType"]?.jsonPrimitive?.content ?: ""
+        val streamUrl = tObj["streamUrl"]?.jsonPrimitive?.content ?: ""
+        val title = tObj["title"]?.jsonPrimitive?.content ?: "Desconocido"
+        val artist = tObj["artist"]?.jsonPrimitive?.content ?: "Desconocido"
+        val album = tObj["album"]?.jsonPrimitive?.content ?: ""
+        val durationMs = tObj["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L
+        val artwork = tObj["artworkUrl"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+
+        val isYt = rawId.startsWith("yt_") || rawId.startsWith("yt:") ||
+            sourceType.equals("YOUTUBE", ignoreCase = true)
+        if (isYt) {
+            val cleanVid = when {
+                rawId.startsWith("yt_") -> rawId.removePrefix("yt_")
+                rawId.startsWith("yt:") -> rawId.removePrefix("yt:")
+                streamUrl.isNotBlank() -> streamUrl.substringAfterLast("v=").substringAfterLast("/").substringBefore("?").substringBefore("&")
+                else -> rawId
+            }.trim()
+            val desktopId = "yt:$cleanVid"
+            parsedRemoteTracks.add(
+                RemoteTrack(
+                    id = desktopId,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    durationMs = durationMs,
+                    artworkUrl = artwork,
+                    videoId = cleanVid
+                )
+            )
+            return desktopId
+        }
+
+        parsedTracks.add(
+            Track(
+                id = rawId,
+                title = title,
+                artist = artist,
+                album = album,
+                durationMs = durationMs,
+                artwork = artwork,
+                path = streamUrl
+            )
+        )
+        return rawId
+    }
+
+    private fun parseAndroidLyrics(raw: String): List<LyricDoc> {
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val entries = root["entries"]?.jsonArray ?: return emptyList()
+        val result = mutableListOf<LyricDoc>()
+        for (elem in entries) {
+            val obj = elem.jsonObject
+            val rawId = obj["trackId"]?.jsonPrimitive?.content ?: continue
+            val desktopId = if (rawId.startsWith("yt_")) "yt:${rawId.removePrefix("yt_")}" else rawId
+            val lrc = obj["lrc"]?.jsonPrimitive?.content ?: continue
+            if (lrc.isNotBlank()) {
+                result.add(
+                    LyricDoc(
+                        trackId = desktopId,
+                        lrc = lrc,
+                        source = "IMPORTED",
+                        synced = lrc.contains("[")
+                    )
+                )
+            }
+        }
+        return result
+    }
+
     private fun parseAndroidBackup(raw: String, current: LibraryData): LibraryData {
         val root = json.parseToJsonElement(raw).jsonObject
         val playlistsJson = root["playlists"]?.jsonArray ?: emptyList()
@@ -204,6 +291,7 @@ object CypherPack {
 
         val parsedPlaylists = mutableListOf<Playlist>()
         val parsedTracks = mutableListOf<Track>()
+        val parsedRemoteTracks = mutableListOf<RemoteTrack>()
 
         for (pElem in playlistsJson) {
             val pObj = pElem.jsonObject
@@ -214,20 +302,8 @@ object CypherPack {
             val trackIds = mutableListOf<String>()
 
             pObj["tracks"]?.jsonArray?.forEach { tElem ->
-                val tObj = tElem.jsonObject
-                val tid = tObj["id"]?.jsonPrimitive?.content ?: return@forEach
-                trackIds.add(tid)
-                parsedTracks.add(
-                    Track(
-                        id = tid,
-                        title = tObj["title"]?.jsonPrimitive?.content ?: "Desconocido",
-                        artist = tObj["artist"]?.jsonPrimitive?.content ?: "Desconocido",
-                        album = tObj["album"]?.jsonPrimitive?.content ?: "",
-                        durationMs = tObj["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L,
-                        artwork = tObj["artworkUrl"]?.jsonPrimitive?.content,
-                        path = tObj["streamUrl"]?.jsonPrimitive?.content ?: ""
-                    )
-                )
+                val tid = normalizeAndroidTrack(tElem.jsonObject, parsedTracks, parsedRemoteTracks)
+                if (tid != null) trackIds.add(tid)
             }
 
             parsedPlaylists.add(
@@ -243,24 +319,13 @@ object CypherPack {
 
         val parsedFavorites = mutableListOf<String>()
         for (fElem in favoritesJson) {
-            val fObj = fElem.jsonObject
-            val fid = fObj["id"]?.jsonPrimitive?.content ?: continue
+            val fid = normalizeAndroidTrack(fElem.jsonObject, parsedTracks, parsedRemoteTracks) ?: continue
             parsedFavorites.add(fid)
-            parsedTracks.add(
-                Track(
-                    id = fid,
-                    title = fObj["title"]?.jsonPrimitive?.content ?: "Desconocido",
-                    artist = fObj["artist"]?.jsonPrimitive?.content ?: "Desconocido",
-                    album = fObj["album"]?.jsonPrimitive?.content ?: "",
-                    durationMs = fObj["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L,
-                    artwork = fObj["artworkUrl"]?.jsonPrimitive?.content,
-                    path = fObj["streamUrl"]?.jsonPrimitive?.content ?: ""
-                )
-            )
         }
 
         return LibraryData(
             tracks = parsedTracks.distinctBy { it.id },
+            remoteTracks = parsedRemoteTracks.distinctBy { it.id },
             playlists = parsedPlaylists,
             favorites = parsedFavorites.distinct(),
             preferences = current.preferences

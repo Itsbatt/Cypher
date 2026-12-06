@@ -43,10 +43,12 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FileDownload
@@ -1075,6 +1077,7 @@ private fun RightInfoPanel(ui: UiState, playback: PlaybackState, accent: Color, 
                 artworkColors = coverColors,
                 fullscreen = false,
                 playing = playback.playing,
+                durationMs = playback.durationMs,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         }
@@ -1258,7 +1261,20 @@ private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, 
                     Text(formatTime(playback.durationMs), color = CypherColors.TextTertiary, fontSize = 10.sp)
                 }
             }
-            Row(Modifier.width(200.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.width(240.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        if (playback.track != null) state.sendCurrentTrackToPhone()
+                        else state.openConnectServerDialog()
+                    }
+                ) {
+                    Icon(
+                        Icons.Rounded.Smartphone,
+                        if (playback.track != null) "Enviar al móvil" else "Cypher Connect",
+                        tint = CypherColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 IconButton(onClick = { queueOpen = !queueOpen }) {
                     Icon(
                         Lucide.ListMusic,

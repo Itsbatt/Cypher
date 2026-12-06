@@ -84,6 +84,7 @@ import androidx.compose.material.icons.filled.FormatQuote
 import com.cypher.music.data.LyricFontSize
 import com.cypher.music.data.LyricAlignment
 import com.cypher.music.data.LyricColorMode
+import com.cypher.music.data.LyricShaderMode
 import com.cypher.music.data.LyricsDisplaySettings
 import com.cypher.music.data.LyricsSettingsManager
 
@@ -1831,6 +1832,86 @@ fun SettingsScreen(
                                 color = if (isSelected) Color.White else themeColors.textPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = themeColors.separator, modifier = Modifier.padding(vertical = 14.dp))
+
+                // Shader de la Letra Activa
+                Text(
+                    text = "Shader de la Letra Activa",
+                    color = themeColors.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LyricShaderMode.values().forEach { mode ->
+                        val isSelected = lyricsSettings.shaderMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) themeColors.accent else themeColors.background)
+                                .border(1.dp, if (isSelected) themeColors.accent else themeColors.separator, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                    lyricsSettingsManager.updateSettings(lyricsSettings.copy(shaderMode = mode))
+                                }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mode.label,
+                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = themeColors.separator, modifier = Modifier.padding(vertical = 14.dp))
+
+                // Color de la Letra Activa
+                Text(
+                    text = "Color de la Letra Activa",
+                    color = themeColors.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LyricColorMode.values().forEach { mode ->
+                        val isSelected = lyricsSettings.colorMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) themeColors.accent else themeColors.background)
+                                .border(1.dp, if (isSelected) themeColors.accent else themeColors.separator, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                    lyricsSettingsManager.updateSettings(lyricsSettings.copy(colorMode = mode))
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mode.label.substringBefore(" "),
+                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
                             )
                         }
                     }

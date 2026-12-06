@@ -30,6 +30,8 @@ class CypherConnectManager private constructor(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
     private val youTubeRepository by lazy { YouTubeRepository() }
+    @Volatile
+    private var lastHandledHandoffId: Long = 0L
 
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
@@ -121,10 +123,8 @@ class CypherConnectManager private constructor(private val context: Context) {
 
     fun setRemoteActive(active: Boolean) {
         _isRemoteActive.value = active
-        if (active && _isConnected.value) {
+        if (_isConnected.value && pollJob?.isActive != true) {
             _pcIp.value?.let { startPolling(it) }
-        } else if (!active) {
-            pollJob?.cancel()
         }
     }
 
@@ -279,16 +279,7 @@ class CypherConnectManager private constructor(private val context: Context) {
 
             withContext(Dispatchers.Main) {
                 setRemoteActive(false)
-                manager.playTrack(playableTrack, listOf(playableTrack))
-                if (remotePos > 2000L && remoteDur > 0L) {
-                    val frac = (remotePos.toFloat() / remoteDur.toFloat()).coerceIn(0f, 0.98f)
-                    scope.launch {
-                        delay(1200)
-                        withContext(Dispatchers.Main) {
-                            manager.seekToProgress(frac)
-                        }
-                    }
-                }
+                manager.playTrack(playableTrack, listOf(playableTrack), startPositionMs = remotePos)
                 onResult(true, "Reproduciendo «${playableTrack.title}» en este teléfono")
             }
         }
@@ -310,7 +301,67 @@ class CypherConnectManager private constructor(private val context: Context) {
                         break
                     }
                 }
-                delay(1000L)
+                delay(if (_isRemoteActive.value) 1000L else 1500L)
+            }
+        }
+    }
+
+    private fun handleIncomingPcHandoff(ip: String, handoffJson: JSONObject) {
+        val handoffId = handoffJson.optLong("handoffId", 0L)
+        if (handoffId <= 0L || handoffId <= lastHandledHandoffId) return
+        lastHandledHandoffId = handoffId
+
+        val videoId = handoffJson.optString("videoId").takeIf { it.isNotBlank() }
+        val title = handoffJson.optString("title", "Cypher PC")
+        val artist = handoffJson.optString("artist", "")
+        val album = handoffJson.optString("album", "Cypher")
+        val artwork = handoffJson.optString("artwork").takeIf { it.isNotBlank() }
+        val durationMs = handoffJson.optLong("durationMs", 0L)
+        val positionMs = handoffJson.optLong("positionMs", 0L)
+
+        scope.launch {
+            runCatching {
+                val conn = URL("http://$ip:8484/api/action").openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 1500
+                conn.readTimeout = 1500
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                val ack = JSONObject().apply {
+                    put("action", "ack_handoff")
+                    put("value", handoffId.toString())
+                }
+                conn.outputStream.use { it.write(ack.toString().toByteArray(Charsets.UTF_8)) }
+                conn.responseCode
+            }
+
+            val manager = MusicPlayerManager.activeInstance ?: return@launch
+            val cleanVid = videoId?.let { extractCleanVideoId(it) }?.takeIf { it.isNotBlank() }
+            val playableTrack = if (cleanVid != null) {
+                Track(
+                    id = "yt_$cleanVid",
+                    title = title,
+                    artist = artist.ifBlank { "Cypher PC" },
+                    album = album,
+                    durationMs = durationMs,
+                    artworkUrl = artwork,
+                    streamUrl = cleanVid,
+                    sourceType = AudioSourceType.YOUTUBE
+                )
+            } else {
+                runCatching {
+                    youTubeRepository.searchTracks("$title $artist").firstOrNull()
+                }.getOrNull()
+            } ?: return@launch
+
+            withContext(Dispatchers.Main) {
+                setRemoteActive(false)
+                manager.playTrack(playableTrack, listOf(playableTrack), startPositionMs = positionMs)
+                android.widget.Toast.makeText(
+                    context,
+                    "Reproduciendo «${playableTrack.title}» desde Cypher PC",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -355,6 +406,10 @@ class CypherConnectManager private constructor(private val context: Context) {
                         durationMs = dur
                     )
                     val prog = if (dur > 0) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+
+                    json.optJSONObject("handoff")?.let { handoffObj ->
+                        handleIncomingPcHandoff(ip, handoffObj)
+                    }
 
                     withContext(Dispatchers.Main) {
                         _remotePlayerState.value = newState

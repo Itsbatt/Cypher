@@ -25,17 +25,11 @@ class CypherApplication : Application(), ImageLoaderFactory {
         // Boots the in-app error journal before anything else can fail.
         com.cypher.music.utils.DiagnosticsLog.attach(this)
         com.cypher.music.utils.DiagnosticsLog.installCrashHandler()
-        com.cypher.music.wrapped.WrappedScheduler.schedule(this)
         appScope.launch {
+            runCatching { com.cypher.music.wrapped.WrappedScheduler.schedule(this@CypherApplication) }
             try {
                 YoutubeDL.getInstance().init(this@CypherApplication)
                 Log.i("CypherApplication", "YoutubeDL initialized successfully")
-                try {
-                    val updateStatus = YoutubeDL.getInstance().updateYoutubeDL(this@CypherApplication, YoutubeDL.UpdateChannel.STABLE)
-                    Log.i("CypherApplication", "YoutubeDL update status: $updateStatus")
-                } catch (ue: Exception) {
-                    Log.w("CypherApplication", "yt-dlp auto update note: ${ue.message}")
-                }
             } catch (e: Exception) {
                 Log.e("CypherApplication", "Failed to initialize YoutubeDL", e)
                 com.cypher.music.utils.DiagnosticsLog.error("Descargas", "No se pudo inicializar yt-dlp", e)

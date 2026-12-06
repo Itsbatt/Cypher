@@ -74,9 +74,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Re-arms the Wrapped alarm: upgrades an inexact fallback to an exact alarm
-        // as soon as the user grants "Alarms & reminders".
-        WrappedScheduler.schedule(this)
+        // Wrapped alarm is scheduled once on Dispatchers.IO inside CypherApplication.onCreate().
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

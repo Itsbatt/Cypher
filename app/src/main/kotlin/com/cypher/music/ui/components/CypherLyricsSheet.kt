@@ -1,7 +1,12 @@
 package com.cypher.music.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,11 +56,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +72,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cypher.music.data.LiquidGlassConfig
+import com.cypher.music.data.LyricColorMode
+import com.cypher.music.data.LyricShaderMode
 import com.cypher.music.data.LyricsSettingsManager
 import com.cypher.music.model.Track
 import com.cypher.music.network.LrcLibService
@@ -223,14 +232,14 @@ fun CypherLyricsSheet(
                         modifier = Modifier
                             .size(26.dp)
                             .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.25f)),
+                            .background(Color.White.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (isSynced) Icons.Filled.Mic else Icons.Filled.GraphicEq,
                             contentDescription = "Letras en tiempo real",
-                            tint = accentColor,
-                            modifier = Modifier.size(15.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                     Text(
@@ -247,40 +256,44 @@ fun CypherLyricsSheet(
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     if (hasLyrics) {
-                        IconButton(
-                            onClick = {
-                                clearSelection()
-                                selectionMode = !selectionMode
-                            },
+                        Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.15f))
+                                .clickable {
+                                    clearSelection()
+                                    selectionMode = !selectionMode
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Share,
                                 contentDescription = if (selectionMode) "Cancelar selección" else "Compartir letra",
                                 tint = if (selectionMode) accentColor else Color.White,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.size(8.dp))
                     }
 
-                    IconButton(
-                        onClick = onClose,
+                    Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.15f))
+                            .clickable(onClick = onClose),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Cerrar letras",
                             tint = Color.White,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
@@ -311,10 +324,72 @@ fun CypherLyricsSheet(
                         }
                     }
                 } else if (isSynced) {
-                    // Synced lyrics view with smooth scrolling, edge fade, and tap-to-seek
+                    // Synced lyrics view with smooth scrolling, edge fade, shaders, and tap-to-seek
                     val textAlign = lyricsSettings.alignment.textAlign
                     val activeFontSize = lyricsSettings.fontSize.activeSp
                     val inactiveFontSize = lyricsSettings.fontSize.inactiveSp
+                    val inactiveAlphaBase = lyricsSettings.inactiveOpacity.coerceIn(0.20f, 0.90f)
+                    val activeTone = when (lyricsSettings.colorMode) {
+                        LyricColorMode.WHITE -> Color.White
+                        LyricColorMode.THEME_ACCENT -> accentColor
+                        LyricColorMode.ARTWORK_PALETTE -> ambientColors.accent
+                    }
+                    val secondTone = when (lyricsSettings.colorMode) {
+                        LyricColorMode.WHITE -> Color.White
+                        LyricColorMode.THEME_ACCENT -> accentColor
+                        LyricColorMode.ARTWORK_PALETTE -> ambientColors.secondary
+                    }
+                    fun liftPastel(c: Color): Color {
+                        val luma = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
+                        val mix = if (luma < 0.45f) 0.55f else 0.35f
+                        return Color(
+                            red = c.red + (1f - c.red) * mix,
+                            green = c.green + (1f - c.green) * mix,
+                            blue = c.blue + (1f - c.blue) * mix,
+                            alpha = 1f
+                        )
+                    }
+                    val softTint = liftPastel(activeTone)
+                    val softSecondTint = liftPastel(secondTone)
+                    val shaderPhase = if (lyricsSettings.shaderMode != LyricShaderMode.NONE) {
+                        val transition = rememberInfiniteTransition(label = "lyricsShader")
+                        transition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(2800, easing = LinearEasing),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "shaderPhase"
+                        ).value
+                    } else 0f
+
+                    val activeBrush: Brush? = when (lyricsSettings.shaderMode) {
+                        LyricShaderMode.NONE -> null
+                        LyricShaderMode.AURORA -> Brush.linearGradient(
+                            colors = listOf(Color.White, softTint, softSecondTint, Color.White),
+                            start = Offset(shaderPhase * 420f, 0f),
+                            end = Offset(shaderPhase * 420f + 520f, 60f),
+                            tileMode = TileMode.Mirror
+                        )
+                        LyricShaderMode.GLOW -> {
+                            val pulse = 0.55f + 0.40f * shaderPhase
+                            val edge = Color(
+                                red = softTint.red * (1f - pulse) + pulse,
+                                green = softTint.green * (1f - pulse) + pulse,
+                                blue = softTint.blue * (1f - pulse) + pulse,
+                                alpha = 1f
+                            )
+                            Brush.verticalGradient(listOf(edge, Color.White, edge))
+                        }
+                        LyricShaderMode.LIQUID -> Brush.linearGradient(
+                            colors = listOf(softTint, Color.White, softSecondTint, softTint),
+                            start = Offset(shaderPhase * 340f, shaderPhase * 50f),
+                            end = Offset(shaderPhase * 340f + 460f, 140f - shaderPhase * 50f),
+                            tileMode = TileMode.Mirror
+                        )
+                        LyricShaderMode.NEON -> null
+                    }
 
                     Box(
                         modifier = Modifier
@@ -403,16 +478,33 @@ fun CypherLyricsSheet(
                                     }
                                     Text(
                                         text = line.text.ifEmpty { "♪" },
-                                        color = if (isActive || isSelected) Color.White else Color.White.copy(alpha = 0.45f),
+                                        color = when {
+                                            isActive && lyricsSettings.shaderMode == LyricShaderMode.NEON -> Color.White
+                                            isActive && activeBrush == null -> if (lyricsSettings.colorMode == LyricColorMode.WHITE) Color.White else softTint
+                                            isSelected -> Color.White
+                                            else -> Color.White.copy(alpha = inactiveAlphaBase)
+                                        },
                                         fontSize = if (isActive) activeFontSize else inactiveFontSize,
                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                                         lineHeight = if (isActive) 34.sp else 28.sp,
                                         textAlign = textAlign,
                                         style = TextStyle(
-                                            shadow = if (isActive) Shadow(
-                                                color = Color.Black.copy(alpha = 0.6f),
-                                                blurRadius = 8f
-                                            ) else null
+                                            brush = if (isActive) activeBrush else null,
+                                            shadow = when {
+                                                isActive && lyricsSettings.shaderMode == LyricShaderMode.NEON -> Shadow(
+                                                    color = activeTone.copy(alpha = 0.85f),
+                                                    blurRadius = 18f
+                                                )
+                                                isActive && lyricsSettings.shaderMode == LyricShaderMode.GLOW -> Shadow(
+                                                    color = Color.White.copy(alpha = 0.45f + 0.25f * shaderPhase),
+                                                    blurRadius = 16f
+                                                )
+                                                isActive -> Shadow(
+                                                    color = Color.Black.copy(alpha = 0.45f),
+                                                    blurRadius = 8f
+                                                )
+                                                else -> null
+                                            }
                                         ),
                                         modifier = Modifier
                                             .weight(1f)

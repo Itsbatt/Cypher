@@ -6,13 +6,16 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,9 +29,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -85,7 +89,11 @@ fun FullscreenKaraokeView(
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInteraction by remember { mutableStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(lastInteraction) {
+    LaunchedEffect(lastInteraction, playback.playing) {
+        if (!playback.playing) {
+            controlsVisible = true
+            return@LaunchedEffect
+        }
         delay(3500L)
         controlsVisible = false
     }
@@ -99,37 +107,58 @@ fun FullscreenKaraokeView(
                 lastInteraction = System.currentTimeMillis()
             }
     ) {
-        // Ambient reactive liquid backdrop
+        // Ambient reactive liquid backdrop with Spicy-Lyrics-style dark contrast scrim
         LiquidBackdrop(colors = coverColors, prefs = prefs)
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.40f)))
 
-        // Central synchronized lyrics display
-        Box(
+        // Main stage: Album artwork + track info on the left, giant synced lyrics on the right
+        BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 96.dp, vertical = 72.dp),
-            contentAlignment = Alignment.Center
+                .padding(
+                    start = 64.dp,
+                    end = 64.dp,
+                    top = 84.dp,
+                    bottom = 148.dp
+                )
         ) {
+            val wideLayout = maxWidth >= 820.dp
             if (lines.isEmpty()) {
                 Column(
+                    modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
+                    if (view != null) {
+                        Box(
+                            Modifier
+                                .size(240.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                        ) {
+                            Artwork(view, 240, accent)
+                        }
+                        Spacer(Modifier.height(28.dp))
+                    }
                     Text(
                         view?.title ?: "Cypher Karaoke",
                         color = Color.White,
-                        fontSize = 38.sp,
+                        fontSize = 36.sp,
                         fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
                         view?.artist ?: "Pulsa F11 para salir",
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = Color.White.copy(alpha = 0.75f),
                         fontSize = 20.sp,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(22.dp))
                     Text(
                         when {
                             track == null -> "Elige una canción para comenzar el karaoke."
@@ -137,8 +166,69 @@ fun FullscreenKaraokeView(
                             lyricsState.status == LyricsProvider.Status.OFFLINE -> "Modo sin conexión"
                             else -> "Sin letras disponibles para esta canción."
                         },
-                        color = Color.White.copy(alpha = 0.5f),
-                        fontSize = 16.sp
+                        color = Color.White.copy(alpha = 0.52f),
+                        fontSize = 15.sp
+                    )
+                }
+            } else if (wideLayout && view != null) {
+                val coverSize = minOf(maxWidth * 0.28f, maxHeight * 0.58f).coerceIn(180.dp, 320.dp)
+                Row(
+                    Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        Modifier.width(coverSize + 24.dp).padding(end = 24.dp),
+                        horizontalAlignment = Alignment.Start
+                    ) {
+                        Box(
+                            Modifier
+                                .size(coverSize)
+                                .clip(RoundedCornerShape(24.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                        ) {
+                            Artwork(view, coverSize.value.toInt(), accent)
+                        }
+                        Spacer(Modifier.height(20.dp))
+                        Text(
+                            view.title,
+                            color = Color.White,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            view.artist,
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (view.album.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                view.album,
+                                color = Color.White.copy(alpha = 0.45f),
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.width(24.dp))
+
+                    LyricsStage(
+                        lines = lines,
+                        positionMs = playback.positionMs,
+                        prefs = prefs,
+                        accent = accent,
+                        artworkColors = coverColors,
+                        fullscreen = true,
+                        playing = playback.playing,
+                        durationMs = playback.durationMs,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                 }
             } else {
@@ -150,6 +240,7 @@ fun FullscreenKaraokeView(
                     artworkColors = coverColors,
                     fullscreen = true,
                     playing = playback.playing,
+                    durationMs = playback.durationMs,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -192,6 +283,20 @@ fun FullscreenKaraokeView(
                 }
 
                 if (track != null) {
+                    IconButton(
+                        onClick = { state.sendCurrentTrackToPhone() },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                    ) {
+                        Icon(
+                            Icons.Rounded.Smartphone,
+                            contentDescription = "Enviar al móvil",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
                     IconButton(
                         onClick = { state.openLyricCardDialog(track) },
                         modifier = Modifier

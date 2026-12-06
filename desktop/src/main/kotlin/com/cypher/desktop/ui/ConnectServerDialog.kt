@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -176,6 +177,34 @@ fun ConnectServerDialog(
                     }
 
                     Spacer(Modifier.height(18.dp))
+
+                    val pb = state.playback.collectAsState().value
+                    if (pb.track != null) {
+                        Button(
+                            onClick = {
+                                state.sendCurrentTrackToPhone()
+                                onDismiss()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Smartphone,
+                                contentDescription = null,
+                                tint = Color(0xFF14101A),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Enviar canción actual al móvil",
+                                color = Color(0xFF14101A),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
 
                     // Open Web Remote button
                     Button(

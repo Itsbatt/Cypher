@@ -944,7 +944,14 @@ class AppState {
     }
 
     /** Plays a track handed off over LAN from Cypher Android (`play_track`). */
-    fun playRemoteHandoff(videoId: String, title: String, artist: String, durationMs: Long, artwork: String?) {
+    fun playRemoteHandoff(
+        videoId: String,
+        title: String,
+        artist: String,
+        durationMs: Long,
+        artwork: String?,
+        positionMs: Long = 0L
+    ) {
         val hit = MusicHit(
             videoId = videoId,
             title = title,
@@ -955,7 +962,7 @@ class AppState {
         _state.update {
             it.copy(onlineQueue = listOf(hit), onlineIndex = 0)
         }
-        startOnline(0)
+        startOnline(0, initialPositionMs = positionMs)
     }
 
     /** Starts the whole visible list: search results or a loaded playlist. */
@@ -1001,7 +1008,7 @@ class AppState {
         }
     }
 
-    private fun startOnline(index: Int) {
+    private fun startOnline(index: Int, initialPositionMs: Long = 0L) {
         val hit = _state.value.onlineQueue.getOrNull(index) ?: return
         _state.update {
             it.copy(
@@ -1013,7 +1020,7 @@ class AppState {
             )
         }
         // Native direct stream with zero lag and no separate window
-        playNativeStream(hit.videoId, hit.title, hit.artist, hit.durationMs, hit.thumbnail)
+        playNativeStream(hit.videoId, hit.title, hit.artist, hit.durationMs, hit.thumbnail, initialPositionMs = initialPositionMs)
     }
 
     private fun advanceOnline(auto: Boolean) {
@@ -1427,7 +1434,8 @@ class AppState {
         artist: String,
         durationMs: Long,
         artwork: String? = null,
-        customTrackId: String? = null
+        customTrackId: String? = null,
+        initialPositionMs: Long = 0L
     ) {
         val resolvedArtwork = artwork?.takeIf { it.isNotBlank() } ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
         val trackId = customTrackId ?: "yt:$videoId"
@@ -1464,7 +1472,7 @@ class AppState {
             val playableTrack = track.copy(path = audio.absolutePath)
             playStartedAt = System.currentTimeMillis()
             playStartedTrack = playableTrack
-            player.play(playableTrack)
+            player.play(playableTrack, initialPositionMs)
             _state.update { it.copy(notice = null) }
 
             mutate { data ->
@@ -1755,6 +1763,46 @@ class AppState {
 
     fun closeLyricCardDialog() {
         _state.update { it.copy(lyricCardDialogTrack = null) }
+    }
+
+    @Volatile
+    private var pendingMobileHandoff: com.cypher.desktop.connect.MobileHandoffPayload? = null
+    private val mobileHandoffSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun currentMobileHandoff(): com.cypher.desktop.connect.MobileHandoffPayload? = pendingMobileHandoff
+
+    fun ackMobileHandoff(id: Long) {
+        if (pendingMobileHandoff?.handoffId == id) {
+            pendingMobileHandoff = null
+        }
+    }
+
+    /** Queues the currently active PC track + position so a connected Cypher Android app picks it up. */
+    fun sendCurrentTrackToPhone() {
+        val pb = playback.value
+        val track = pb.track
+        if (track == null) {
+            _state.update { it.copy(notice = "No hay ninguna canción activa para enviar al móvil") }
+            return
+        }
+        val vid = when {
+            track.id.startsWith("yt:") -> track.id.removePrefix("yt:")
+            track.id.startsWith("yt_") -> track.id.removePrefix("yt_")
+            else -> null
+        }
+        val handoffId = mobileHandoffSeq.incrementAndGet()
+        pendingMobileHandoff = com.cypher.desktop.connect.MobileHandoffPayload(
+            handoffId = handoffId,
+            videoId = vid,
+            title = track.title,
+            artist = track.artist,
+            album = track.album,
+            artwork = track.artwork,
+            durationMs = pb.durationMs.coerceAtLeast(track.durationMs),
+            positionMs = pb.positionMs.coerceAtLeast(0L)
+        )
+        if (pb.playing) player.pause()
+        _state.update { it.copy(notice = "Enviando «${track.title}» al móvil en el segundo ${(pb.positionMs / 1000L)}s…") }
     }
 
     fun openConnectServerDialog() {

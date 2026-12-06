@@ -116,12 +116,61 @@ fun CypherQueueSheet(
         },
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp)
-        ) {
+        CypherQueueContent(
+            queue = queue,
+            queueIndex = queueIndex,
+            currentTrack = currentTrack,
+            isShuffle = isShuffle,
+            repeatMode = repeatMode,
+            onToggleShuffle = onToggleShuffle,
+            onToggleRepeat = onToggleRepeat,
+            onSelectIndex = onSelectIndex,
+            onRemoveIndex = onRemoveIndex,
+            onMoveIndex = onMoveIndex,
+            onClearQueue = onClearQueue,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@Composable
+fun CypherQueueContent(
+    queue: List<Track>,
+    queueIndex: Int,
+    currentTrack: Track?,
+    isShuffle: Boolean,
+    repeatMode: RepeatMode,
+    onToggleShuffle: () -> Unit,
+    onToggleRepeat: () -> Unit,
+    onSelectIndex: (Int) -> Unit,
+    onRemoveIndex: (Int) -> Unit,
+    onMoveIndex: (Int, Int) -> Unit = { _, _ -> },
+    onClearQueue: () -> Unit = {},
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var query by remember { mutableStateOf("") }
+    val density = LocalDensity.current
+    val rowHeightPx = with(density) { 58.dp.toPx() }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var draggingIndex by remember { mutableIntStateOf(-1) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val latestQueue by rememberUpdatedState(queue)
+    val latestQueueIndex by rememberUpdatedState(queueIndex)
+    val latestOnMove by rememberUpdatedState(onMoveIndex)
+
+    val visible = remember(queue, queueIndex, query) {
+        queue.withIndex().filter { (index, track) ->
+            index != queueIndex && (query.isBlank() || track.matches(query))
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 16.dp)
+    ) {
             // Header
             Row(
                 modifier = Modifier
@@ -453,7 +502,6 @@ fun CypherQueueSheet(
                 }
             }
         }
-    }
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },

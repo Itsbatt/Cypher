@@ -85,11 +85,11 @@ half4 main(float2 p) {
     float luma = dot(colour, float3(0.299, 0.587, 0.114));
     colour = max(float3(0.0), mix(float3(luma), colour, 1.75));
 
-    // Fílos de vidrio: dos anillos estrechos donde el campo cruza un umbral. Es el canto
-    // de la lente, y es lo que convierte las manchas en cristal.
+    // Fílos de vidrio: dos anillos estrechos donde el campo cruza un umbral, contenidos para
+    // no lavar la legibilidad de las letras (estilo Spicy Lyrics).
     float rim = smoothstep(0.42, 0.50, F) * (1.0 - smoothstep(0.56, 0.66, F));
     float inner = smoothstep(0.13, 0.18, F) * (1.0 - smoothstep(0.22, 0.30, F));
-    colour += rim * 0.95 + inner * 0.50;
+    colour += rim * 0.32 + inner * 0.16;
 
     // Reflejo direccional a partir de la normal del campo (gradiente): el borde exterior
     // se enciende de un lado y se apaga del otro.
@@ -97,21 +97,27 @@ half4 main(float2 p) {
     float Fa = dot(weights(g + float2(e, 0.0), c1, c2, c3), float3(1.0));
     float Fb = dot(weights(g + float2(0.0, e), c1, c2, c3), float3(1.0));
     float2 n = normalize(float2(Fa - F, Fb - F) + float2(1e-5, 1e-5));
-    colour += pow(max(0.0, dot(n, normalize(float2(0.72, 0.70)))), 3.0) * 0.38;
+    colour += pow(max(0.0, dot(n, normalize(float2(0.72, 0.70)))), 3.0) * 0.16;
 
-    // Cáusticas rápidas: dos peines girados que solo queman donde se cruzan.
+    // Cáusticas rápidas suaves.
     float2 q = spin(g, 0.55 + 0.14 * sin(t * 0.21));
     float ca = pow(max(0.0, sin(q.x * 11.0 + t * 1.10)), 9.0);
     float cb = pow(max(0.0, sin(q.y * 9.0 - t * 0.85 + q.x * 2.5)), 9.0);
-    colour += ca * cb * 0.75;
+    colour += ca * cb * 0.22;
 
     // Reflejo que barre la pantalla.
     float sheen = pow(max(0.0, sin((uv.x * 1.15 + uv.y * 0.35 - t * 0.22) * 3.14159)), 5.0);
-    colour += sheen * 0.14;
+    colour += sheen * 0.08;
 
-    colour *= 0.80;
+    // Limite de luminancia para que portadas amarillas/claras nunca ahoguen el texto blanco.
+    float outLuma = dot(colour, float3(0.299, 0.587, 0.114));
+    if (outLuma > 0.24) {
+        colour *= (0.24 / outLuma);
+    } else {
+        colour *= 0.68;
+    }
     float vignette = smoothstep(1.05, 0.10, length(uv - 0.5) * 1.45);
-    colour *= mix(0.42, 1.0, vignette);
+    colour *= mix(0.38, 1.0, vignette);
 
     return half4(half3(clamp(colour, 0.0, 1.0)), 1.0);
 }

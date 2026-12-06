@@ -1363,7 +1363,14 @@ class MusicPlayerManager(private val context: Context) {
             .trim()
     }
 
+    private fun isVoiceCallActive(): Boolean {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return false
+        return am.mode == android.media.AudioManager.MODE_IN_CALL ||
+            am.mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+    }
+
     private fun precacheNextTrack() {
+        if (isVoiceCallActive()) return
         val q = _state.value.queue
         val curIdx = _state.value.queueIndex
         val nextIdx = curIdx + 1
@@ -1371,6 +1378,7 @@ class MusicPlayerManager(private val context: Context) {
         val nextTrack = q[nextIdx]
         if (nextTrack.sourceType == AudioSourceType.YOUTUBE) {
             val videoId = extractVideoId(nextTrack.streamUrl.ifEmpty { nextTrack.id })
+            if (com.cypher.music.network.streaming.YouTubeStreamResolver.isTemporarilyBlocked(videoId)) return
             val cached = streamUrlPrecacheMap[videoId]
             val hasFreshUrl = cached != null &&
                 StreamUrlPolicy.isFresh(cached.resolvedAtMs, System.currentTimeMillis())
@@ -1467,17 +1475,24 @@ class MusicPlayerManager(private val context: Context) {
         youTubePlayer?.loadVideo(videoId, (positionMs / 1000f).coerceAtLeast(0f))
     }
 
-    fun playTrack(track: Track, newQueue: List<Track> = listOf(track)) {
+    fun playTrack(
+        track: Track,
+        newQueue: List<Track> = listOf(track),
+        startPositionMs: Long = 0L
+    ) {
         pendingRestorePositionMs = null
         val index = newQueue.indexOfFirst { it.id == track.id }.let { if (it == -1) 0 else it }
+        val safeStartMs = startPositionMs.coerceAtLeast(0L)
 
-        Log.d("AppleMusicPlayer", "playTrack: '${track.title}' (${track.sourceType})")
+        Log.d("AppleMusicPlayer", "playTrack: '${track.title}' (${track.sourceType}) startAt=${safeStartMs}ms")
         userPausedDuringLoad = false
         ignoredPauseRecoveries = 0
         playCountTracker.startSession(track.id)
 
-        _playbackPositionMs.value = 0L
-        _playbackProgress.value = 0f
+        _playbackPositionMs.value = safeStartMs
+        _playbackProgress.value = if (track.durationMs > 0 && safeStartMs > 0L) {
+            (safeStartMs.toFloat() / track.durationMs.toFloat()).coerceIn(0f, 1f)
+        } else 0f
 
         _state.update {
             it.copy(
@@ -1486,7 +1501,7 @@ class MusicPlayerManager(private val context: Context) {
                 queueIndex = index,
                 isBuffering = true,
                 isPlaying = true,
-                currentPositionMs = 0L,
+                currentPositionMs = safeStartMs,
                 durationMs = track.durationMs
             )
         }
@@ -1566,7 +1581,11 @@ class MusicPlayerManager(private val context: Context) {
                     .setMediaMetadata(metadata)
                     .build()
 
-                exoPlayer.setMediaItem(mediaItem)
+                if (safeStartMs > 0L) {
+                    exoPlayer.setMediaItem(mediaItem, safeStartMs)
+                } else {
+                    exoPlayer.setMediaItem(mediaItem)
+                }
                 exoPlayer.prepare()
                 exoPlayer.play()
                 Log.i("AppleMusicPlayer", "Playing '${track.title}' via ExoPlayer (offlineVault=$isPlayingOffline)")
@@ -1580,7 +1599,7 @@ class MusicPlayerManager(private val context: Context) {
                 // Streams are rendered by ExoPlayer from a resolved direct URL: the
                 // WebView IFrame hangs on BUFFERING on several devices, which left the
                 // app showing a playing song while only the silent carrier advanced.
-                startStreamingViaExo(track, videoId, loadToken, metadata)
+                startStreamingViaExo(track, videoId, loadToken, metadata, safeStartMs)
             }
 
             // Smooth crossfade fade-in for incoming track
@@ -1635,7 +1654,8 @@ class MusicPlayerManager(private val context: Context) {
         track: Track,
         videoId: String,
         token: Int,
-        metadata: MediaMetadata
+        metadata: MediaMetadata,
+        startPositionMs: Long = 0L
     ) {
         streamingViaExo = false
         pendingYouTubeVideoId = null
@@ -1660,7 +1680,7 @@ class MusicPlayerManager(private val context: Context) {
             if (token != loadAttemptToken) return@launch
             if (directUrl.isNullOrBlank()) {
                 Log.w("AppleMusicPlayer", "No direct stream for $videoId; using the IFrame engine")
-                startStreamingViaIframe(track, videoId, metadata)
+                startStreamingViaIframe(track, videoId, metadata, startPositionMs)
                 return@launch
             }
             streamUrlPrecacheMap[videoId] = CachedStreamUrl(directUrl, System.currentTimeMillis())
@@ -1675,12 +1695,15 @@ class MusicPlayerManager(private val context: Context) {
             )
             exoPlayer.volume = 1f
             exoPlayer.repeatMode = Player.REPEAT_MODE_OFF
-            exoPlayer.setMediaItem(
-                MediaItem.Builder()
-                    .setUri(Uri.parse(directUrl))
-                    .setMediaMetadata(metadata)
-                    .build()
-            )
+            val item = MediaItem.Builder()
+                .setUri(Uri.parse(directUrl))
+                .setMediaMetadata(metadata)
+                .build()
+            if (startPositionMs > 0L) {
+                exoPlayer.setMediaItem(item, startPositionMs)
+            } else {
+                exoPlayer.setMediaItem(item)
+            }
             exoPlayer.prepare()
             exoPlayer.play()
             ensurePlaybackService()
@@ -1698,7 +1721,12 @@ class MusicPlayerManager(private val context: Context) {
      * The official IFrame engine: a silent ExoPlayer carrier for the media session
      * plus the WebView player. Used only when a direct stream cannot be resolved.
      */
-    private fun startStreamingViaIframe(track: Track, videoId: String, metadata: MediaMetadata) {
+    private fun startStreamingViaIframe(
+        track: Track,
+        videoId: String,
+        metadata: MediaMetadata,
+        startPositionMs: Long = 0L
+    ) {
         streamingViaExo = false
         requestedYouTubeVideoId = videoId
         loadedYouTubeVideoId = null
@@ -1721,9 +1749,10 @@ class MusicPlayerManager(private val context: Context) {
         }
 
         val player = youTubePlayer
+        val startSeconds = (startPositionMs / 1000f).coerceAtLeast(0f)
         if (player != null) {
-            Log.d("AppleMusicPlayer", "Calling youTubePlayer.loadVideo($videoId)")
-            player.loadVideo(videoId, 0f)
+            Log.d("AppleMusicPlayer", "Calling youTubePlayer.loadVideo($videoId, $startSeconds)")
+            player.loadVideo(videoId, startSeconds)
         } else {
             Log.w("AppleMusicPlayer", "youTubePlayer not attached yet, queued as pending: $videoId")
             pendingYouTubeVideoId = videoId

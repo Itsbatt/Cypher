@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -201,394 +202,119 @@ fun CypherNowPlayingModal(
                 dynamicColors = ambientColors
             )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp)
-                    .padding(top = 16.dp, bottom = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                // Drag Pull Handle Indicator with generous touch area
+            val downloadProgressMap by MediaCacheManager.downloadProgressMap.collectAsState()
+            val downloadedTrackIds by MediaCacheManager.downloadedTrackIds.collectAsState()
+            val isDownloading = downloadProgressMap.containsKey(track.id)
+            val downloadPct = ((downloadProgressMap[track.id] ?: 0f) * 100).toInt()
+            val isDownloaded = track.isDownloaded || downloadedTrackIds.contains(track.id) || MediaCacheManager.isTrackDownloaded(context, track.id)
+
+            val heroArtwork: @Composable (Modifier) -> Unit = { artModifier ->
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { onDismiss() }
-                        .pointerInput(Unit) {
-                            detectVerticalDragGestures { _, dragAmount ->
-                                if (dragAmount > 10f) {
-                                    onDismiss()
-                                }
+                    modifier = artModifier
+                        .scale(artworkScale)
+                        .clickable {
+                            if (showQueueSheet) {
+                                showQueueSheet = false
+                                showLyrics = true
+                            } else {
+                                showLyrics = !showLyrics
                             }
+                        }
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    artworkSwipeAccumulator = 0f
+                                    artworkDragOffsetPx = 0f
+                                    artworkDragging = true
+                                },
+                                onDragCancel = {
+                                    artworkSwipeAccumulator = 0f
+                                    artworkDragging = false
+                                },
+                                onDragEnd = {
+                                    val distance = artworkSwipeAccumulator
+                                    artworkSwipeAccumulator = 0f
+                                    artworkDragging = false
+                                    artworkDragOffsetPx = 0f
+                                    if (distance <= -artworkSwipeThresholdPx) {
+                                        AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                        artworkSlideDirection = 1
+                                        latestOnNext()
+                                    } else if (distance >= artworkSwipeThresholdPx) {
+                                        AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                        artworkSlideDirection = -1
+                                        latestOnPrevious()
+                                    }
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    artworkSwipeAccumulator += dragAmount
+                                    artworkDragOffsetPx =
+                                        (artworkDragOffsetPx + dragAmount * 0.32f).coerceIn(-maxArtworkFollowPx, maxArtworkFollowPx)
+                                }
+                            )
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(42.dp)
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Color.White.copy(alpha = 0.35f))
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Center Area: Crossfade between Hero Artwork & Live Lyrics
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Crossfade(targetState = showLyrics, label = "LyricsOrArt") { lyricsActive ->
-                        if (lyricsActive) {
-                            CypherLyricsSheet(
-                                track = track,
-                                currentPositionMs = currentPositionMs,
-                                durationMs = playerState.durationMs,
-                                onSeekTo = onSeek,
-                                onClose = { showLyrics = false },
-                                accentColor = accentColor,
-                                liquidGlassConfig = liquidGlassConfig,
-                                ambientColors = ambientColors,
-                                showBackground = false
-                            )
-                        } else {
-                            // Giant Squircle Artwork with Apple Music Liquid Drop Shadow
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.92f)
-                                    .aspectRatio(1f)
-                                    .scale(artworkScale)
-                                    .clickable { showLyrics = true }
-                                    .pointerInput(Unit) {
-                                        detectHorizontalDragGestures(
-                                            onDragStart = {
-                                                artworkSwipeAccumulator = 0f
-                                                artworkDragOffsetPx = 0f
-                                                artworkDragging = true
-                                            },
-                                            onDragCancel = {
-                                                artworkSwipeAccumulator = 0f
-                                                artworkDragging = false
-                                            },
-                                            onDragEnd = {
-                                                val distance = artworkSwipeAccumulator
-                                                artworkSwipeAccumulator = 0f
-                                                artworkDragging = false
-                                                artworkDragOffsetPx = 0f
-                                                if (distance <= -artworkSwipeThresholdPx) {
-                                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                                                    artworkSlideDirection = 1
-                                                    latestOnNext()
-                                                } else if (distance >= artworkSwipeThresholdPx) {
-                                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                                                    artworkSlideDirection = -1
-                                                    latestOnPrevious()
-                                                }
-                                            },
-                                            onHorizontalDrag = { change, dragAmount ->
-                                                change.consume()
-                                                artworkSwipeAccumulator += dragAmount
-                                                artworkDragOffsetPx =
-                                                    (artworkDragOffsetPx + dragAmount * 0.32f).coerceIn(-maxArtworkFollowPx, maxArtworkFollowPx)
-                                            }
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                AnimatedContent(
-                                    targetState = track,
-                                    contentKey = { it.id },
-                                    transitionSpec = {
-                                        val direction = artworkSlideDirection
-                                        (slideInHorizontally(animationSpec = tween(260)) { width -> direction * width / 4 } +
-                                            fadeIn(animationSpec = tween(180)))
-                                            .togetherWith(
-                                                slideOutHorizontally(animationSpec = tween(260)) { width -> -direction * width / 4 } +
-                                                    fadeOut(animationSpec = tween(180))
-                                            )
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer { translationX = artworkFollowOffset },
-                                    label = "ArtworkSlide"
-                                ) { shownTrack ->
-                                    // The shadow belongs to the container, not to the image.
-                                    // Applying it to AsyncImage made the painter draw nothing,
-                                    // which is why the hero cover stayed as an empty square.
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .shadow(
-                                                elevation = if (playerState.isPlaying) 32.dp else 14.dp,
-                                                shape = RoundedCornerShape(24.dp),
-                                                ambientColor = ambientColors.accent.copy(alpha = 0.5f),
-                                                spotColor = ambientColors.dominant
-                                            )
-                                            .clip(RoundedCornerShape(24.dp))
-                                            .background(IosDarkCard)
-                                            .border(0.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
-                                    ) {
-                                        val cover = shownTrack.displayArtworkUrl
-                                        if (!cover.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = ImageRequest.Builder(context)
-                                                    .data(cover)
-                                                    .crossfade(true)
-                                                    .build(),
-                                                contentDescription = shownTrack.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            ArtworkPlaceholder(modifier = Modifier.fillMaxSize())
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Track Title, Artist, Quality Badge & Heart/Options
-                val downloadProgressMap by MediaCacheManager.downloadProgressMap.collectAsState()
-                val downloadedTrackIds by MediaCacheManager.downloadedTrackIds.collectAsState()
-                val isDownloading = downloadProgressMap.containsKey(track.id)
-                val downloadPct = ((downloadProgressMap[track.id] ?: 0f) * 100).toInt()
-                val isDownloaded = track.isDownloaded || downloadedTrackIds.contains(track.id) || MediaCacheManager.isTrackDownloaded(context, track.id)
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                color = IosDarkTextPrimary,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = track.artist,
-                                color = IosDarkTextSecondary,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable { onViewArtist(track.artist) }
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onToggleFavorite(track) }) {
-                                Icon(
-                                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                    contentDescription = "Favorito",
-                                    tint = if (isFavorite) accentColor else IosDarkTextSecondary,
-                                    modifier = Modifier.size(24.dp)
+                    AnimatedContent(
+                        targetState = track,
+                        contentKey = { it.id },
+                        transitionSpec = {
+                            val direction = artworkSlideDirection
+                            (slideInHorizontally(animationSpec = tween(260)) { width -> direction * width / 4 } +
+                                fadeIn(animationSpec = tween(180)))
+                                .togetherWith(
+                                    slideOutHorizontally(animationSpec = tween(260)) { width -> -direction * width / 4 } +
+                                        fadeOut(animationSpec = tween(180))
                                 )
-                            }
-                            IconButton(onClick = { showContextMenu = true }) {
-                                Icon(
-                                    imageVector = Icons.Filled.MoreHoriz,
-                                    contentDescription = "Más opciones",
-                                    tint = IosDarkTextSecondary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Minimalist Unified Format & Offline Capsule with clean dot indicator
-                    Box(
+                        },
                         modifier = Modifier
-                            .padding(top = 6.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isRemoteActive) Color(0xFF30D158).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.12f))
-                            .clickable { onOpenDevicePicker() }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
+                            .fillMaxSize()
+                            .graphicsLayer { translationX = artworkFollowOffset },
+                        label = "ArtworkSlide"
+                    ) { shownTrack ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .shadow(
+                                    elevation = if (playerState.isPlaying) 32.dp else 14.dp,
+                                    shape = RoundedCornerShape(24.dp),
+                                    ambientColor = ambientColors.accent.copy(alpha = 0.5f),
+                                    spotColor = ambientColors.dominant
+                                )
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(IosDarkCard)
+                                .border(0.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
                         ) {
-                            if (isRemoteActive) {
-                                Icon(
-                                    imageVector = Icons.Filled.Computer,
-                                    contentDescription = "PC",
-                                    tint = Color(0xFF30D158),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Reproduciendo en Cypher PC",
-                                    color = Color(0xFF30D158),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.5.sp
+                            val cover = shownTrack.displayArtworkUrl
+                            if (!cover.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(cover)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = shownTrack.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             } else {
-                                Text(
-                                    text = if (track.sourceType == AudioSourceType.LOCAL) "Lossless ALAC" else "Spatial Audio",
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.5.sp
-                                )
-
-                                if (isDownloaded) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    // Subtle, clean green dot indicator
-                                    Box(
-                                        modifier = Modifier
-                                            .size(4.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF30D158))
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = "Offline",
-                                        color = Color(0xFF30D158),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 0.5.sp
-                                    )
-                                } else if (isDownloading) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    CircularProgressIndicator(
-                                        strokeWidth = 1.2.dp,
-                                        color = accentColor,
-                                        modifier = Modifier.size(8.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "$downloadPct%",
-                                        color = accentColor,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 0.5.sp
-                                    )
-                                }
+                                ArtworkPlaceholder(modifier = Modifier.fillMaxSize())
                             }
                         }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Interactive Scrubber Progress Bar
-                CypherScrubber(
-                    progress = playbackProgress,
-                    durationMs = playerState.durationMs,
-                    onSeek = onSeek,
-                    hapticsEnabled = themePrefs.hapticsEnabled,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                // Playback Transport Controls
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            onPrevious()
-                        },
-                        modifier = Modifier.size(52.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SkipPrevious,
-                            contentDescription = "Anterior",
-                            tint = IosDarkTextPrimary,
-                            modifier = Modifier.size(38.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            onTogglePlayPause()
-                        },
-                        modifier = Modifier.size(80.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (playerState.isPlaying) Icons.Filled.PauseCircleFilled else Icons.Filled.PlayCircleFilled,
-                            contentDescription = if (playerState.isPlaying) "Pausar" else "Reproducir",
-                            tint = IosDarkTextPrimary,
-                            modifier = Modifier.size(76.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            onNext()
-                        },
-                        modifier = Modifier.size(52.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SkipNext,
-                            contentDescription = "Siguiente",
-                            tint = IosDarkTextPrimary,
-                            modifier = Modifier.size(38.dp)
-                        )
-                    }
-                }
-
-                // Interactive iOS Volume Slider
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeDown,
-                        contentDescription = "Volumen bajo",
-                        tint = IosDarkTextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-
-                    CypherVolumeSlider(
-                        volume = volumeFraction,
-                        onVolumeChange = onSetVolume,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 12.dp)
-                    )
-
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "Volumen alto",
-                        tint = IosDarkTextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // Bottom Tool Bar: Encased in Authentic Liquid Glass Pill
+            val bottomPill: @Composable (Boolean) -> Unit = { compact ->
+                val btnMod = if (compact) Modifier.size(36.dp) else Modifier
+                val iconSz = if (compact) 19.dp else 22.dp
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
                         .background(Color.White.copy(alpha = 0.10f))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
-                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                        .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 2.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -598,59 +324,558 @@ fun CypherNowPlayingModal(
                         IconButton(onClick = {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onToggleShuffle()
-                        }) {
+                        }, modifier = btnMod) {
                             Icon(
                                 imageVector = Icons.Filled.Shuffle,
                                 contentDescription = "Aleatorio",
                                 tint = if (playerState.isShuffle) accentColor else IosDarkTextSecondary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(iconSz)
                             )
                         }
 
                         IconButton(onClick = {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            showQueueSheet = false
                             showLyrics = !showLyrics
-                        }) {
+                        }, modifier = btnMod) {
                             Icon(
                                 imageVector = Icons.Filled.FormatQuote,
                                 contentDescription = "Letras",
                                 tint = if (showLyrics) accentColor else IosDarkTextSecondary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(iconSz)
                             )
                         }
 
                         IconButton(onClick = {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onOpenDevicePicker()
-                        }) {
+                        }, modifier = btnMod) {
                             Icon(
                                 imageVector = if (isRemoteActive) Icons.Filled.Computer else Icons.Filled.Airplay,
                                 contentDescription = "Dispositivos de audio",
                                 tint = if (isRemoteActive) Color(0xFF30D158) else IosDarkTextSecondary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(if (compact) 17.dp else 20.dp)
                             )
                         }
 
                         IconButton(onClick = {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onToggleRepeat()
-                        }) {
+                        }, modifier = btnMod) {
                             Icon(
                                 imageVector = if (playerState.repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
                                 contentDescription = "Repetir",
                                 tint = if (playerState.repeatMode != RepeatMode.OFF) accentColor else IosDarkTextSecondary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(iconSz)
                             )
                         }
 
-                        IconButton(onClick = { showQueueSheet = true }) {
+                        IconButton(onClick = {
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            showQueueSheet = !showQueueSheet
+                        }, modifier = btnMod) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                                 contentDescription = "Cola de reproducción",
                                 tint = if (showQueueSheet) accentColor else IosDarkTextSecondary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(iconSz)
                             )
                         }
+                    }
+                }
+            }
+
+            val isLandscapeEnv = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+                android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val modalMaxHeight = maxHeight
+                val isLandscape = maxWidth > modalMaxHeight
+                if (isLandscape) {
+                    val coverSize = minOf(modalMaxHeight * 0.68f, maxWidth * 0.36f)
+                    val showRightPanel = showLyrics || showQueueSheet
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 28.dp, vertical = 12.dp)
+                    ) {
+                        // Top dismiss handle in landscape
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(24.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { onDismiss() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(42.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color.White.copy(alpha = 0.35f))
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Left half: Artwork (clean, uncluttered layout when lyrics/queue are active)
+                            Column(
+                                modifier = Modifier
+                                    .weight(if (showRightPanel) 0.40f else 0.46f)
+                                    .fillMaxHeight(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                val targetArtSize = if (showRightPanel) minOf(modalMaxHeight * 0.46f, 168.dp) else coverSize
+                                heroArtwork(Modifier.size(targetArtSize))
+
+                                if (showRightPanel) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        text = track.title,
+                                        color = IosDarkTextPrimary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = track.artist,
+                                        color = IosDarkTextSecondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(onClick = onPrevious, modifier = Modifier.size(38.dp)) {
+                                            Icon(Icons.Filled.SkipPrevious, "Anterior", tint = IosDarkTextPrimary, modifier = Modifier.size(26.dp))
+                                        }
+                                        IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(48.dp)) {
+                                            Icon(
+                                                if (playerState.isPlaying) Icons.Filled.PauseCircleFilled else Icons.Filled.PlayCircleFilled,
+                                                "Reproducir/Pausar",
+                                                tint = IosDarkTextPrimary,
+                                                modifier = Modifier.size(46.dp)
+                                            )
+                                        }
+                                        IconButton(onClick = onNext, modifier = Modifier.size(38.dp)) {
+                                            Icon(Icons.Filled.SkipNext, "Siguiente", tint = IosDarkTextPrimary, modifier = Modifier.size(26.dp))
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    // Compact 2-way switcher: Letras <-> Cola
+                                    Row(
+                                        modifier = Modifier
+                                            .height(38.dp)
+                                            .clip(RoundedCornerShape(19.dp))
+                                            .background(Color.White.copy(alpha = 0.10f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(19.dp))
+                                            .padding(horizontal = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                                    if (showLyrics && !showQueueSheet) {
+                                                        showLyrics = false
+                                                    } else {
+                                                        showQueueSheet = false
+                                                        showLyrics = true
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.FormatQuote,
+                                                contentDescription = "Letras",
+                                                tint = if (showLyrics && !showQueueSheet) Color.White else IosDarkTextSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                                    showQueueSheet = !showQueueSheet
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                                contentDescription = "Cola",
+                                                tint = if (showQueueSheet) Color.White else IosDarkTextSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(24.dp))
+
+                            // Right half: Queue (temporarily replacing lyrics), Live Lyrics, OR Controls
+                            if (showQueueSheet) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(0.60f)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color.Black.copy(alpha = 0.25f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(20.dp))
+                                        .padding(top = 8.dp)
+                                ) {
+                                    CypherQueueContent(
+                                        queue = playerState.queue,
+                                        queueIndex = playerState.queueIndex,
+                                        currentTrack = playerState.currentTrack,
+                                        isShuffle = playerState.isShuffle,
+                                        repeatMode = playerState.repeatMode,
+                                        onToggleShuffle = onToggleShuffle,
+                                        onToggleRepeat = onToggleRepeat,
+                                        onSelectIndex = onSelectQueueIndex,
+                                        onRemoveIndex = onRemoveQueueIndex,
+                                        onMoveIndex = onMoveQueueIndex,
+                                        onClearQueue = onClearQueue,
+                                        onDismiss = { showQueueSheet = false },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            } else if (showLyrics) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(0.60f)
+                                        .fillMaxHeight()
+                                ) {
+                                    CypherLyricsSheet(
+                                        track = track,
+                                        currentPositionMs = currentPositionMs,
+                                        durationMs = playerState.durationMs,
+                                        onSeekTo = onSeek,
+                                        onClose = { showLyrics = false },
+                                        accentColor = accentColor,
+                                        liquidGlassConfig = liquidGlassConfig,
+                                        ambientColors = ambientColors,
+                                        showBackground = false
+                                    )
+                                }
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(0.54f)
+                                        .fillMaxHeight(),
+                                    verticalArrangement = Arrangement.SpaceEvenly
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = track.title,
+                                                color = IosDarkTextPrimary,
+                                                fontSize = 20.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = track.artist,
+                                                color = IosDarkTextSecondary,
+                                                fontSize = 15.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.clickable { onViewArtist(track.artist) }
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = { onToggleFavorite(track) }) {
+                                                Icon(
+                                                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                                    contentDescription = "Favorito",
+                                                    tint = if (isFavorite) accentColor else IosDarkTextSecondary,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                            IconButton(onClick = { showContextMenu = true }) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.MoreHoriz,
+                                                    contentDescription = "Más opciones",
+                                                    tint = IosDarkTextSecondary,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    CypherScrubber(
+                                        progress = playbackProgress,
+                                        durationMs = playerState.durationMs,
+                                        onSeek = onSeek,
+                                        hapticsEnabled = themePrefs.hapticsEnabled,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(onClick = {
+                                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                            onPrevious()
+                                        }, modifier = Modifier.size(46.dp)) {
+                                            Icon(Icons.Filled.SkipPrevious, "Anterior", tint = IosDarkTextPrimary, modifier = Modifier.size(34.dp))
+                                        }
+                                        IconButton(onClick = {
+                                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                            onTogglePlayPause()
+                                        }, modifier = Modifier.size(64.dp)) {
+                                            Icon(
+                                                if (playerState.isPlaying) Icons.Filled.PauseCircleFilled else Icons.Filled.PlayCircleFilled,
+                                                if (playerState.isPlaying) "Pausar" else "Reproducir",
+                                                tint = IosDarkTextPrimary,
+                                                modifier = Modifier.size(60.dp)
+                                            )
+                                        }
+                                        IconButton(onClick = {
+                                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                            onNext()
+                                        }, modifier = Modifier.size(46.dp)) {
+                                            Icon(Icons.Filled.SkipNext, "Siguiente", tint = IosDarkTextPrimary, modifier = Modifier.size(34.dp))
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.VolumeDown, "Volumen bajo", tint = IosDarkTextSecondary, modifier = Modifier.size(16.dp))
+                                        CypherVolumeSlider(
+                                            volume = volumeFraction,
+                                            onVolumeChange = onSetVolume,
+                                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
+                                        )
+                                        Icon(Icons.AutoMirrored.Filled.VolumeUp, "Volumen alto", tint = IosDarkTextSecondary, modifier = Modifier.size(16.dp))
+                                    }
+
+                                    bottomPill(false)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp)
+                            .padding(top = 16.dp, bottom = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // Drag Pull Handle Indicator with generous touch area
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { onDismiss() }
+                                .pointerInput(Unit) {
+                                    detectVerticalDragGestures { _, dragAmount ->
+                                        if (dragAmount > 10f) {
+                                            onDismiss()
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(42.dp)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color.White.copy(alpha = 0.35f))
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Center Area: Crossfade between Hero Artwork & Live Lyrics
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Crossfade(targetState = showLyrics, label = "LyricsOrArt") { lyricsActive ->
+                                if (lyricsActive) {
+                                    CypherLyricsSheet(
+                                        track = track,
+                                        currentPositionMs = currentPositionMs,
+                                        durationMs = playerState.durationMs,
+                                        onSeekTo = onSeek,
+                                        onClose = { showLyrics = false },
+                                        accentColor = accentColor,
+                                        liquidGlassConfig = liquidGlassConfig,
+                                        ambientColors = ambientColors,
+                                        showBackground = false
+                                    )
+                                } else {
+                                    heroArtwork(Modifier.fillMaxWidth(0.92f).aspectRatio(1f))
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Track Title, Artist, Quality Badge & Heart/Options
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = track.title,
+                                        color = IosDarkTextPrimary,
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = track.artist,
+                                        color = IosDarkTextSecondary,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.clickable { onViewArtist(track.artist) }
+                                    )
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { onToggleFavorite(track) }) {
+                                        Icon(
+                                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                            contentDescription = "Favorito",
+                                            tint = if (isFavorite) accentColor else IosDarkTextSecondary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    IconButton(onClick = { showContextMenu = true }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.MoreHoriz,
+                                            contentDescription = "Más opciones",
+                                            tint = IosDarkTextSecondary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isRemoteActive) Color(0xFF30D158).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.12f))
+                                    .clickable { onOpenDevicePicker() }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isRemoteActive) {
+                                        Icon(Icons.Filled.Computer, "PC", tint = Color(0xFF30D158), modifier = Modifier.size(13.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Reproduciendo en Cypher PC", color = Color(0xFF30D158), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                    } else {
+                                        Text(
+                                            text = if (track.sourceType == AudioSourceType.LOCAL) "Lossless ALAC" else "Spatial Audio",
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            letterSpacing = 0.5.sp
+                                        )
+                                        if (isDownloaded) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(Color(0xFF30D158)))
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text("Offline", color = Color(0xFF30D158), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+                                        } else if (isDownloading) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            CircularProgressIndicator(strokeWidth = 1.2.dp, color = accentColor, modifier = Modifier.size(8.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("$downloadPct%", color = accentColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        CypherScrubber(
+                            progress = playbackProgress,
+                            durationMs = playerState.durationMs,
+                            onSeek = onSeek,
+                            hapticsEnabled = themePrefs.hapticsEnabled,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { AppHaptics.actionClick(themePrefs.hapticsEnabled); onPrevious() }, modifier = Modifier.size(52.dp)) {
+                                Icon(Icons.Filled.SkipPrevious, "Anterior", tint = IosDarkTextPrimary, modifier = Modifier.size(38.dp))
+                            }
+                            IconButton(onClick = { AppHaptics.actionClick(themePrefs.hapticsEnabled); onTogglePlayPause() }, modifier = Modifier.size(80.dp)) {
+                                Icon(
+                                    imageVector = if (playerState.isPlaying) Icons.Filled.PauseCircleFilled else Icons.Filled.PlayCircleFilled,
+                                    contentDescription = if (playerState.isPlaying) "Pausar" else "Reproducir",
+                                    tint = IosDarkTextPrimary,
+                                    modifier = Modifier.size(76.dp)
+                                )
+                            }
+                            IconButton(onClick = { AppHaptics.actionClick(themePrefs.hapticsEnabled); onNext() }, modifier = Modifier.size(52.dp)) {
+                                Icon(Icons.Filled.SkipNext, "Siguiente", tint = IosDarkTextPrimary, modifier = Modifier.size(38.dp))
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.VolumeDown, "Volumen bajo", tint = IosDarkTextSecondary, modifier = Modifier.size(18.dp))
+                            CypherVolumeSlider(volume = volumeFraction, onVolumeChange = onSetVolume, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+                            Icon(Icons.AutoMirrored.Filled.VolumeUp, "Volumen alto", tint = IosDarkTextSecondary, modifier = Modifier.size(18.dp))
+                        }
+
+                        bottomPill(false)
                     }
                 }
             }
@@ -706,7 +931,8 @@ fun CypherNowPlayingModal(
     }
 
     // Up Next Queue Sheet
-    if (showQueueSheet) {
+    if (showQueueSheet && android.content.res.Configuration.ORIENTATION_LANDSCAPE !=
+        androidx.compose.ui.platform.LocalConfiguration.current.orientation) {
         CypherQueueSheet(
             queue = playerState.queue,
             queueIndex = playerState.queueIndex,

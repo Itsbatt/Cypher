@@ -6,10 +6,15 @@ import android.util.Log
 import android.webkit.CookieManager
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.net.URI
+import java.security.GeneralSecurityException
 import java.security.MessageDigest
 
 data class YouTubeAccountSession(
@@ -191,25 +196,49 @@ class YouTubeAccountManager(private val context: Context) {
         }
     }
 
-    private var activeUserId: String = "default"
-    private var prefs: SharedPreferences = createEncryptedPrefs(activeUserId)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val prefsLock = Any()
 
-    private val _session = MutableStateFlow(loadSession())
+    @Volatile
+    private var activeUserId: String = "default"
+    @Volatile
+    private var prefs: SharedPreferences = context.getSharedPreferences("yt_account_default", Context.MODE_PRIVATE)
+
+    private val _session = MutableStateFlow(YouTubeAccountSession())
     val session: StateFlow<YouTubeAccountSession> = _session.asStateFlow()
+
+    init {
+        ioScope.launch {
+            val resolved = synchronized(prefsLock) {
+                createEncryptedPrefs(activeUserId).also { prefs = it }
+            }
+            _session.value = loadSession(resolved)
+        }
+    }
+
+    private fun buildEncryptedPrefs(userId: String): SharedPreferences {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+
+        return EncryptedSharedPreferences.create(
+            context,
+            "yt_secure_account_$userId",
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
 
     private fun createEncryptedPrefs(userId: String): SharedPreferences {
         return try {
-            val masterKey = MasterKey.Builder(context)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-
-            val securePrefs = EncryptedSharedPreferences.create(
-                context,
-                "yt_secure_account_$userId",
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
+            val securePrefs = try {
+                buildEncryptedPrefs(userId)
+            } catch (ge: GeneralSecurityException) {
+                Log.w(TAG, "Corrupt EncryptedSharedPreferences for $userId (${ge.javaClass.simpleName}), recreating...", ge)
+                runCatching { context.deleteSharedPreferences("yt_secure_account_$userId") }
+                buildEncryptedPrefs(userId)
+            }
 
             // Migrate legacy plain text prefs if exists
             val legacyPrefs = context.getSharedPreferences("yt_account_$userId", Context.MODE_PRIVATE)
@@ -232,18 +261,23 @@ class YouTubeAccountManager(private val context: Context) {
     }
 
     fun setUserId(userId: String) {
-        activeUserId = userId.trim().lowercase().ifEmpty { "default" }
-        prefs = createEncryptedPrefs(activeUserId)
-        _session.value = loadSession()
+        val normalized = userId.trim().lowercase().ifEmpty { "default" }
+        activeUserId = normalized
+        ioScope.launch {
+            val resolved = synchronized(prefsLock) {
+                createEncryptedPrefs(normalized).also { prefs = it }
+            }
+            _session.value = loadSession(resolved)
+        }
     }
 
-    private fun loadSession(): YouTubeAccountSession {
-        val cookie = prefs.getString("cookie", null)
-        val sapisid = prefs.getString("sapisid", null)
-        val email = prefs.getString("email", null)
-        val authUser = prefs.getString("auth_user", "0").orEmpty().ifBlank { "0" }
-        val pageId = prefs.getString("page_id", null)?.takeIf { it.isNotBlank() }
-        val syncTime = prefs.getLong("last_sync", 0L)
+    private fun loadSession(targetPrefs: SharedPreferences = prefs): YouTubeAccountSession {
+        val cookie = targetPrefs.getString("cookie", null)
+        val sapisid = targetPrefs.getString("sapisid", null)
+        val email = targetPrefs.getString("email", null)
+        val authUser = targetPrefs.getString("auth_user", "0").orEmpty().ifBlank { "0" }
+        val pageId = targetPrefs.getString("page_id", null)?.takeIf { it.isNotBlank() }
+        val syncTime = targetPrefs.getLong("last_sync", 0L)
         val isLoggedIn = !cookie.isNullOrBlank() && !sapisid.isNullOrBlank()
         return YouTubeAccountSession(
             isLoggedIn = isLoggedIn,

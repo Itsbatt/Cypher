@@ -19,6 +19,18 @@ import java.net.NetworkInterface
 import java.util.UUID
 
 @Serializable
+data class MobileHandoffPayload(
+    val handoffId: Long,
+    val videoId: String? = null,
+    val title: String,
+    val artist: String = "",
+    val album: String = "Cypher",
+    val artwork: String? = null,
+    val durationMs: Long = 0,
+    val positionMs: Long = 0
+)
+
+@Serializable
 data class ConnectStatus(
     val connected: Boolean = true,
     val videoId: String? = null,
@@ -29,7 +41,8 @@ data class ConnectStatus(
     val playing: Boolean = false,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
-    val volume: Float = 1.0f
+    val volume: Float = 1.0f,
+    val handoff: MobileHandoffPayload? = null
 )
 
 /**
@@ -104,7 +117,8 @@ class ConnectServer(
             playing = playback.playing,
             positionMs = playback.positionMs,
             durationMs = playback.durationMs,
-            volume = appState.snapshot().preferences.volume
+            volume = appState.snapshot().preferences.volume,
+            handoff = appState.currentMobileHandoff()
         )
         val jsonBytes = json.encodeToString(status).toByteArray(Charsets.UTF_8)
         exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
@@ -154,8 +168,13 @@ class ConnectServer(
                         val artist = element?.get("artist")?.jsonPrimitive?.content ?: "YouTube Music"
                         val artwork = element?.get("artwork")?.jsonPrimitive?.content
                         val dur = element?.get("durationMs")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
-                        appState.playRemoteHandoff(vid, title, artist, dur, artwork)
+                        val posMs = element?.get("positionMs")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                        appState.playRemoteHandoff(vid, title, artist, dur, artwork, posMs)
                     }
+                }
+                "ack_handoff" -> {
+                    val id = value?.toLongOrNull()
+                    if (id != null) appState.ackMobileHandoff(id)
                 }
             }
         }

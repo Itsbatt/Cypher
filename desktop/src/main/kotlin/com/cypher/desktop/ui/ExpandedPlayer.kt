@@ -373,6 +373,7 @@ fun ExpandedPlayer(playback: PlaybackState, ui: UiState, accent: Color, state: A
                             artworkColors = coverColors,
                             fullscreen = true,
                             playing = playback.playing,
+                            durationMs = playback.durationMs,
                             modifier = Modifier.fillMaxSize().padding(end = 56.dp)
                         )
                     }

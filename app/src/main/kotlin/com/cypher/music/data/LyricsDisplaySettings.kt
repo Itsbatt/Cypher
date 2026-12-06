@@ -24,7 +24,16 @@ enum class LyricAlignment(val label: String, val textAlign: TextAlign) {
 
 enum class LyricColorMode(val label: String) {
     THEME_ACCENT("Acento del Tema"),
-    ARTWORK_PALETTE("Color de Carátula")
+    ARTWORK_PALETTE("Color de Carátula"),
+    WHITE("Blanco Nítido")
+}
+
+enum class LyricShaderMode(val label: String) {
+    NONE("Ninguno"),
+    AURORA("Aurora"),
+    GLOW("Resplandor"),
+    LIQUID("Líquido"),
+    NEON("Neón")
 }
 
 data class LyricsDisplaySettings(
@@ -32,7 +41,8 @@ data class LyricsDisplaySettings(
     val alignment: LyricAlignment = LyricAlignment.START,
     val inactiveOpacity: Float = 0.45f,
     val inactiveBlurDp: Float = 0f,
-    val colorMode: LyricColorMode = LyricColorMode.THEME_ACCENT
+    val colorMode: LyricColorMode = LyricColorMode.ARTWORK_PALETTE,
+    val shaderMode: LyricShaderMode = LyricShaderMode.AURORA
 )
 
 class LyricsSettingsManager(context: Context) {
@@ -44,7 +54,8 @@ class LyricsSettingsManager(context: Context) {
     private fun loadSettings(): LyricsDisplaySettings {
         val sizeName = prefs.getString("font_size", LyricFontSize.MEDIUM.name) ?: LyricFontSize.MEDIUM.name
         val alignName = prefs.getString("alignment", LyricAlignment.START.name) ?: LyricAlignment.START.name
-        val colorName = prefs.getString("color_mode", LyricColorMode.THEME_ACCENT.name) ?: LyricColorMode.THEME_ACCENT.name
+        val colorName = prefs.getString("color_mode", LyricColorMode.ARTWORK_PALETTE.name) ?: LyricColorMode.ARTWORK_PALETTE.name
+        val shaderName = prefs.getString("shader_mode", LyricShaderMode.AURORA.name) ?: LyricShaderMode.AURORA.name
         val opacity = prefs.getFloat("inactive_opacity", 0.45f)
         val blur = prefs.getFloat("inactive_blur", 0f)
 
@@ -53,7 +64,8 @@ class LyricsSettingsManager(context: Context) {
             alignment = runCatching { LyricAlignment.valueOf(alignName) }.getOrDefault(LyricAlignment.START),
             inactiveOpacity = opacity,
             inactiveBlurDp = blur,
-            colorMode = runCatching { LyricColorMode.valueOf(colorName) }.getOrDefault(LyricColorMode.THEME_ACCENT)
+            colorMode = runCatching { LyricColorMode.valueOf(colorName) }.getOrDefault(LyricColorMode.ARTWORK_PALETTE),
+            shaderMode = runCatching { LyricShaderMode.valueOf(shaderName) }.getOrDefault(LyricShaderMode.AURORA)
         )
     }
 
@@ -64,6 +76,7 @@ class LyricsSettingsManager(context: Context) {
             put("font_size", current.fontSize.name)
             put("alignment", current.alignment.name)
             put("color_mode", current.colorMode.name)
+            put("shader_mode", current.shaderMode.name)
             put("inactive_opacity", current.inactiveOpacity.toDouble())
             put("inactive_blur", current.inactiveBlurDp.toDouble())
         }.toString()
@@ -76,6 +89,7 @@ class LyricsSettingsManager(context: Context) {
             .putString("font_size", parsed.optString("font_size", LyricFontSize.MEDIUM.name))
             .putString("alignment", parsed.optString("alignment", LyricAlignment.START.name))
             .putString("color_mode", parsed.optString("color_mode", LyricColorMode.THEME_ACCENT.name))
+            .putString("shader_mode", parsed.optString("shader_mode", LyricShaderMode.AURORA.name))
             .putFloat("inactive_opacity", parsed.optDouble("inactive_opacity", 0.45).toFloat())
             .putFloat("inactive_blur", parsed.optDouble("inactive_blur", 0.0).toFloat())
             .apply()
@@ -88,6 +102,7 @@ class LyricsSettingsManager(context: Context) {
             .putString("font_size", newSettings.fontSize.name)
             .putString("alignment", newSettings.alignment.name)
             .putString("color_mode", newSettings.colorMode.name)
+            .putString("shader_mode", newSettings.shaderMode.name)
             .putFloat("inactive_opacity", newSettings.inactiveOpacity)
             .putFloat("inactive_blur", newSettings.inactiveBlurDp)
             .apply()

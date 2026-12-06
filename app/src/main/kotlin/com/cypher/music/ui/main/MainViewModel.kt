@@ -2034,6 +2034,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 com.cypher.music.data.LyricsStore.importJson(getApplication(), lyrArr.toString())
             }
 
+            val existingNames = playlistRepository.playlists.value
+                .map { it.name.trim().lowercase() }
+                .toMutableSet()
+            val pendingPlaylists = mutableListOf<Triple<String, String, Pair<String?, List<Track>>>>()
             var totalTracksImported = 0
             for (i in 0 until plArray.length()) {
                 val pObj = plArray.optJSONObject(i) ?: continue
@@ -2057,9 +2061,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (resolved != null) tracks.add(resolved)
                     }
                 }
-                totalTracksImported += tracks.size
-                viewModelScope.launch {
-                    playlistRepository.createPlaylist(name, desc, cover, tracks)
+                val key = name.trim().lowercase()
+                if (key !in existingNames) {
+                    existingNames.add(key)
+                    totalTracksImported += tracks.size
+                    pendingPlaylists.add(Triple(name, desc, cover to tracks))
                 }
             }
 
@@ -2083,12 +2089,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val settingsRestored = applyBackupSettings(root.optJSONObject("settings"))
 
-            playlistRepository.loadData()
-            refreshListeningStats()
-            refreshDynamicRecommendations()
+            viewModelScope.launch {
+                for ((plName, plDesc, plMeta) in pendingPlaylists) {
+                    playlistRepository.createPlaylist(plName, plDesc, plMeta.first, plMeta.second)
+                }
+                playlistRepository.loadData()
+                refreshListeningStats()
+                refreshDynamicRecommendations()
+            }
 
             BackupImportSummary(
-                playlistsCount = plArray.length(),
+                playlistsCount = pendingPlaylists.size,
                 tracksCount = totalTracksImported,
                 favoritesCount = importedFavs,
                 analyticsCount = 0,

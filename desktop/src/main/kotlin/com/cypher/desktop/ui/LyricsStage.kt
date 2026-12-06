@@ -66,14 +66,21 @@ fun LyricsStage(
     artworkColors: List<Color> = emptyList(),
     fullscreen: Boolean,
     playing: Boolean,
+    durationMs: Long = 0L,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current.density
     val reduceMotion = prefs.reduceMotion || !prefs.animations
     val synced = lines.any { it.atMs >= 0 }
     val active = if (synced) lines.indexOfLast { it.atMs <= positionMs }.coerceAtLeast(0) else -1
+    val autoScrollUnsynced = !synced && durationMs > 0L && lines.size > 1
+    val targetFocus = when {
+        synced -> active.toFloat()
+        autoScrollUnsynced -> ((positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)) * lines.lastIndex
+        else -> 0f
+    }
     val focus by animateFloatAsState(
-        if (active >= 0) active.toFloat() else 0f,
+        targetFocus,
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 520, easing = FastOutSlowInEasing)
     )
 
@@ -106,6 +113,7 @@ fun LyricsStage(
                 accent = accent,
                 artworkColors = artworkColors,
                 fullscreen = fullscreen,
+                durationMs = durationMs,
                 width = size.width,
                 height = size.height,
                 density = density,
@@ -126,6 +134,7 @@ private fun paintLyrics(
     accent: Color,
     artworkColors: List<Color>,
     fullscreen: Boolean,
+    durationMs: Long,
     width: Float,
     height: Float,
     density: Float,
@@ -145,20 +154,23 @@ private fun paintLyrics(
         else -> if (fullscreen) 32f else 17f
     }
     val pitch = baseSize * density * spacing
-    // Untimed lyrics have no current line: they start at the top and never scroll.
-    val centerY = if (!synced) pitch * 1.2f else height * if (fullscreen) 0.46f else 0.44f
+    // Untimed lyrics without duration stay anchored at top; with duration they scroll smoothly.
+    val autoScrollUnsynced = !synced && durationMs > 0L && lines.size > 1
+    val centerY = if (!synced && !autoScrollUnsynced) pitch * 1.2f else height * if (fullscreen) 0.46f else 0.44f
     val inset = 5f * density
     // The line starts at `inset` and must end before the canvas does: measuring against
     // that same box is what keeps it inside the panel without a magic factor.
     val maxWidth = (width - inset * 2f).coerceAtLeast(1f)
     // Acento, el color de la portada o uno elegido a mano en Ajustes.
-    val activeBase = when (prefs.lyricsColor) {
+    // Active highlight tone: always lifted to high luminance so it pops over the dark liquid backdrop.
+    val rawActiveBase = when (prefs.lyricsColor) {
         "ARTWORK" -> artworkColors.firstOrNull() ?: Color.White
         "CUSTOM" -> Color(prefs.lyricsColorCustom)
         else -> accent
     }
-    val secondColor = artworkColors.getOrNull(1) ?: secondTone(activeBase)
-    val inactiveAlpha = prefs.lyricsInactiveOpacity.coerceIn(0.15f, 0.9f)
+    val activeBase = ensureReadableLyricTone(rawActiveBase)
+    val secondColor = ensureReadableLyricTone(artworkColors.getOrNull(1) ?: secondTone(activeBase))
+    val inactiveAlpha = prefs.lyricsInactiveOpacity.coerceIn(0.32f, 0.90f)
 
     val visible = ((height / pitch) / 2f).roundToInt() + 2
     val first = (focus.roundToInt() - visible).coerceAtLeast(0)
@@ -172,21 +184,17 @@ private fun paintLyrics(
 
         val sizeScale = if (isActive) 1.12f else (1f - distance * 0.02f).coerceAtLeast(0.86f)
         val fontSize = baseSize * density * sizeScale
-        val chunks = if (fullscreen) {
-            listOf(Chunk(text, 0, text.length))
-        } else {
-            chunksFor(text, fontSize, isActive, maxWidth)
-        }
+        val chunks = chunksFor(text, fontSize, isActive, maxWidth)
 
         val y = centerY + (index - focus) * pitch
         if (y < -pitch || y > height + pitch) continue
 
         val alpha = when {
-            isActive -> 1f
-            sung -> (inactiveAlpha * 0.9f).coerceAtLeast(0.12f)
-            else -> (inactiveAlpha * (1f - distance * 0.16f)).coerceIn(0.10f, 1f)
+            isActive -> 0.50f // Unsung part of the active line stays crisp translucent white
+            sung -> (inactiveAlpha * 0.85f).coerceAtLeast(0.24f)
+            else -> (inactiveAlpha * (1f - distance * 0.13f)).coerceIn(0.22f, 0.85f)
         }
-        val blur = if (!isActive && distance > 0.6f) (distance * 3.2f * density).coerceAtMost(14f) else 0f
+        val blur = if (!isActive && distance > 1.2f) ((distance - 1f) * 1.4f * density).coerceAtMost(6f) else 0f
         val progress = when {
             isActive -> karaokeProgress(lines, index, positionMs, prefs.lyricsAnimation)
             sung -> 1f
@@ -216,8 +224,13 @@ private fun paintLyrics(
                 canvas.translate(-pivotX, -rowY)
             }
 
-            // Tone before it is sung.
-            basePaint.color = withAlpha(activeBase, alpha)
+            // Subtle dark drop shadow behind every line for Spicy-Lyrics-level legibility.
+            shadowPaint.color = withAlpha(Color.Black, if (isActive) 0.55f else alpha * 0.65f)
+            shadowPaint.imageFilter = blurFilter(if (blur > 0f) blur + 1.5f * density else 2f * density)
+            canvas.drawTextLine(textLine, x, rowY + 2f * density, shadowPaint)
+
+            // Unsung / inactive lines are always crisp white so they never blend into the cover hue.
+            basePaint.color = withAlpha(Color.White, alpha)
             basePaint.imageFilter = blurFilter(blur)
             canvas.drawTextLine(textLine, x, rowY, basePaint)
 
@@ -226,9 +239,9 @@ private fun paintLyrics(
             val reveal = if (isActive) revealFor(chunk, text.length, progress) else 0f
             if (reveal > 0f) {
                 if (prefs.lyricsShader != "NONE") {
-                    glowPaint.color = withAlpha(activeBase, 0.5f)
+                    glowPaint.color = withAlpha(activeBase, 0.42f)
                     glowPaint.maskFilter = glowMaskFilter(
-                        (if (prefs.lyricsShader == "NEON") 24f else 13f) * density
+                        (if (prefs.lyricsShader == "NEON") 20f else 11f) * density
                     )
                     canvas.drawTextLine(textLine, x, rowY, glowPaint)
                 }
@@ -244,7 +257,7 @@ private fun paintLyrics(
                     lightPaint.shader = shader
                 } else {
                     lightPaint.shader = null
-                    lightPaint.color = withAlpha(activeBase, alpha)
+                    lightPaint.color = withAlpha(activeBase, 1f)
                 }
                 canvas.save()
                 // ascent is negative and descent positive in Skia: the box goes from the
@@ -267,6 +280,22 @@ private fun paintLyrics(
 
 private fun withAlpha(color: Color, alpha: Float): Int =
     ((alpha.coerceIn(0f, 1f) * 255).roundToInt() shl 24) or (color.toArgb() and 0x00FFFFFF)
+
+/**
+ * Keeps very dark cover tones from disappearing into the dark liquid backdrop while
+ * preserving the hue and saturation of the user's chosen lyric color and shader.
+ */
+private fun ensureReadableLyricTone(color: Color): Color {
+    val luma = 0.299f * color.red + 0.587f * color.green + 0.114f * color.blue
+    if (luma >= 0.42f) return color
+    val lift = ((0.50f - luma) / (1f - luma).coerceAtLeast(0.05f)).coerceIn(0.18f, 0.55f)
+    return Color(
+        red = color.red + (1f - color.red) * lift,
+        green = color.green + (1f - color.green) * lift,
+        blue = color.blue + (1f - color.blue) * lift,
+        alpha = 1f
+    )
+}
 
 /** 0..1 of the line already sung, interpolated between its timestamp and the next one. */
 private fun karaokeProgress(lines: List<LyricLine>, index: Int, positionMs: Long, animation: String): Float {
@@ -294,6 +323,7 @@ private fun revealFor(chunk: Chunk, lineLength: Int, progress: Float): Float {
  * Shared paints. Drawing happens on the UI thread only, so three of them cover the panel
  * and the full screen at once — no new Paint per line, per frame.
  */
+private val shadowPaint = Paint().apply { isAntiAlias = true }
 private val basePaint = Paint().apply { isAntiAlias = true }
 private val glowPaint = Paint().apply { isAntiAlias = true }
 private val lightPaint = Paint().apply { isAntiAlias = true }
@@ -402,9 +432,9 @@ half4 main(float2 p) {
     float w1 = sin((uv.x * 2.0 + uTime * 0.20) * 6.28318) * 0.5 + 0.5;
     float w2 = sin((uv.x * 1.15 - uTime * 0.13 + 0.35) * 6.28318) * 0.5 + 0.5;
     float3 c = mix(uAccent.rgb, uAccent2.rgb, w1);
-    c = mix(c, float3(1.0), w2 * 0.42);
+    c = mix(c, float3(1.0), w2 * 0.20);
     float sheen = pow(max(0.0, sin((uv.x * 1.6 - uTime * 0.35) * 6.28318)), 10.0);
-    c += sheen * 0.42;
+    c += sheen * 0.30;
     return half4(half3(clamp(c, 0.0, 1.0)), 1.0);
 }
 """
@@ -420,8 +450,8 @@ half4 main(float2 p) {
     float2 uv = p / max(uSize, float2(1.0, 1.0));
     float pulse = 0.5 + 0.5 * sin(uTime * 1.7);
     float core = 1.0 - abs(uv.y * 2.0 - 1.0) * 0.55;
-    float3 c = mix(uAccent.rgb, float3(1.0), 0.45 + pulse * 0.3);
-    c = mix(c, uAccent2.rgb, core * 0.3);
+    float3 c = mix(uAccent.rgb, float3(1.0), 0.18 + pulse * 0.24);
+    c = mix(c, uAccent2.rgb, core * 0.38);
     return half4(half3(clamp(c, 0.0, 1.0)), 1.0);
 }
 """

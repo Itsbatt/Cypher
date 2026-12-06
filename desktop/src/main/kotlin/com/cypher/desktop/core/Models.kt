@@ -180,7 +180,7 @@ data class Preferences(
     /** 0.2..0.9 opacity for the lines that are not being sung. */
     val lyricsInactiveOpacity: Float = 0.45f,
     /** ACCENT / ARTWORK / CUSTOM */
-    val lyricsColor: String = "ACCENT",
+    val lyricsColor: String = "ARTWORK",
     /** Used when [lyricsColor] is CUSTOM. */
     val lyricsColorCustom: Long = 0xFFD8BEE0,
     /** Automatic lookup through the registered providers. */

@@ -122,7 +122,7 @@ class AudioPlayer {
         }
     }
 
-    fun play(track: Track) {
+    fun play(track: Track, initialPositionMs: Long = 0L) {
         onLocalPlay?.invoke()
         if (!available) initialize()
         if (!available) {
@@ -193,8 +193,14 @@ class AudioPlayer {
                         }
                     }
                     setOnReady {
+                        val total = totalDuration.toMillis().toLong().takeIf { it > 0 } ?: track.durationMs
                         _state.update { current ->
-                            current.copy(durationMs = totalDuration.toMillis().toLong().takeIf { it > 0 } ?: track.durationMs)
+                            current.copy(durationMs = total)
+                        }
+                        if (initialPositionMs > 0L) {
+                            val targetMs = initialPositionMs.coerceAtMost((total - 500L).coerceAtLeast(0L))
+                            seek(javafx.util.Duration.millis(targetMs.toDouble()))
+                            _state.update { it.copy(positionMs = targetMs) }
                         }
                     }
                     play()

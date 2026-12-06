@@ -192,13 +192,15 @@ object MediaCacheManager {
         }
     }
 
+    const val EXO_USER_AGENT = "Cypher/1.0 (Linux; Android)"
+
     fun buildCacheDataSourceFactory(context: Context): CacheDataSource.Factory {
         val cache = getSimpleCache(context)
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(10000)
             .setReadTimeoutMs(15000)
-            .setUserAgent("Cypher/1.0 (Linux; Android)")
+            .setUserAgent(EXO_USER_AGENT)
 
         val upstreamFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
 

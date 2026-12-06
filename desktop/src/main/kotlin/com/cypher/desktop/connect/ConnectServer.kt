@@ -87,7 +87,13 @@ class ConnectServer(
         }
         val playback = appState.playback.value
         val track = playback.track
-        val extractedVid = track?.id?.takeIf { it.startsWith("yt:") }?.removePrefix("yt:")
+        val extractedVid = track?.id?.let { id ->
+            when {
+                id.startsWith("yt:") -> id.removePrefix("yt:")
+                id.startsWith("yt_") -> id.removePrefix("yt_")
+                else -> null
+            }
+        }
         val status = ConnectStatus(
             connected = true,
             videoId = extractedVid,

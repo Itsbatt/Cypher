@@ -1,20 +1,31 @@
 package com.cypher.music.network.streaming
 
+import com.cypher.music.playback.MediaCacheManager
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 /**
  * Direct InnerTube `player` call (~200 ms native HTTP, no Python subprocess).
- * Tries fast unencrypted clients (`ANDROID_VR`, `IOS`, `TVHTML5`) and verifies stream
- * reachability so blocked URLs seamlessly fall through to yt-dlp when needed.
+ * Queries unencrypted clients (`ANDROID_VR`, `TVHTML5`) and verifies that the
+ * resulting progressive audio URL is actually readable with ExoPlayer's own
+ * User-Agent before returning it, avoiding 403 retry loops in the player.
  */
 class InnertubeStreamApi(
     private val client: OkHttpClient = YouTubeHttp.client,
     private val userAgent: String = YouTubeHttp.ANDROID_USER_AGENT
 ) {
+
+    private val probeClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .followRedirects(true)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .build()
+    }
 
     private data class PlayerClientProfile(
         val name: String,
@@ -39,18 +50,6 @@ class InnertubeStreamApi(
             )
         ),
         PlayerClientProfile(
-            name = "IOS",
-            version = "20.03.02",
-            clientIdHeader = "5",
-            ua = "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)",
-            extraFields = mapOf(
-                "deviceMake" to "Apple",
-                "deviceModel" to "iPhone16,2",
-                "osName" to "iPhone",
-                "osVersion" to "18.2.1.22C161"
-            )
-        ),
-        PlayerClientProfile(
             name = "TVHTML5",
             version = "7.20230405.08.01",
             clientIdHeader = "7",
@@ -58,13 +57,19 @@ class InnertubeStreamApi(
         )
     )
 
-    /** @return a verified direct audio (or HLS) URL, or null when YouTube answered without one. */
+    /**
+     * @return a verified direct progressive audio URL readable by ExoPlayer, or null
+     * when YouTube requires cipher/PO-token resolution via yt-dlp.
+     */
     fun fetchAudioUrl(videoId: String): String? {
         if (videoId.isBlank()) return null
 
         for (profile in profiles) {
             val candidate = runCatching { queryClient(videoId, profile) }.getOrNull()
-            if (!candidate.isNullOrBlank() && isReachableStream(candidate, profile.ua)) {
+            if (!candidate.isNullOrBlank() &&
+                !candidate.contains(".m3u8", ignoreCase = true) &&
+                isReachableByExoPlayer(candidate)
+            ) {
                 return candidate
             }
         }
@@ -98,22 +103,21 @@ class InnertubeStreamApi(
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        client.newCall(request).execute().use { response ->
+        probeClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body?.string() ?: return null
             return InnertubeStreamParser.audioUrl(body)
         }
     }
 
-    private fun isReachableStream(url: String, ua: String): Boolean {
+    private fun isReachableByExoPlayer(url: String): Boolean {
         return runCatching {
-            val builder = Request.Builder()
+            val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", ua)
-            if (!url.contains(".m3u8", ignoreCase = true)) {
-                builder.header("Range", "bytes=0-1")
-            }
-            client.newCall(builder.build()).execute().use { res ->
+                .header("User-Agent", MediaCacheManager.EXO_USER_AGENT)
+                .header("Range", "bytes=0-1")
+                .build()
+            probeClient.newCall(request).execute().use { res ->
                 res.code in 200..299
             }
         }.getOrDefault(false)

@@ -36,12 +36,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,21 +53,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.cypher.music.playback.CypherConnectManager
 import com.cypher.music.ui.theme.CypherLavender
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * Cypher Remote (Control remoto de PC desde la app móvil).
- * Se conecta a Cypher PC en la red local (puerto 8484) y permite controlar
- * la reproducción, pistas y volumen en tiempo real.
+ * Usa [CypherConnectManager] como única fuente de estado para estar sincronizado
+ * con [CypherDeviceSheet] y el reproductor principal.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,156 +68,22 @@ fun CypherRemoteSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val connectManager = remember { CypherConnectManager.getInstance(context) }
 
-    val prefs = remember { context.getSharedPreferences("cypher_remote", android.content.Context.MODE_PRIVATE) }
-    var pcIp by remember { mutableStateOf(prefs.getString("last_pc_ip", "192.168.1.") ?: "192.168.1.") }
-    var isConnected by remember { mutableStateOf(false) }
-    var isConnecting by remember { mutableStateOf(false) }
+    val isConnected by connectManager.isConnected.collectAsState()
+    val isScanning by connectManager.isScanning.collectAsState()
+    val savedPcIp by connectManager.pcIp.collectAsState()
+    val remoteState by connectManager.remotePlayerState.collectAsState()
+    val volume by connectManager.remoteVolume.collectAsState()
 
-    var trackTitle by remember { mutableStateOf("Conectando con PC…") }
-    var trackArtist by remember { mutableStateOf("Cypher Desktop") }
-    var trackArtwork by remember { mutableStateOf<String?>(null) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var volume by remember { mutableFloatStateOf(0.8f) }
+    var ipInput by remember(savedPcIp) { mutableStateOf(savedPcIp ?: "192.168.1.") }
+    var isConnectingManual by remember { mutableStateOf(false) }
 
-    fun cleanIp(raw: String): String {
-        return raw.trim()
-            .removePrefix("http://")
-            .removePrefix("https://")
-            .substringBefore(":")
-            .substringBefore("?")
-            .substringBefore("/")
-    }
-
-    fun sendAction(action: String, value: String? = null) {
-        val ip = cleanIp(pcIp)
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                val url = URL("http://$ip:8484/api/action")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.connectTimeout = 2000
-                conn.readTimeout = 2000
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json")
-                val json = JSONObject().apply {
-                    put("action", action)
-                    if (value != null) put("value", value)
-                }
-                conn.outputStream.use { it.write(json.toString().toByteArray(Charsets.UTF_8)) }
-                conn.responseCode
-            }
-        }
-    }
-
-    fun testAndConnect(targetIp: String, showToastOnFail: Boolean = true) {
-        val ip = cleanIp(targetIp)
-        if (ip.isBlank()) return
-        isConnecting = true
-        scope.launch(Dispatchers.IO) {
-            val ok = runCatching {
-                val url = URL("http://$ip:8484/api/status")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 2500
-                conn.readTimeout = 2500
-                conn.responseCode == 200
-            }.getOrDefault(false)
-
-            withContext(Dispatchers.Main) {
-                isConnecting = false
-                if (ok) {
-                    pcIp = ip
-                    isConnected = true
-                    prefs.edit().putString("last_pc_ip", ip).apply()
-                    Toast.makeText(context, "¡Conectado con Cypher PC ($ip)!", Toast.LENGTH_SHORT).show()
-                } else if (showToastOnFail) {
-                    Toast.makeText(context, "No se pudo conectar con $ip:8484. Verifica que Cypher PC esté abierto en la misma red Wi-Fi.", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-
-    fun autoScan() {
-        isConnecting = true
-        val savedHint = prefs.getString("last_pc_ip", null)
-        scope.launch(Dispatchers.IO) {
-            val subnets = com.cypher.music.playback.CypherConnectManager.detectLanSubnets(context, savedHint)
-            var found: String? = null
-            for (baseSubnet in subnets) {
-                if (found != null) break
-                coroutineScope {
-                    val deferreds = (1..254).map { i ->
-                        async {
-                            val candidate = "$baseSubnet$i"
-                            val ok = runCatching {
-                                val conn = URL("http://$candidate:8484/api/status").openConnection() as HttpURLConnection
-                                conn.connectTimeout = 550
-                                conn.readTimeout = 550
-                                conn.responseCode == 200
-                            }.getOrDefault(false)
-                            if (ok) candidate else null
-                        }
-                    }
-                    for (d in deferreds) {
-                        val candidate = d.await()
-                        if (candidate != null) {
-                            found = candidate
-                            deferreds.forEach { it.cancel() }
-                            break
-                        }
-                    }
-                }
-            }
-
-            withContext(Dispatchers.Main) {
-                isConnecting = false
-                val detectedIp = found
-                if (detectedIp != null) {
-                    testAndConnect(detectedIp, showToastOnFail = false)
-                } else {
-                    Toast.makeText(context, "No se encontró ningún Cypher PC activo en tu red Wi-Fi (${subnets.firstOrNull().orEmpty()}*). Introduce la IP manualmente.", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        val saved = prefs.getString("last_pc_ip", null)
-        if (!saved.isNullOrBlank() && saved.count { it == '.' } == 3) {
-            testAndConnect(saved, showToastOnFail = false)
-        }
-    }
-
-    // Polling status loop
-    LaunchedEffect(isConnected, pcIp) {
-        if (!isConnected) return@LaunchedEffect
-        while (isConnected) {
-            val ip = cleanIp(pcIp)
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val url = URL("http://$ip:8484/api/status")
-                    val conn = url.openConnection() as HttpURLConnection
-                    conn.requestMethod = "GET"
-                    conn.connectTimeout = 1500
-                    conn.readTimeout = 1500
-                    if (conn.responseCode == 200) {
-                        val text = conn.inputStream.bufferedReader().use { it.readText() }
-                        val json = JSONObject(text)
-                        withContext(Dispatchers.Main) {
-                            trackTitle = json.optString("title", "Sin reproducción")
-                            trackArtist = json.optString("artist", "Cypher PC")
-                            trackArtwork = json.optString("artwork", null)?.takeIf { it.isNotBlank() }
-                            isPlaying = json.optBoolean("playing", false)
-                            volume = json.optDouble("volume", 0.8).toFloat()
-                        }
-                    }
-                }
-            }
-            delay(1500L)
-        }
-    }
+    val trackTitle = remoteState.currentTrack?.title ?: "Sin reproducción"
+    val trackArtist = remoteState.currentTrack?.artist?.takeIf { it.isNotBlank() } ?: "Cypher PC"
+    val trackArtwork = remoteState.currentTrack?.artworkUrl
+    val isPlaying = remoteState.isPlaying
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -268,8 +124,8 @@ fun CypherRemoteSheet(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 OutlinedTextField(
-                    value = pcIp,
-                    onValueChange = { pcIp = it },
+                    value = ipInput,
+                    onValueChange = { ipInput = it },
                     label = { Text("IP de Cypher PC (ej. 192.168.1.50)") },
                     singleLine = true,
                     colors = TextFieldDefaults.colors(
@@ -287,28 +143,62 @@ fun CypherRemoteSheet(
 
                 Button(
                     onClick = {
-                        testAndConnect(pcIp, showToastOnFail = true)
+                        isConnectingManual = true
+                        connectManager.connect(ipInput, activateRemote = true) { ok ->
+                            isConnectingManual = false
+                            if (ok) {
+                                Toast.makeText(context, "¡Conectado con Cypher PC (${connectManager.cleanIp(ipInput)})!", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "No se pudo conectar con ${connectManager.cleanIp(ipInput)}:8484. Verifica que Cypher PC esté abierto en la misma red Wi-Fi.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
                     },
-                    enabled = !isConnecting,
+                    enabled = !isConnectingManual && !isScanning,
                     colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text(if (isConnecting) "Conectando…" else "Conectar con PC", color = Color(0xFF14101A), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(
+                        if (isConnectingManual) "Conectando…" else "Conectar con PC",
+                        color = Color(0xFF14101A),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Button(
                     onClick = {
-                        autoScan()
+                        connectManager.autoScan(
+                            onFound = { ip ->
+                                connectManager.setRemoteActive(true)
+                                Toast.makeText(context, "¡Conectado con Cypher PC ($ip)!", Toast.LENGTH_SHORT).show()
+                            },
+                            onNotFound = {
+                                Toast.makeText(
+                                    context,
+                                    "No se encontró ningún Cypher PC activo en tu red Wi-Fi. Introduce la IP manualmente.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        )
                     },
-                    enabled = !isConnecting,
+                    enabled = !isConnectingManual && !isScanning,
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.10f)),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(44.dp)
                 ) {
-                    Text("🔍 Buscar PC automáticamente en Wi-Fi", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (isScanning) "Buscando PC en Wi-Fi…" else "🔍 Buscar PC automáticamente en Wi-Fi",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             } else {
                 // Connected Remote Control Panel
@@ -345,7 +235,7 @@ fun CypherRemoteSheet(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { sendAction("previous") }, modifier = Modifier.size(52.dp)) {
+                    IconButton(onClick = { connectManager.playPrevious() }, modifier = Modifier.size(52.dp)) {
                         Icon(Icons.Filled.SkipPrevious, "Anterior", tint = Color.White, modifier = Modifier.size(32.dp))
                     }
                     Spacer(modifier = Modifier.width(18.dp))
@@ -354,7 +244,7 @@ fun CypherRemoteSheet(
                             .size(64.dp)
                             .clip(CircleShape)
                             .background(accentColor)
-                            .clickable { sendAction("toggle"); isPlaying = !isPlaying },
+                            .clickable { connectManager.togglePlayPause() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -365,7 +255,7 @@ fun CypherRemoteSheet(
                         )
                     }
                     Spacer(modifier = Modifier.width(18.dp))
-                    IconButton(onClick = { sendAction("next") }, modifier = Modifier.size(52.dp)) {
+                    IconButton(onClick = { connectManager.playNext() }, modifier = Modifier.size(52.dp)) {
                         Icon(Icons.Filled.SkipNext, "Siguiente", tint = Color.White, modifier = Modifier.size(32.dp))
                     }
                 }
@@ -381,10 +271,7 @@ fun CypherRemoteSheet(
                     Spacer(modifier = Modifier.width(12.dp))
                     Slider(
                         value = volume,
-                        onValueChange = {
-                            volume = it
-                            sendAction("volume", it.toString())
-                        },
+                        onValueChange = { connectManager.setVolume(it) },
                         colors = SliderDefaults.colors(
                             thumbColor = accentColor,
                             activeTrackColor = accentColor
@@ -399,7 +286,7 @@ fun CypherRemoteSheet(
                     color = Color(0xFFE06A6A),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { isConnected = false }.padding(8.dp)
+                    modifier = Modifier.clickable { connectManager.disconnect() }.padding(8.dp)
                 )
             }
         }

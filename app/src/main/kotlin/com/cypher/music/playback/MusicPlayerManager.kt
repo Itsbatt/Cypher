@@ -1022,6 +1022,7 @@ class MusicPlayerManager(private val context: Context) {
                     com.cypher.music.network.StreamingTelemetry.recordError(403, error.message, "ExoPlayer:StreamPlayback")
                     scope.launch {
                         val videoId = extractVideoId(track.streamUrl.ifEmpty { track.id })
+                        val failedUrl = streamUrlPrecacheMap.remove(videoId)?.url
                         var attempt = 0
                         while (StreamUrlPolicy.shouldRetry(attempt)) {
                             Log.w("MusicPlayerManager", "Refreshing expired 403 stream URL for $videoId (attempt ${attempt + 1})")
@@ -1031,7 +1032,7 @@ class MusicPlayerManager(private val context: Context) {
                                 Log.e("MusicPlayerManager", "Failed to refresh 403 stream URL", e)
                                 null
                             }
-                            if (!freshUrl.isNullOrEmpty()) {
+                            if (!freshUrl.isNullOrEmpty() && freshUrl != failedUrl) {
                                 val tier = com.cypher.music.network.StreamingTelemetry.lastTierFor(videoId)
                                 val savedPos = _playbackPositionMs.value
                                 val metadata = MediaMetadata.Builder()
@@ -1377,6 +1378,8 @@ class MusicPlayerManager(private val context: Context) {
                 precacheJob?.cancel()
                 precacheJob = scope.launch(Dispatchers.IO) {
                     try {
+                        // Let the active track resolve and start buffering first without contention.
+                        delay(3000L)
                         Log.d("AppleMusicPlayer", "Gapless Pre-cache: Resolving next track stream: '${nextTrack.title}' ($videoId)")
                         val url = com.cypher.music.network.streaming.StreamResolvers.resolve(videoId)?.url
                         if (!url.isNullOrEmpty()) {

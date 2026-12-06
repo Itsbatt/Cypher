@@ -400,7 +400,7 @@ fun CypherDeviceSheet(
                                     .clickable(enabled = !isConnectingManual && manualIp.isNotBlank()) {
                                         isConnectingManual = true
                                         focusManager.clearFocus()
-                                        connectManager.connect(manualIp) { ok ->
+                                        connectManager.connect(manualIp, activateRemote = false) { ok ->
                                             isConnectingManual = false
                                             if (ok) {
                                                 Toast.makeText(context, "¡Conectado con Cypher PC ($manualIp)!", Toast.LENGTH_SHORT).show()

@@ -71,7 +71,12 @@ class CypherConnectManager private constructor(private val context: Context) {
             .substringBefore("/")
     }
 
-    fun connect(targetIp: String, silent: Boolean = false, onResult: (Boolean) -> Unit = {}) {
+    fun connect(
+        targetIp: String,
+        silent: Boolean = false,
+        activateRemote: Boolean = true,
+        onResult: (Boolean) -> Unit = {}
+    ) {
         val ip = cleanIp(targetIp)
         if (ip.isBlank()) {
             onResult(false)
@@ -90,7 +95,9 @@ class CypherConnectManager private constructor(private val context: Context) {
                 if (ok) {
                     _pcIp.value = ip
                     _isConnected.value = true
-                    _isRemoteActive.value = true
+                    if (activateRemote) {
+                        _isRemoteActive.value = true
+                    }
                     prefs.edit().putString("last_pc_ip", ip).apply()
                     startPolling(ip)
                     onResult(true)
@@ -177,12 +184,12 @@ class CypherConnectManager private constructor(private val context: Context) {
         val durMs = localState.durationMs.coerceAtLeast(track.durationMs)
         scope.launch {
             val resolvedVid = if (track.sourceType == AudioSourceType.YOUTUBE) {
-                track.streamUrl.ifBlank { track.id }.removePrefix("yt_").trim()
+                extractCleanVideoId(track.streamUrl.ifBlank { track.id })
             } else {
                 runCatching {
                     youTubeRepository.searchTracks("${track.artist} ${track.title}")
                         .firstOrNull()
-                        ?.let { it.streamUrl.ifBlank { it.id }.removePrefix("yt_").trim() }
+                        ?.let { extractCleanVideoId(it.streamUrl.ifBlank { it.id }) }
                 }.getOrNull().orEmpty()
             }
 
@@ -361,36 +368,59 @@ class CypherConnectManager private constructor(private val context: Context) {
         }
     }
 
+    private fun extractCleanVideoId(raw: String): String {
+        return raw.trim()
+            .removePrefix("yt_")
+            .removePrefix("yt:")
+            .substringAfterLast("v=")
+            .substringAfterLast("/")
+            .substringBefore("?")
+            .substringBefore("&")
+            .trim()
+    }
+
     fun autoScan(onFound: (String) -> Unit, onNotFound: () -> Unit) {
         if (_isScanning.value) return
         _isScanning.value = true
 
         scope.launch {
             val savedIp = prefs.getString("last_pc_ip", null)?.takeIf { it.count { c -> c == '.' } == 3 }
-            val subnets = detectLanSubnets(context, savedIp)
+            var found: String? = savedIp?.takeIf { candidate ->
+                runCatching {
+                    val conn = URL("http://$candidate:8484/api/status").openConnection() as HttpURLConnection
+                    conn.connectTimeout = 500
+                    conn.readTimeout = 500
+                    conn.responseCode == 200
+                }.getOrDefault(false)
+            }
 
-            var found: String? = null
-            for (subnet in subnets) {
-                if (found != null) break
-                coroutineScope {
-                    val deferreds = (1..254).map { i ->
-                        async {
-                            val candidate = "$subnet$i"
-                            val ok = runCatching {
-                                val conn = URL("http://$candidate:8484/api/status").openConnection() as HttpURLConnection
-                                conn.connectTimeout = 550
-                                conn.readTimeout = 550
-                                conn.responseCode == 200
-                            }.getOrDefault(false)
-                            if (ok) candidate else null
-                        }
-                    }
-                    for (d in deferreds) {
-                        val candidate = d.await()
-                        if (candidate != null) {
-                            found = candidate
-                            deferreds.forEach { it.cancel() }
-                            break
+            if (found == null) {
+                val subnets = detectLanSubnets(context, savedIp)
+                for (subnet in subnets) {
+                    if (found != null) break
+                    for (batch in (1..254).chunked(32)) {
+                        if (found != null) break
+                        coroutineScope {
+                            val deferreds = batch.map { i ->
+                                async {
+                                    val candidate = "$subnet$i"
+                                    val ok = runCatching {
+                                        val conn = URL("http://$candidate:8484/api/status").openConnection() as HttpURLConnection
+                                        conn.connectTimeout = 350
+                                        conn.readTimeout = 350
+                                        conn.responseCode == 200
+                                    }.getOrDefault(false)
+                                    if (ok) candidate else null
+                                }
+                            }
+                            for (d in deferreds) {
+                                val candidate = d.await()
+                                if (candidate != null && found == null) {
+                                    found = candidate
+                                    deferreds.forEach { it.cancel() }
+                                    break
+                                }
+                            }
                         }
                     }
                 }
@@ -400,7 +430,7 @@ class CypherConnectManager private constructor(private val context: Context) {
                 _isScanning.value = false
                 val detected = found
                 if (detected != null) {
-                    connect(detected)
+                    connect(detected, activateRemote = false)
                     onFound(detected)
                 } else {
                     onNotFound()

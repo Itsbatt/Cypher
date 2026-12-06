@@ -1,7 +1,9 @@
 package com.cypher.music.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,12 +18,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -35,8 +41,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +66,13 @@ fun AddToPlaylistSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val filteredPlaylists = remember(playlists, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) playlists
+        else playlists.filter { it.name.contains(q, ignoreCase = true) }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -126,7 +142,11 @@ fun AddToPlaylistSheet(
                         track.sourceType == AudioSourceType.LOCAL -> "Archivo local • Almacenamiento"
                         else -> "YouTube Music • Audio HD"
                     }
-                    val provenanceColor = if (!track.isAvailable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    val provenanceColor = if (!track.isAvailable) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    }
                     Text(
                         text = provenanceText,
                         color = provenanceColor,
@@ -140,6 +160,63 @@ fun AddToPlaylistSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            // Real-time Playlist Search Field (shown when user has playlists)
+            if (playlists.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.07f))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.5f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "Busca una lista...",
+                                color = Color.White.copy(alpha = 0.4f),
+                                fontSize = 14.sp
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Normal
+                            ),
+                            cursorBrush = SolidColor(accentColor),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.size(22.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Limpiar búsqueda",
+                                tint = Color.White.copy(alpha = 0.6f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
             // Action: Create New Playlist
             Row(
                 modifier = Modifier
@@ -148,7 +225,7 @@ fun AddToPlaylistSheet(
                     .clickable {
                         onCreateNewPlaylist()
                     }
-                    .padding(vertical = 12.dp, horizontal = 8.dp),
+                    .padding(vertical = 10.dp, horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -162,16 +239,16 @@ fun AddToPlaylistSheet(
                         imageVector = Icons.Filled.Add,
                         contentDescription = "Crear",
                         tint = accentColor,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
                 Spacer(modifier = Modifier.width(14.dp))
 
                 Text(
-                    text = "Nueva playlist...",
+                    text = "+ Nueva lista",
                     color = accentColor,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -193,16 +270,37 @@ fun AddToPlaylistSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Aún no tienes playlists creadas.\nToca «Nueva playlist...» para empezar.",
+                                text = "Aún no tienes playlists creadas.\nToca «+ Nueva lista» para empezar.",
                                 color = Color.White.copy(alpha = 0.5f),
                                 fontSize = 14.sp,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else if (filteredPlaylists.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 36.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Ninguna playlist coincide con «$searchQuery».",
+                                color = Color.White.copy(alpha = 0.5f),
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
                 } else {
-                    items(playlists) { playlist ->
-                        val isAdded = playlist.tracks.any { it.id == track.id }
+                    items(filteredPlaylists, key = { it.id }) { playlist ->
+                        val isAdded = playlist.tracks.any {
+                            it.id == track.id ||
+                                (track.streamUrl.isNotBlank() && it.streamUrl == track.streamUrl)
+                        }
+                        val checked = isAdded || selectedPlaylistId == playlist.id
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -232,20 +330,41 @@ fun AddToPlaylistSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = "${playlist.trackCount} canciones",
-                                    color = Color.White.copy(alpha = 0.6f),
-                                    fontSize = 12.sp
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${playlist.trackCount} canciones",
+                                        color = Color.White.copy(alpha = 0.58f),
+                                        fontSize = 12.sp
+                                    )
+                                    if (checked) {
+                                        Text(
+                                            text = "• Incluida",
+                                            color = accentColor,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
 
-                            if (isAdded || selectedPlaylistId == playlist.id) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Ya incluida",
-                                    tint = accentColor,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                            if (checked) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(accentColor.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = "Ya incluida",
+                                        tint = accentColor,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                         }
                     }

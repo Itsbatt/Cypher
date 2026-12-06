@@ -39,14 +39,25 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_PREV = "com.cypher.music.ACTION_PREV"
         const val ACTION_UPDATE = "com.cypher.music.ACTION_UPDATE"
 
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        /**
+         * Refreshes session binding only when the service is already alive.
+         * Calling `startService(ACTION_UPDATE)` after the OS reclaimed the background process
+         * caused `MediaSessionService.onStartCommand` to trigger `ForegroundServiceStartNotAllowedException`
+         * on Android 14+ (ColorOS, HyperOS, One UI) when playback was paused or idle.
+         */
         fun updateService(context: Context) {
+            if (!isRunning) return
             try {
                 val intent = Intent(context, PlaybackService::class.java).apply {
                     action = ACTION_UPDATE
                 }
                 context.startService(intent)
-            } catch (e: Exception) {
-                // Ignore if service cannot be contacted
+            } catch (_: Exception) {
+                // Ignore if background restrictions block service contact
             }
         }
     }
@@ -71,6 +82,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         setMediaNotificationProvider(buildNotificationProvider())
         createNotificationChannel()
         val session = MusicPlayerManager.getInstance(this).mediaLibrarySession
@@ -196,7 +208,13 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
-        super.onStartCommand(intent, flags, startId)
+        try {
+            super.onStartCommand(intent, flags, startId)
+        } catch (e: Exception) {
+            android.util.Log.w("PlaybackService", "Foreground promotion denied in background (${e.javaClass.simpleName}): ${e.message}")
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
 
         // Keep the service alive after the system reclaims it: media3 re-posts the
         // notification from the restored session.
@@ -208,6 +226,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         wakeLockObserverJob?.cancel()
         releasePlaybackWakeLock()
         if (isNoisyReceiverRegistered) {

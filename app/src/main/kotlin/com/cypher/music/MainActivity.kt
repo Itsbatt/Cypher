@@ -128,14 +128,27 @@ class MainActivity : ComponentActivity() {
 
         if (action == Intent.ACTION_VIEW || action == "android.intent.action.MUSIC_PLAYER") {
             val dataUri = intent.data ?: return
-            // Only audio handed over as a content or file URI is playable. Anything
-            // else (http, custom schemes, relative paths) is ignored instead of
-            // being resolved against the app's own storage.
+            // Only audio or .cypherpack handed over as a content or file URI is accepted.
             if (dataUri.scheme !in ACCEPTED_AUDIO_SCHEMES) {
-                Log.w(TAG, "Ignoring audio intent with unsupported scheme: ${dataUri.scheme}")
+                Log.w(TAG, "Ignoring intent with unsupported scheme: ${dataUri.scheme}")
                 return
             }
             val displayName = queryDisplayName(dataUri) ?: "Canción de audio"
+            if (displayName.endsWith(".cypherpack", ignoreCase = true) ||
+                dataUri.path?.endsWith(".cypherpack", ignoreCase = true) == true
+            ) {
+                intent.action = null
+                viewModel.importCypherPackUri(dataUri) { summary ->
+                    val msg = if (summary.success) {
+                        val settingsNote = if (summary.settingsRestored) " y ajustes" else ""
+                        "Paquete .cypherpack importado: ${summary.playlistsCount} playlists, ${summary.favoritesCount} favoritos$settingsNote"
+                    } else {
+                        "No se pudo importar .cypherpack: ${summary.errorMessage ?: "formato inválido"}"
+                    }
+                    android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+                }
+                return
+            }
             viewModel.playFromUri(dataUri, displayName)
         }
     }

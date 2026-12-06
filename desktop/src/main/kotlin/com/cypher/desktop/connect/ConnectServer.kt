@@ -21,6 +21,7 @@ import java.util.UUID
 @Serializable
 data class ConnectStatus(
     val connected: Boolean = true,
+    val videoId: String? = null,
     val title: String = "",
     val artist: String = "",
     val album: String = "",
@@ -86,8 +87,10 @@ class ConnectServer(
         }
         val playback = appState.playback.value
         val track = playback.track
+        val extractedVid = track?.id?.takeIf { it.startsWith("yt:") }?.removePrefix("yt:")
         val status = ConnectStatus(
             connected = true,
+            videoId = extractedVid,
             title = track?.title ?: "Sin reproducción",
             artist = track?.artist ?: "",
             album = track?.album ?: "",
@@ -137,6 +140,16 @@ class ConnectServer(
                 "seek" -> {
                     val frac = value?.toFloatOrNull()?.coerceIn(0f, 1f)
                     if (frac != null) appState.seek(frac)
+                }
+                "play_track" -> {
+                    val vid = (element?.get("videoId")?.jsonPrimitive?.content ?: value)?.trim().orEmpty()
+                    if (vid.isNotBlank()) {
+                        val title = element?.get("title")?.jsonPrimitive?.content ?: "Cypher Remote"
+                        val artist = element?.get("artist")?.jsonPrimitive?.content ?: "YouTube Music"
+                        val artwork = element?.get("artwork")?.jsonPrimitive?.content
+                        val dur = element?.get("durationMs")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                        appState.playRemoteHandoff(vid, title, artist, dur, artwork)
+                    }
                 }
             }
         }

@@ -395,10 +395,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // React to crossfade setting updates
+        // React to crossfade & autoplay setting updates
         viewModelScope.launch {
             themePreferencesManager.preferences.collect { prefs ->
                 playerManager.setCrossfadeDuration(prefs.crossfadeSeconds)
+                playerManager.setAutoplayEnabled(prefs.autoplayEnabled)
             }
         }
 
@@ -1854,7 +1855,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "format": "cypherpack",
                     "version": 1,
                     "app": "Cypher",
-                    "appVersion": "1.3.0",
+                    "appVersion": "${com.cypher.music.BuildConfig.VERSION_NAME}",
                     "createdAt": ${System.currentTimeMillis()},
                     "device": "Android",
                     "description": "Copia de seguridad y sincronización de Cypher"
@@ -1908,54 +1909,176 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun importCypherPackUri(uri: android.net.Uri, onDone: (BackupImportSummary) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val summary = try {
+                val app = getApplication<Application>()
+                val bytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: return@launch kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        onDone(BackupImportSummary(success = false, errorMessage = "No se pudo leer el archivo"))
+                    }
+                importBackupBytes(bytes)
+            } catch (e: Exception) {
+                BackupImportSummary(success = false, errorMessage = e.message)
+            }
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onDone(summary)
+            }
+        }
+    }
+
+    fun importBackupBytes(bytes: ByteArray): BackupImportSummary {
+        return try {
+            val app = getApplication<Application>()
+            if (bytes.size > 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()) {
+                var libraryJson = ""
+                var lyricsJson = ""
+                java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        when (entry.name) {
+                            "library.json", "cypher-library.json" -> {
+                                if (libraryJson.isBlank()) {
+                                    libraryJson = java.io.ByteArrayOutputStream().also { out ->
+                                        zis.copyTo(out)
+                                    }.toString(Charsets.UTF_8.name())
+                                }
+                            }
+                            "cypher-lyrics.json" -> {
+                                lyricsJson = java.io.ByteArrayOutputStream().also { out ->
+                                    zis.copyTo(out)
+                                }.toString(Charsets.UTF_8.name())
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+                if (lyricsJson.isNotBlank()) {
+                    com.cypher.music.data.LyricsStore.importJson(app, lyricsJson)
+                }
+                if (libraryJson.isBlank()) {
+                    BackupImportSummary(success = false, errorMessage = "El paquete no contiene library.json")
+                } else {
+                    importDatabaseBackup(libraryJson)
+                }
+            } else {
+                importDatabaseBackup(String(bytes, Charsets.UTF_8))
+            }
+        } catch (e: Exception) {
+            BackupImportSummary(success = false, errorMessage = e.message)
+        }
+    }
+
+    private fun parseCrossPlatformTrack(tObj: org.json.JSONObject): Track {
+        val rawId = tObj.optString("id", java.util.UUID.randomUUID().toString())
+        val isDesktopYt = rawId.startsWith("yt:") || tObj.has("videoId")
+        val videoId = when {
+            tObj.optString("videoId").isNotBlank() -> tObj.optString("videoId").trim()
+            rawId.startsWith("yt:") -> rawId.removePrefix("yt:").trim()
+            rawId.startsWith("yt_") -> rawId.removePrefix("yt_").trim()
+            else -> ""
+        }
+        val normalizedId = if (videoId.isNotBlank()) "yt_$videoId" else rawId
+        val art = tObj.optString("artworkUrl").ifBlank { tObj.optString("artwork") }.takeIf { it.isNotBlank() }
+        val stream = when {
+            tObj.optString("streamUrl").isNotBlank() -> tObj.optString("streamUrl")
+            videoId.isNotBlank() -> videoId
+            else -> tObj.optString("path", "")
+        }
+        val source = when {
+            isDesktopYt || normalizedId.startsWith("yt_") -> com.cypher.music.model.AudioSourceType.YOUTUBE
+            else -> runCatching {
+                com.cypher.music.model.AudioSourceType.valueOf(tObj.optString("sourceType", "LOCAL"))
+            }.getOrDefault(com.cypher.music.model.AudioSourceType.LOCAL)
+        }
+        return Track(
+            id = normalizedId,
+            title = tObj.optString("title", "Pista"),
+            artist = tObj.optString("artist", "Artista"),
+            album = tObj.optString("album", "Álbum"),
+            durationMs = tObj.optLong("durationMs", 0L),
+            artworkUrl = art,
+            streamUrl = stream,
+            sourceType = source
+        )
+    }
+
     fun importDatabaseBackup(jsonStr: String): BackupImportSummary {
         return try {
             val root = org.json.JSONObject(jsonStr)
             val plArray = root.optJSONArray("playlists") ?: org.json.JSONArray()
             val favArray = root.optJSONArray("favorites") ?: org.json.JSONArray()
 
+            // Build lookup catalog for Desktop .cypherpack archives (`tracks` + `remoteTracks`)
+            val catalogById = LinkedHashMap<String, Track>()
+            root.optJSONArray("tracks")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val rawKey = obj.optString("id")
+                    val parsed = parseCrossPlatformTrack(obj)
+                    catalogById[parsed.id] = parsed
+                    if (rawKey.isNotBlank()) catalogById[rawKey] = parsed
+                }
+            }
+            root.optJSONArray("remoteTracks")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val rawKey = obj.optString("id")
+                    val parsed = parseCrossPlatformTrack(obj)
+                    catalogById[parsed.id] = parsed
+                    if (rawKey.isNotBlank()) catalogById[rawKey] = parsed
+                }
+            }
+            root.optJSONArray("lyrics")?.let { lyrArr ->
+                com.cypher.music.data.LyricsStore.importJson(getApplication(), lyrArr.toString())
+            }
+
+            var totalTracksImported = 0
             for (i in 0 until plArray.length()) {
-                val pObj = plArray.getJSONObject(i)
+                val pObj = plArray.optJSONObject(i) ?: continue
                 val name = pObj.optString("name", "Playlist Importada")
                 val desc = pObj.optString("description", "")
-                val cover = pObj.optString("coverUri", null)
-                val tArray = pObj.optJSONArray("tracks") ?: org.json.JSONArray()
+                val cover = pObj.optString("coverUri").ifBlank { pObj.optString("artwork") }.takeIf { it.isNotBlank() }
                 val tracks = mutableListOf<Track>()
-                for (j in 0 until tArray.length()) {
-                    val tObj = tArray.getJSONObject(j)
-                    tracks.add(
-                        Track(
-                            id = tObj.optString("id", java.util.UUID.randomUUID().toString()),
-                            title = tObj.optString("title", "Pista"),
-                            artist = tObj.optString("artist", "Artista"),
-                            album = tObj.optString("album", "Álbum"),
-                            durationMs = tObj.optLong("durationMs", 0L),
-                            artworkUrl = tObj.optString("artworkUrl", null).ifEmpty { null },
-                            streamUrl = tObj.optString("streamUrl", ""),
-                            sourceType = runCatching { com.cypher.music.model.AudioSourceType.valueOf(tObj.optString("sourceType", "LOCAL")) }.getOrDefault(com.cypher.music.model.AudioSourceType.LOCAL)
-                        )
-                    )
+
+                val tArray = pObj.optJSONArray("tracks")
+                val idArray = pObj.optJSONArray("trackIds")
+                if (tArray != null) {
+                    for (j in 0 until tArray.length()) {
+                        val tObj = tArray.optJSONObject(j) ?: continue
+                        tracks.add(parseCrossPlatformTrack(tObj))
+                    }
+                } else if (idArray != null) {
+                    for (j in 0 until idArray.length()) {
+                        val refId = idArray.optString(j)
+                        val normalizedRef = if (refId.startsWith("yt:")) "yt_${refId.removePrefix("yt:")}" else refId
+                        val resolved = catalogById[refId] ?: catalogById[normalizedRef]
+                        if (resolved != null) tracks.add(resolved)
+                    }
                 }
+                totalTracksImported += tracks.size
                 viewModelScope.launch {
                     playlistRepository.createPlaylist(name, desc, cover, tracks)
                 }
             }
 
+            var importedFavs = 0
             for (i in 0 until favArray.length()) {
-                val fObj = favArray.getJSONObject(i)
-                val track = Track(
-                    id = fObj.optString("id", java.util.UUID.randomUUID().toString()),
-                    title = fObj.optString("title", "Pista"),
-                    artist = fObj.optString("artist", "Artista"),
-                    album = fObj.optString("album", "Álbum"),
-                    durationMs = fObj.optLong("durationMs", 0L),
-                    artworkUrl = fObj.optString("artworkUrl", null).ifEmpty { null },
-                    streamUrl = fObj.optString("streamUrl", ""),
-                    sourceType = runCatching { com.cypher.music.model.AudioSourceType.valueOf(fObj.optString("sourceType", "LOCAL")) }.getOrDefault(com.cypher.music.model.AudioSourceType.LOCAL)
-                )
+                val item = favArray.opt(i)
+                val track = when (item) {
+                    is org.json.JSONObject -> parseCrossPlatformTrack(item)
+                    is String -> {
+                        val normalizedRef = if (item.startsWith("yt:")) "yt_${item.removePrefix("yt:")}" else item
+                        catalogById[item] ?: catalogById[normalizedRef]
+                    }
+                    else -> null
+                } ?: continue
+
                 if (!favoritesManager.isFavorite(track.id)) {
                     favoritesManager.toggleFavorite(track)
                 }
+                importedFavs++
             }
 
             val settingsRestored = applyBackupSettings(root.optJSONObject("settings"))
@@ -1966,8 +2089,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             BackupImportSummary(
                 playlistsCount = plArray.length(),
-                tracksCount = 0,
-                favoritesCount = favArray.length(),
+                tracksCount = totalTracksImported,
+                favoritesCount = importedFavs,
                 analyticsCount = 0,
                 success = true,
                 settingsRestored = settingsRestored

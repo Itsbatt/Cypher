@@ -98,6 +98,22 @@
                 <data android:mimeType="application/x-ogg" />
                 <data android:mimeType="application/itunes" />
             </intent-filter>
+
+            <!-- Open universal .cypherpack backup bundles from Files, WhatsApp, Telegram, etc. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:pathPattern=".*\.cypherpack" />
+                <data android:pathPattern=".*\..*\.cypherpack" />
+                <data android:pathPattern=".*\..*\..*\.cypherpack" />
+            </intent-filter>
         </activity>
 
         <!-- Hands downloaded update APKs to the system installer; only cache/updates is shared. -->

@@ -186,6 +186,9 @@ class MusicPlayerManager(private val context: Context) {
 
     // Crossfade setting (0 = disabled, 2, 4, 6, 8 seconds)
     private var crossfadeSeconds: Int = 0
+    private var autoplayEnabled: Boolean = true
+    private var isAutoplayFetching: Boolean = false
+    private val radioRepository by lazy { com.cypher.music.network.YouTubeRepository() }
 
     // Listening time analytics callback: (track: Track, elapsedMs: Long, isNewPlay: Boolean)
     var onListeningTimeAccumulated: ((track: Track, elapsedMs: Long, isNewPlay: Boolean) -> Unit)? = null
@@ -1378,7 +1381,8 @@ class MusicPlayerManager(private val context: Context) {
                         val url = com.cypher.music.network.streaming.StreamResolvers.resolve(videoId)?.url
                         if (!url.isNullOrEmpty()) {
                             streamUrlPrecacheMap[videoId] = CachedStreamUrl(url, System.currentTimeMillis())
-                            Log.i("AppleMusicPlayer", "Gapless Pre-cache: Stream ready for $videoId (tier=${com.cypher.music.network.StreamingTelemetry.lastTierFor(videoId)})")
+                            MediaCacheManager.prefetchStreamChunk(context, url)
+                            Log.i("AppleMusicPlayer", "Gapless Pre-cache: Stream + 512KB buffer ready for $videoId (tier=${com.cypher.music.network.StreamingTelemetry.lastTierFor(videoId)})")
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         // A newer track replaced this pre-cache: not a failure.
@@ -1590,6 +1594,7 @@ class MusicPlayerManager(private val context: Context) {
      * racing the five second foreground-service deadline while a stream URL resolves.
      */
     private fun ensurePlaybackService() {
+        if (PlaybackService.isRunning) return
         try {
             androidx.core.content.ContextCompat.startForegroundService(
                 context,
@@ -1833,6 +1838,11 @@ class MusicPlayerManager(private val context: Context) {
         } else if (_state.value.repeatMode == RepeatMode.ALL) {
             0
         } else {
+            val lastTrack = _state.value.currentTrack ?: q.lastOrNull()
+            if (autoplayEnabled && lastTrack != null && !isAutoplayFetching) {
+                extendQueueWithAutoplay(lastTrack)
+                return
+            }
             // End of the queue: stop honestly. Returning here used to leave the UI
             // showing "playing" forever after the last track finished.
             bufferingWatchdogJob?.cancel()
@@ -1845,6 +1855,94 @@ class MusicPlayerManager(private val context: Context) {
             return
         }
         playTrack(q[nextIdx], q)
+    }
+
+    fun setAutoplayEnabled(enabled: Boolean) {
+        autoplayEnabled = enabled
+    }
+
+    /**
+     * Starts immediate playback of [seedTrack] and populates the queue in the background
+     * with ~25 dynamically related YouTube Music radio tracks (`RDAMVM`).
+     */
+    fun startRadio(seedTrack: Track) {
+        playTrack(seedTrack, listOf(seedTrack))
+        scope.launch {
+            val radioTracks = runCatching {
+                radioRepository.fetchRadioTracks(
+                    seedTrack = seedTrack,
+                    excludeIds = setOf(seedTrack.id),
+                    limit = 25
+                )
+            }.getOrDefault(emptyList())
+
+            if (radioTracks.isEmpty()) {
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "No se encontraron pistas similares para la radio.",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return@launch
+            }
+
+            val currentSnapshot = _state.value
+            if (currentSnapshot.currentTrack?.id == seedTrack.id) {
+                val mergedQueue = buildList {
+                    addAll(currentSnapshot.queue)
+                    val existingIds = currentSnapshot.queue.map { it.id }.toHashSet()
+                    for (candidate in radioTracks) {
+                        if (existingIds.add(candidate.id)) add(candidate)
+                    }
+                }
+                _state.update { it.copy(queue = mergedQueue) }
+                precacheNextTrack()
+                persistSession(force = true)
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Radio iniciada: ${radioTracks.size} canciones añadidas a la cola",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun extendQueueWithAutoplay(seedTrack: Track) {
+        isAutoplayFetching = true
+        _state.update { it.copy(isBuffering = true) }
+        scope.launch {
+            try {
+                val existingIds = _state.value.queue.map { it.id }.toSet()
+                val additions = runCatching {
+                    radioRepository.fetchRadioTracks(
+                        seedTrack = seedTrack,
+                        excludeIds = existingIds,
+                        limit = 15
+                    )
+                }.getOrDefault(emptyList())
+
+                if (additions.isNotEmpty()) {
+                    val currentQueue = _state.value.queue
+                    val nextStartIndex = currentQueue.size
+                    val extended = currentQueue + additions
+                    _state.update { it.copy(queue = extended, queueIndex = nextStartIndex) }
+                    playTrack(extended[nextStartIndex], extended)
+                } else {
+                    bufferingWatchdogJob?.cancel()
+                    youTubePlayer?.pause()
+                    if (exoPlayer.isPlaying) exoPlayer.pause()
+                    _playbackProgress.value = 1f
+                    _state.update { it.copy(isPlaying = false, isBuffering = false) }
+                    PlaybackService.updateService(context)
+                    persistSession(force = true)
+                }
+            } finally {
+                isAutoplayFetching = false
+            }
+        }
     }
 
     fun playPrevious() {

@@ -463,6 +463,76 @@ class YouTubeRepository {
         })
     }
 
+    /**
+     * Generates a dynamic YouTube Music radio mix (`RDAMVM<videoId>`) seeded from [seedTrack].
+     * Works for both YouTube tracks and local MP3 files (matched by artist + title).
+     */
+    suspend fun fetchRadioTracks(
+        seedTrack: Track,
+        excludeIds: Set<String> = emptySet(),
+        limit: Int = 25
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val rawCandidate = if (seedTrack.sourceType == com.cypher.music.model.AudioSourceType.YOUTUBE) {
+            seedTrack.streamUrl.ifBlank { seedTrack.id }.removePrefix("yt_").trim()
+        } else ""
+
+        val seedVideoId = if (rawCandidate.length in 8..16 && !rawCandidate.contains("/")) {
+            rawCandidate
+        } else {
+            runCatching {
+                searchTracks("${seedTrack.artist} ${seedTrack.title}")
+                    .firstOrNull()
+                    ?.let { it.streamUrl.ifBlank { it.id }.removePrefix("yt_").trim() }
+            }.getOrNull().orEmpty()
+        }
+
+        val blockedIds = excludeIds + setOf(seedTrack.id, "yt_$seedVideoId")
+
+        if (seedVideoId.isNotBlank()) {
+            val nextTracks = runCatching {
+                val bodyJson = JSONObject().apply {
+                    put("context", innerTubeContext())
+                    put("videoId", seedVideoId)
+                    put("playlistId", "RDAMVM$seedVideoId")
+                    put("isAudioOnly", true)
+                    put("enablePersistentPlaylistPanel", true)
+                }
+                val req = Request.Builder()
+                    .url("https://music.youtube.com/youtubei/v1/next?prettyPrint=false")
+                    .header("Content-Type", "application/json")
+                    .header("Origin", "https://music.youtube.com")
+                    .header("Referer", "https://music.youtube.com/")
+                    .header("X-Origin", "https://music.youtube.com")
+                    .header("Cookie", CONSENT_COOKIE)
+                    .header("X-YouTube-Client-Name", "67")
+                    .header("X-YouTube-Client-Version", "1.20240901.01.00")
+                    .header("User-Agent", ANDROID_USER_AGENT)
+                    .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) emptyList()
+                    else {
+                        val text = res.body?.string().orEmpty()
+                        if (text.isBlank()) emptyList()
+                        else InnerTubePageParser.parseRadioNextTracks(JSONObject(text))
+                    }
+                }
+            }.getOrDefault(emptyList())
+                .filter { it.id !in blockedIds }
+                .take(limit)
+
+            if (nextTracks.isNotEmpty()) return@withContext nextTracks
+        }
+
+        // Fallback when YouTube omits RDAMVM panel for a track
+        runCatching {
+            searchTracks("${seedTrack.artist} ${seedTrack.title} mix")
+                .filter { it.id !in blockedIds }
+                .take(limit)
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun getSmartRecommendations(
         favoriteArtists: List<String>,
         favoriteGenres: List<String>

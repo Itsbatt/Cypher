@@ -27,6 +27,7 @@ data class ThemePreferences(
     val ambientGlowIntensity: Float = 0.85f,
     val glassTintAlpha: Float = 0.05f,
     val crossfadeSeconds: Int = 0, // 0 = Desactivado, 2, 4, 6, 8
+    val autoplayEnabled: Boolean = true,
     val liquidGlassConfig: LiquidGlassConfig = LiquidGlassConfig(
         customColor1 = 0xFF9D7BB0L,
         customColor2 = 0xFF7A588EL,
@@ -101,6 +102,7 @@ class ThemePreferencesManager(private val context: Context) {
                 ambientGlowIntensity = json.optDouble("ambientGlowIntensity", 0.85).toFloat(),
                 glassTintAlpha = json.optDouble("glassTintAlpha", 0.05).toFloat(),
                 crossfadeSeconds = json.optInt("crossfadeSeconds", 0),
+                autoplayEnabled = json.optBoolean("autoplayEnabled", true),
                 liquidGlassConfig = LiquidGlassConfig(
                     colorMode = runCatching {
                         ShaderColorMode.valueOf(json.optString("shaderColorMode", ShaderColorMode.DYNAMIC.name))
@@ -157,6 +159,7 @@ class ThemePreferencesManager(private val context: Context) {
             put("ambientGlowIntensity", themePrefs.ambientGlowIntensity)
             put("glassTintAlpha", themePrefs.glassTintAlpha)
             put("crossfadeSeconds", themePrefs.crossfadeSeconds)
+            put("autoplayEnabled", themePrefs.autoplayEnabled)
             put("shaderColorMode", themePrefs.liquidGlassConfig.colorMode.name)
             put("shaderCustomColor1", themePrefs.liquidGlassConfig.customColor1)
             put("shaderCustomColor2", themePrefs.liquidGlassConfig.customColor2)

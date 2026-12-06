@@ -1,9 +1,10 @@
 package com.cypher.music.playback
 
 import android.content.Context
-import android.net.wifi.WifiManager
+import android.net.ConnectivityManager
 import com.cypher.music.model.AudioSourceType
 import com.cypher.music.model.Track
+import com.cypher.music.network.YouTubeRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,6 +20,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.net.URL
 
 class CypherConnectManager private constructor(private val context: Context) {
@@ -26,6 +29,7 @@ class CypherConnectManager private constructor(private val context: Context) {
     private val prefs = context.getSharedPreferences("cypher_remote", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
+    private val youTubeRepository by lazy { YouTubeRepository() }
 
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
@@ -117,24 +121,26 @@ class CypherConnectManager private constructor(private val context: Context) {
         }
     }
 
-    fun sendAction(action: String, value: String? = null) {
+    fun sendAction(action: String, value: String? = null, extra: Map<String, Any?> = emptyMap()) {
         val ip = _pcIp.value ?: return
         scope.launch {
             runCatching {
                 val conn = URL("http://$ip:8484/api/action").openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
-                conn.connectTimeout = 1500
-                conn.readTimeout = 1500
+                conn.connectTimeout = 2000
+                conn.readTimeout = 2000
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
                 val json = JSONObject().apply {
                     put("action", action)
                     if (value != null) put("value", value)
+                    for ((k, v) in extra) {
+                        if (v != null) put(k, v)
+                    }
                 }
                 conn.outputStream.use { it.write(json.toString().toByteArray(Charsets.UTF_8)) }
                 conn.responseCode
             }
-            // Trigger an immediate quick poll after sending action
             delay(150)
             pollStatusOnce(ip)
         }
@@ -147,6 +153,138 @@ class CypherConnectManager private constructor(private val context: Context) {
     fun setVolume(volume: Float) {
         _remoteVolume.value = volume
         sendAction("volume", volume.toString())
+    }
+
+    /**
+     * Transfers the song currently loaded on this phone to Cypher PC (`play_track` action)
+     * and switches the active output to the PC.
+     */
+    fun handoffPhoneToPc(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        val ip = _pcIp.value
+        val manager = MusicPlayerManager.activeInstance
+        val localState = manager?.state?.value
+        val track = localState?.currentTrack
+        if (ip.isNullOrBlank() || !_isConnected.value) {
+            onResult(false, "No estás conectado a Cypher PC")
+            return
+        }
+        if (track == null) {
+            onResult(false, "No hay ninguna canción activa en el teléfono")
+            return
+        }
+
+        val posMs = localState.currentPositionMs
+        val durMs = localState.durationMs.coerceAtLeast(track.durationMs)
+        scope.launch {
+            val resolvedVid = if (track.sourceType == AudioSourceType.YOUTUBE) {
+                track.streamUrl.ifBlank { track.id }.removePrefix("yt_").trim()
+            } else {
+                runCatching {
+                    youTubeRepository.searchTracks("${track.artist} ${track.title}")
+                        .firstOrNull()
+                        ?.let { it.streamUrl.ifBlank { it.id }.removePrefix("yt_").trim() }
+                }.getOrNull().orEmpty()
+            }
+
+            if (resolvedVid.isBlank()) {
+                withContext(Dispatchers.Main) {
+                    onResult(false, "No se pudo encontrar el equivalente online de «${track.title}»")
+                }
+                return@launch
+            }
+
+            val ok = runCatching {
+                val conn = URL("http://$ip:8484/api/action").openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 2500
+                conn.readTimeout = 2500
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                val payload = JSONObject().apply {
+                    put("action", "play_track")
+                    put("value", resolvedVid)
+                    put("videoId", resolvedVid)
+                    put("title", track.title)
+                    put("artist", track.artist)
+                    put("album", track.album)
+                    put("durationMs", durMs)
+                    if (!track.displayArtworkUrl.isNullOrBlank()) put("artwork", track.displayArtworkUrl)
+                    put("positionMs", posMs)
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                conn.responseCode == 200
+            }.getOrDefault(false)
+
+            withContext(Dispatchers.Main) {
+                if (ok) {
+                    manager.pause()
+                    setRemoteActive(true)
+                    onResult(true, "Enviada «${track.title}» a Cypher PC")
+                } else {
+                    onResult(false, "Cypher PC no aceptó la transferencia")
+                }
+            }
+            delay(300)
+            pollStatusOnce(ip)
+        }
+    }
+
+    /**
+     * Pulls the song currently playing on Cypher PC onto this phone, pauses the PC,
+     * and resumes at the same playback position locally.
+     */
+    fun handoffPcToPhone(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        val remoteTrack = _remotePlayerState.value.currentTrack
+        val remotePos = _remotePositionMs.value
+        val remoteDur = _remotePlayerState.value.durationMs
+        val manager = MusicPlayerManager.activeInstance
+        if (remoteTrack == null || manager == null) {
+            onResult(false, "No hay ninguna canción activa en Cypher PC")
+            return
+        }
+
+        scope.launch {
+            val directVid = remoteTrack.streamUrl.takeIf { it.isNotBlank() && !it.startsWith("remote:") }
+                ?.removePrefix("yt_")?.removePrefix("yt:")?.trim()
+
+            val playableTrack = if (!directVid.isNullOrBlank()) {
+                remoteTrack.copy(
+                    id = "yt_$directVid",
+                    streamUrl = directVid,
+                    sourceType = AudioSourceType.YOUTUBE
+                )
+            } else {
+                runCatching {
+                    youTubeRepository.searchTracks("${remoteTrack.title} ${remoteTrack.artist}").firstOrNull()
+                }.getOrNull()
+            }
+
+            if (playableTrack == null) {
+                withContext(Dispatchers.Main) {
+                    onResult(false, "No se encontró «${remoteTrack.title}» para reproducir en el móvil")
+                }
+                return@launch
+            }
+
+            if (_remotePlayerState.value.isPlaying) {
+                sendAction("pause")
+            }
+
+            withContext(Dispatchers.Main) {
+                setRemoteActive(false)
+                manager.playTrack(playableTrack, listOf(playableTrack))
+                if (remotePos > 2000L && remoteDur > 0L) {
+                    val frac = (remotePos.toFloat() / remoteDur.toFloat()).coerceIn(0f, 0.98f)
+                    scope.launch {
+                        delay(1200)
+                        withContext(Dispatchers.Main) {
+                            manager.seekToProgress(frac)
+                        }
+                    }
+                }
+                onResult(true, "Reproduciendo «${playableTrack.title}» en este teléfono")
+            }
+        }
     }
 
     private fun startPolling(ip: String) {
@@ -183,7 +321,8 @@ class CypherConnectManager private constructor(private val context: Context) {
                     val title = json.optString("title", "Sin reproducción")
                     val artist = json.optString("artist", "Cypher PC")
                     val album = json.optString("album", "Cypher")
-                    val artwork = json.optString("artwork", null)?.takeIf { it.isNotBlank() }
+                    val artwork = json.optString("artwork").takeIf { it.isNotBlank() }
+                    val videoId = json.optString("videoId").takeIf { it.isNotBlank() }
                     val playing = json.optBoolean("playing", false)
                     val pos = json.optLong("positionMs", 0L)
                     val dur = json.optLong("durationMs", 0L)
@@ -191,12 +330,13 @@ class CypherConnectManager private constructor(private val context: Context) {
 
                     val track = if (title.isNotBlank() && title != "Sin reproducción") {
                         Track(
-                            id = "remote:$title:$artist",
+                            id = if (videoId != null) "yt_$videoId" else "remote:$title:$artist",
                             title = title,
                             artist = artist,
                             album = album,
                             durationMs = dur,
                             artworkUrl = artwork,
+                            streamUrl = videoId ?: "",
                             sourceType = AudioSourceType.YOUTUBE
                         )
                     } else null
@@ -226,42 +366,42 @@ class CypherConnectManager private constructor(private val context: Context) {
         _isScanning.value = true
 
         scope.launch {
-            val baseSubnet = runCatching {
-                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                val ipInt = wm?.connectionInfo?.ipAddress ?: 0
-                if (ipInt != 0) {
-                    "${ipInt and 0xFF}.${(ipInt shr 8) and 0xFF}.${(ipInt shr 16) and 0xFF}."
-                } else "192.168.1."
-            }.getOrDefault("192.168.1.")
+            val savedIp = prefs.getString("last_pc_ip", null)?.takeIf { it.count { c -> c == '.' } == 3 }
+            val subnets = detectLanSubnets(context, savedIp)
 
             var found: String? = null
-            coroutineScope {
-                val deferreds = (1..254).map { i ->
-                    async {
-                        val candidate = "$baseSubnet$i"
-                        val ok = runCatching {
-                            val conn = URL("http://$candidate:8484/api/status").openConnection() as HttpURLConnection
-                            conn.connectTimeout = 700
-                            conn.readTimeout = 700
-                            conn.responseCode == 200
-                        }.getOrDefault(false)
-                        if (ok) candidate else null
+            for (subnet in subnets) {
+                if (found != null) break
+                coroutineScope {
+                    val deferreds = (1..254).map { i ->
+                        async {
+                            val candidate = "$subnet$i"
+                            val ok = runCatching {
+                                val conn = URL("http://$candidate:8484/api/status").openConnection() as HttpURLConnection
+                                conn.connectTimeout = 550
+                                conn.readTimeout = 550
+                                conn.responseCode == 200
+                            }.getOrDefault(false)
+                            if (ok) candidate else null
+                        }
                     }
-                }
-                for (d in deferreds) {
-                    val candidate = d.await()
-                    if (candidate != null) {
-                        found = candidate
-                        break
+                    for (d in deferreds) {
+                        val candidate = d.await()
+                        if (candidate != null) {
+                            found = candidate
+                            deferreds.forEach { it.cancel() }
+                            break
+                        }
                     }
                 }
             }
 
             withContext(Dispatchers.Main) {
                 _isScanning.value = false
-                if (found != null) {
-                    connect(found!!)
-                    onFound(found!!)
+                val detected = found
+                if (detected != null) {
+                    connect(detected)
+                    onFound(detected)
                 } else {
                     onNotFound()
                 }
@@ -277,6 +417,60 @@ class CypherConnectManager private constructor(private val context: Context) {
             return instance ?: synchronized(this) {
                 instance ?: CypherConnectManager(context.applicationContext).also { instance = it }
             }
+        }
+
+        /**
+         * Discovers active IPv4 `/24` LAN prefixes via `ConnectivityManager` and `NetworkInterface`
+         * (works reliably on Android 13–16 without location permissions, unlike deprecated `WifiInfo`).
+         */
+        fun detectLanSubnets(context: Context, savedIpHint: String? = null): List<String> {
+            val prefixes = LinkedHashSet<String>()
+
+            fun addIpPrefix(ip: String?) {
+                if (ip.isNullOrBlank()) return
+                val parts = ip.trim().split('.')
+                if (parts.size == 4 && parts[0] != "127" && parts[0] != "169") {
+                    val first = parts[0].toIntOrNull() ?: return
+                    val second = parts[1].toIntOrNull() ?: return
+                    val isPrivate = first == 192 || first == 10 || (first == 172 && second in 16..31)
+                    if (isPrivate) {
+                        prefixes.add("${parts[0]}.${parts[1]}.${parts[2]}.")
+                    }
+                }
+            }
+
+            runCatching {
+                val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+                val linkProps = cm?.getLinkProperties(cm.activeNetwork)
+                linkProps?.linkAddresses?.forEach { la ->
+                    val addr = la.address
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        addIpPrefix(addr.hostAddress)
+                    }
+                }
+            }
+
+            runCatching {
+                val interfaces = NetworkInterface.getNetworkInterfaces()
+                while (interfaces != null && interfaces.hasMoreElements()) {
+                    val nif = interfaces.nextElement()
+                    if (!nif.isUp || nif.isLoopback) continue
+                    val addrs = nif.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val addr = addrs.nextElement()
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            addIpPrefix(addr.hostAddress)
+                        }
+                    }
+                }
+            }
+
+            addIpPrefix(savedIpHint)
+            if (prefixes.isEmpty()) {
+                prefixes.add("192.168.1.")
+                prefixes.add("192.168.0.")
+            }
+            return prefixes.toList()
         }
     }
 }

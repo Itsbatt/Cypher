@@ -943,6 +943,21 @@ class AppState {
         startOnline(index)
     }
 
+    /** Plays a track handed off over LAN from Cypher Android (`play_track`). */
+    fun playRemoteHandoff(videoId: String, title: String, artist: String, durationMs: Long, artwork: String?) {
+        val hit = MusicHit(
+            videoId = videoId,
+            title = title,
+            artist = artist,
+            durationMs = durationMs,
+            thumbnail = artwork
+        )
+        _state.update {
+            it.copy(onlineQueue = listOf(hit), onlineIndex = 0)
+        }
+        startOnline(0)
+    }
+
     /** Starts the whole visible list: search results or a loaded playlist. */
     fun playOnlineAll() {
         val hits = _state.value.onlineHits

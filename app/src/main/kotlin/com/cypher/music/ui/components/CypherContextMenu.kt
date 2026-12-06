@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FileDownloadDone
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QueuePlayNext
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -72,6 +73,7 @@ fun CypherContextMenu(
     onViewAlbum: () -> Unit,
     onOpenSleepTimer: () -> Unit = {},
     onOpenEqualizer: () -> Unit = {},
+    onStartRadio: ((Track) -> Unit)? = null,
     onDownload: ((Track) -> Unit)? = null,
     onDeleteDownload: ((Track) -> Unit)? = null
 ) {
@@ -202,6 +204,21 @@ fun CypherContextMenu(
                     onClick = {
                         onDismiss()
                         onAddToPlaylist()
+                    }
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp, modifier = Modifier.padding(start = 54.dp))
+
+                ContextMenuItem(
+                    icon = Icons.Filled.Radio,
+                    title = "Iniciar radio de esta canción",
+                    iconTint = AppleMusicRed,
+                    onClick = {
+                        onDismiss()
+                        if (onStartRadio != null) {
+                            onStartRadio(track)
+                        } else {
+                            com.cypher.music.playback.MusicPlayerManager.activeInstance?.startRadio(track)
+                        }
                     }
                 )
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp, modifier = Modifier.padding(start = 54.dp))

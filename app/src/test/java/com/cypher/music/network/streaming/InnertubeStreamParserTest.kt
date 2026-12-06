@@ -46,6 +46,30 @@ class InnertubeStreamParserTest {
     }
 
     @Test
+    fun `prefers mp4 audio adaptive format when both webm and mp4 exist`() {
+        val body = """
+            {"streamingData":{"adaptiveFormats":[
+              {"mimeType":"audio/webm; codecs=\"opus\"","url":"https://audio.example/webm"},
+              {"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","url":"https://audio.example/m4a"}
+            ]}}
+        """.trimIndent()
+
+        assertEquals("https://audio.example/m4a", InnertubeStreamParser.audioUrl(body))
+    }
+
+    @Test
+    fun `falls back to hlsManifestUrl when direct formats are absent`() {
+        val body = """
+            {"streamingData":{"hlsManifestUrl":"https://manifest.googlevideo.com/api/manifest/hls_playlist/index.m3u8"}}
+        """.trimIndent()
+
+        assertEquals(
+            "https://manifest.googlevideo.com/api/manifest/hls_playlist/index.m3u8",
+            InnertubeStreamParser.audioUrl(body)
+        )
+    }
+
+    @Test
     fun `returns null when YouTube reports no streaming data`() {
         val body = """{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""
 

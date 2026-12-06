@@ -51,6 +51,64 @@ object InnerTubePageParser {
     }
 
     /**
+     * Parses `playlistPanelVideoRenderer` entries returned by InnerTube `/youtubei/v1/next`
+     * when requesting a dynamic song radio (`RDAMVM<videoId>`).
+     */
+    fun parseRadioNextTracks(root: JSONObject): List<Track> {
+        val tracks = ArrayList<Track>()
+        val seenIds = HashSet<String>()
+        forEachObject(root, "playlistPanelVideoRenderer") { renderer ->
+            val videoId = renderer.optString("videoId").trim()
+            if (videoId.isBlank()) return@forEachObject
+
+            val title = renderer.optJSONObject("title")
+                ?.optJSONArray("runs")
+                ?.optJSONObject(0)
+                ?.optString("text").orEmpty()
+                .ifBlank { renderer.optJSONObject("title")?.optString("simpleText").orEmpty() }
+            if (title.isBlank()) return@forEachObject
+
+            val artistRuns = ArrayList<String>()
+            collectRuns(renderer.optJSONObject("longBylineText"), artistRuns)
+            if (artistRuns.isEmpty()) collectRuns(renderer.optJSONObject("shortBylineText"), artistRuns)
+            val artist = artistRuns.firstOrNull { run ->
+                !DURATION_PATTERN.matches(run) && run != "•"
+            }.orEmpty()
+
+            val lengthRuns = ArrayList<String>()
+            collectRuns(renderer.optJSONObject("lengthText"), lengthRuns)
+            val lengthSimple = renderer.optJSONObject("lengthText")?.optString("simpleText").orEmpty()
+            val durationText = lengthRuns.firstOrNull { DURATION_PATTERN.matches(it) }
+                ?: lengthSimple.takeIf { DURATION_PATTERN.matches(it) }
+            val durationMs = durationText?.let { parseDurationMs(it) } ?: FALLBACK_DURATION_MS
+
+            val thumbnails = renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+            val artworkUrl = if (thumbnails != null && thumbnails.length() > 0) {
+                YouTubeArtwork.upgrade(thumbnails.optJSONObject(thumbnails.length() - 1)?.optString("url"))
+            } else {
+                YouTubeArtwork.url(videoId)
+            }
+
+            val trackId = "yt_$videoId"
+            if (seenIds.add(trackId)) {
+                tracks.add(
+                    Track(
+                        id = trackId,
+                        title = TitleCleaner.clean(title),
+                        artist = ArtistNormalizer.normalize(artist.ifBlank { "YouTube Music" }),
+                        album = "Radio Cypher",
+                        durationMs = durationMs,
+                        artworkUrl = artworkUrl,
+                        streamUrl = videoId,
+                        sourceType = AudioSourceType.YOUTUBE
+                    )
+                )
+            }
+        }
+        return tracks
+    }
+
+    /**
      * Reads the next-page token. A playlist page keeps it as the last entry of
      * `musicPlaylistShelfRenderer.contents` (and, in some responses, as a legacy
      * `nextContinuationData` beside it); the canonical slot is checked first so a

@@ -116,6 +116,37 @@ class InnerTubePageParserTest {
         assertEquals("PLAYLISTS-NEXT", parsed.continuation)
     }
 
+    @Test
+    fun `parses dynamic radio next panel tracks deduplicated in order`() {
+        val radioJson = JSONObject().put(
+            "contents",
+            JSONArray().put(
+                JSONObject().put(
+                    "playlistPanelVideoRenderer",
+                    JSONObject()
+                        .put("videoId", "vidRadio01")
+                        .put("title", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "Tema Radio 1"))))
+                        .put("longBylineText", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "Artista A"))))
+                        .put("lengthText", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "3:30"))))
+                )
+            ).put(
+                JSONObject().put(
+                    "playlistPanelVideoRenderer",
+                    JSONObject()
+                        .put("videoId", "vidRadio01")
+                        .put("title", JSONObject().put("simpleText", "Duplicado"))
+                )
+            )
+        )
+
+        val tracks = InnerTubePageParser.parseRadioNextTracks(radioJson)
+        assertEquals(1, tracks.size)
+        assertEquals("yt_vidRadio01", tracks[0].id)
+        assertEquals("Tema Radio 1", tracks[0].title)
+        assertEquals("Artista A", tracks[0].artist)
+        assertEquals(210_000L, tracks[0].durationMs)
+    }
+
     private fun pageOf(
         vararg renderers: JSONObject,
         token: String? = null,

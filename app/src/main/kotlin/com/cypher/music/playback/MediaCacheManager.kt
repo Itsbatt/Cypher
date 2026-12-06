@@ -215,6 +215,34 @@ object MediaCacheManager {
     }
 
     /**
+     * Pre-caches the initial [maxBytes] (default 512 KB, ~32s of M4A audio) of a progressive
+     * stream directly into [SimpleCache] so the next queued song starts with zero network wait.
+     */
+    fun prefetchStreamChunk(
+        context: Context,
+        streamUrl: String,
+        maxBytes: Long = 512L * 1024L
+    ) {
+        if (streamUrl.isBlank() || streamUrl.contains(".m3u8", ignoreCase = true)) return
+        try {
+            val cacheDataSource = buildCacheDataSourceFactory(context).createDataSource()
+            val dataSpec = androidx.media3.datasource.DataSpec.Builder()
+                .setUri(android.net.Uri.parse(streamUrl))
+                .setPosition(0L)
+                .setLength(maxBytes)
+                .build()
+            androidx.media3.datasource.cache.CacheWriter(
+                cacheDataSource,
+                dataSpec,
+                ByteArray(32 * 1024),
+                null
+            ).cache()
+        } catch (e: Exception) {
+            Log.d(TAG, "Stream pre-buffer note: ${e.message}")
+        }
+    }
+
+    /**
      * Returns the Scoped Storage offline vault directory.
      * Prioritizes removable external storage (MicroSD card) when available and mounted,
      * otherwise uses app-specific external files dir or fallback internal storage.

@@ -33,8 +33,8 @@ android {
     applicationId = "com.cypher.music"
     minSdk = 29
     targetSdk = 36
-    versionCode = 22
-    versionName = "1.5.1"
+    versionCode = 23
+    versionName = "1.5.2"
 
     // Identifies this exact compilation inside the APK. Two builds that only differ in
     // timestamp get a different id, so a rebuilt 1.0.6 can be told apart from the first one.
@@ -179,6 +179,8 @@ dependencies {
 
   // Media3 & Background Audio
   implementation(libs.media3.exoplayer)
+  implementation(libs.media3.exoplayer.hls)
+  implementation(libs.media3.exoplayer.dash)
   implementation(libs.media3.session)
   implementation(libs.media3.ui)
   implementation(libs.media3.common)

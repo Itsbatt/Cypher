@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.ArrowBackIosNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
@@ -284,15 +285,30 @@ fun SettingsScreen(
                     if (bytes.size > 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()) {
                         // ZIP / .cypherpack archive
                         var extracted = ""
+                        var extractedLyrics = ""
                         java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { zis ->
                             var entry = zis.nextEntry
                             while (entry != null) {
-                                if (entry.name == "library.json" || entry.name == "cypher-library.json") {
-                                    extracted = zis.bufferedReader(Charsets.UTF_8).readText()
-                                    break
+                                when (entry.name) {
+                                    "library.json", "cypher-library.json" -> {
+                                        if (extracted.isBlank()) {
+                                            extracted = java.io.ByteArrayOutputStream().also { out ->
+                                                zis.copyTo(out)
+                                            }.toString(Charsets.UTF_8.name())
+                                        }
+                                    }
+                                    "cypher-lyrics.json" -> {
+                                        extractedLyrics = java.io.ByteArrayOutputStream().also { out ->
+                                            zis.copyTo(out)
+                                        }.toString(Charsets.UTF_8.name())
+                                    }
                                 }
+                                zis.closeEntry()
                                 entry = zis.nextEntry
                             }
+                        }
+                        if (extractedLyrics.isNotBlank()) {
+                            com.cypher.music.data.LyricsStore.importJson(context, extractedLyrics)
                         }
                         extracted
                     } else {
@@ -1471,6 +1487,65 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+
+                HorizontalDivider(color = themeColors.separator, modifier = Modifier.padding(vertical = 12.dp))
+
+                // Autoplay Infinito (Radio Dinámica al acabar la cola)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(themeColors.accent.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AllInclusive,
+                                contentDescription = null,
+                                tint = themeColors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Autoplay Infinito (Radio Automática)",
+                                color = themeColors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (themePrefs.autoplayEnabled) "Continúa con canciones similares al acabar la cola" else "Detiene la música al finalizar la cola actual",
+                                color = themeColors.textSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Switch(
+                        checked = themePrefs.autoplayEnabled,
+                        onCheckedChange = { enabled ->
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            onUpdatePrefs { it.copy(autoplayEnabled = enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = themeColors.accent
+                        )
+                    )
                 }
 
                 HorizontalDivider(color = themeColors.separator, modifier = Modifier.padding(vertical = 12.dp))

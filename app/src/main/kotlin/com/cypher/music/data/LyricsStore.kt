@@ -41,6 +41,43 @@ object LyricsStore {
         return array.toString()
     }
 
+    /** Restores lyrics from either `cypher-lyrics.json` or a desktop `lyrics` JSONArray. */
+    fun importJson(context: Context, rawJson: String): Int {
+        val trimmed = rawJson.trim()
+        if (trimmed.isBlank()) return 0
+        val array = runCatching { JSONArray(trimmed) }.getOrNull() ?: return 0
+        var imported = 0
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val rawId = obj.optString("trackId").trim()
+            val normalizedId = if (rawId.startsWith("yt:")) "yt_${rawId.removePrefix("yt:")}" else rawId
+            val lrc = obj.optString("lrc").ifBlank {
+                // Desktop CachedLyrics stores `lines: [{timeMs, text}]` or `plain`
+                val lines = obj.optJSONArray("lines")
+                if (lines != null && lines.length() > 0) {
+                    buildString {
+                        for (j in 0 until lines.length()) {
+                            val lineObj = lines.optJSONObject(j) ?: continue
+                            val ms = lineObj.optLong("timeMs", 0L).coerceAtLeast(0L)
+                            val min = ms / 60_000L
+                            val sec = (ms % 60_000L) / 1000L
+                            val cs = (ms % 1000L) / 10L
+                            val txt = lineObj.optString("text")
+                            append("[%02d:%02d.%02d]%s\n".format(min, sec, cs, txt))
+                        }
+                    }.trim()
+                } else {
+                    obj.optString("plain")
+                }
+            }
+            if (normalizedId.isNotBlank() && lrc.isNotBlank()) {
+                save(context, normalizedId, lrc)
+                imported++
+            }
+        }
+        return imported
+    }
+
     fun count(context: Context): Int =
         dir(context).listFiles()?.count { it.isFile && it.extension == "lrc" } ?: 0
 

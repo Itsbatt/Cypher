@@ -16,13 +16,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -151,44 +151,43 @@ fun CypherRemoteSheet(
 
     fun autoScan() {
         isConnecting = true
+        val savedHint = prefs.getString("last_pc_ip", null)
         scope.launch(Dispatchers.IO) {
-            val baseSubnet = runCatching {
-                val wm = context.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
-                val ipInt = wm?.connectionInfo?.ipAddress ?: 0
-                if (ipInt != 0) {
-                    "${ipInt and 0xFF}.${(ipInt shr 8) and 0xFF}.${(ipInt shr 16) and 0xFF}."
-                } else "192.168.1."
-            }.getOrDefault("192.168.1.")
-
+            val subnets = com.cypher.music.playback.CypherConnectManager.detectLanSubnets(context, savedHint)
             var found: String? = null
-            coroutineScope {
-                val deferreds = (1..254).map { i ->
-                    async {
-                        val candidate = "$baseSubnet$i"
-                        val ok = runCatching {
-                            val conn = URL("http://$candidate:8484/api/status").openConnection() as HttpURLConnection
-                            conn.connectTimeout = 700
-                            conn.readTimeout = 700
-                            conn.responseCode == 200
-                        }.getOrDefault(false)
-                        if (ok) candidate else null
+            for (baseSubnet in subnets) {
+                if (found != null) break
+                coroutineScope {
+                    val deferreds = (1..254).map { i ->
+                        async {
+                            val candidate = "$baseSubnet$i"
+                            val ok = runCatching {
+                                val conn = URL("http://$candidate:8484/api/status").openConnection() as HttpURLConnection
+                                conn.connectTimeout = 550
+                                conn.readTimeout = 550
+                                conn.responseCode == 200
+                            }.getOrDefault(false)
+                            if (ok) candidate else null
+                        }
                     }
-                }
-                for (d in deferreds) {
-                    val candidate = d.await()
-                    if (candidate != null) {
-                        found = candidate
-                        break
+                    for (d in deferreds) {
+                        val candidate = d.await()
+                        if (candidate != null) {
+                            found = candidate
+                            deferreds.forEach { it.cancel() }
+                            break
+                        }
                     }
                 }
             }
 
             withContext(Dispatchers.Main) {
                 isConnecting = false
-                if (found != null) {
-                    testAndConnect(found!!, showToastOnFail = false)
+                val detectedIp = found
+                if (detectedIp != null) {
+                    testAndConnect(detectedIp, showToastOnFail = false)
                 } else {
-                    Toast.makeText(context, "No se encontró ningún Cypher PC activo en $baseSubnet*. Introduce la IP manualmente.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "No se encontró ningún Cypher PC activo en tu red Wi-Fi (${subnets.firstOrNull().orEmpty()}*). Introduce la IP manualmente.", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -378,7 +377,7 @@ fun CypherRemoteSheet(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.VolumeUp, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(12.dp))
                     Slider(
                         value = volume,

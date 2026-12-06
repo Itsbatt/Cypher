@@ -39,3 +39,14 @@
 
 # Optional XZ/7z codecs from commons-compress are not used by yt-dlp
 -dontwarn org.tukaani.xz.**
+
+# Media3: DefaultMediaSourceFactory resolves HLS and DASH factories via Class.forName().
+# Keep their exact class names and DataSource.Factory constructors under AGP 9 R8 full mode.
+-keep class androidx.media3.exoplayer.hls.HlsMediaSource$Factory {
+    public <init>(androidx.media3.datasource.DataSource$Factory);
+    *;
+}
+-keep class androidx.media3.exoplayer.dash.DashMediaSource$Factory {
+    public <init>(androidx.media3.datasource.DataSource$Factory);
+    *;
+}

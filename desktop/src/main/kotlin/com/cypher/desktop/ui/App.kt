@@ -329,9 +329,15 @@ fun CypherApp(
                 }
 
 
+                val queueEndPadding = when {
+                    wideRight && ui.rightPanelOpen -> 316.dp
+                    wideRight -> 56.dp
+                    else -> 16.dp
+                }
                 FloatingPlayer(
                     playback, ui, accent, state,
-                    Modifier
+                    queueEndPadding = queueEndPadding,
+                    modifier = Modifier
                         .align(Alignment.BottomCenter)
                         // Like the PDF: the dock runs from the rail to the right panel
                         // instead of floating in the middle as a small pill.
@@ -455,7 +461,10 @@ private fun CompactRail(
         Spacer(Modifier.height(14.dp))
         RailButton(Lucide.Home, "Inicio", ui.screen == Screen.HOME, accent, expanded) { state.select(Screen.HOME) }
         Spacer(Modifier.height(12.dp))
-        RailButton(Lucide.ListMusic, "Playlists", ui.screen == Screen.PLAYLISTS, accent, expanded) { state.setLibraryPanel(true) }
+        RailButton(Lucide.ListMusic, "Playlists", ui.screen == Screen.PLAYLISTS, accent, expanded) {
+            state.setLibraryPanel(false)
+            state.select(Screen.PLAYLISTS)
+        }
         Spacer(Modifier.height(12.dp))
         RailButton(Lucide.Heart, "Favoritos", ui.screen == Screen.FAVORITES, accent, expanded) { state.select(Screen.FAVORITES) }
 
@@ -1429,33 +1438,64 @@ private fun QueueTab(ui: UiState, playback: PlaybackState, accent: Color, state:
         return
     }
     val current = ui.queue.getOrNull(ui.queueIndex)
-    LazyColumn(modifier) {
-        items(ui.queue.size) { index ->
-            val id = ui.queue[index]
-            val view = viewOf(ui.data, id) ?: return@items
-            Row(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { state.playQueue(ui.queue, index) }
-                    .padding(vertical = 6.dp, horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Artwork(view, 34, accent)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        view.title,
-                        color = if (id == playback.track?.id) accent else CypherColors.TextPrimary,
-                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        view.artist, color = CypherColors.TextTertiary, fontSize = 10.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (id == current && id == playback.track?.id) {
-                    Icon(Icons.Rounded.Equalizer, null, tint = accent, modifier = Modifier.size(14.dp))
+    Column(modifier) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "${ui.queue.size} en cola",
+                color = CypherColors.TextTertiary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                "Vaciar",
+                color = accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { state.clearQueue() }
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            items(ui.queue.size) { index ->
+                val id = ui.queue[index]
+                val view = viewOf(ui.data, id) ?: return@items
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { state.playQueue(ui.queue, index) }
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Artwork(view, 34, accent)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            view.title,
+                            color = if (id == playback.track?.id) accent else CypherColors.TextPrimary,
+                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            view.artist, color = CypherColors.TextTertiary, fontSize = 10.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (id == current && id == playback.track?.id) {
+                        Icon(Icons.Rounded.Equalizer, null, tint = accent, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    IconButton(
+                        onClick = { state.removeFromQueue(index) },
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Icon(Icons.Rounded.Close, "Quitar de la cola", tint = CypherColors.TextTertiary, modifier = Modifier.size(13.dp))
+                    }
                 }
             }
         }
@@ -1477,7 +1517,14 @@ private fun CollapsedRightRail(accent: Color, state: AppState) {
 /* -------------------------------------------------------- floating player */
 
 @Composable
-private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, state: AppState, modifier: Modifier) {
+private fun FloatingPlayer(
+    playback: PlaybackState,
+    ui: UiState,
+    accent: Color,
+    state: AppState,
+    modifier: Modifier = Modifier,
+    queueEndPadding: androidx.compose.ui.unit.Dp = 316.dp
+) {
     val repeat = ui.data.preferences.repeat
     var queueOpen by remember { mutableStateOf(false) }
     val currentView = playback.track?.let { track ->
@@ -1526,6 +1573,21 @@ private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, 
                             it,
                             color = if (playback.error != null) CypherColors.Danger else CypherColors.TextTertiary,
                             fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                playback.track?.let { playing ->
+                    val isFav = playing.id in ui.data.favorites
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = { state.toggleFavorite(playing.id) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            if (isFav) "Quitar de favoritos" else "Añadir a favoritos",
+                            tint = if (isFav) accent else CypherColors.TextTertiary,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
@@ -1639,19 +1701,33 @@ private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, 
         // clipped/placed off-screen, so the button looked dead. This panel is part of the
         // layout and always visible above the player.
         if (queueOpen) {
-            val pending = ui.queue.drop(ui.queueIndex.coerceAtLeast(0)).take(12)
+            val startIdx = ui.queueIndex.coerceAtLeast(0)
+            val pending = ui.queue.mapIndexed { idx, id -> idx to id }.drop(startIdx).take(12)
             Column(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    // Sits left of the lyrics panel instead of covering it.
-                    .padding(end = 336.dp, bottom = 104.dp)
-                    .width(320.dp)
+                    .padding(start = 16.dp, end = queueEndPadding, bottom = 104.dp)
+                    .widthIn(max = 320.dp)
+                    .fillMaxWidth()
                     .background(CypherColors.Surface, RoundedCornerShape(16.dp))
                     .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
                     .padding(vertical = 10.dp)
             ) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("COLA · ${pending.size}", color = CypherColors.TextTertiary, fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (ui.queue.isNotEmpty()) {
+                        Text(
+                            "Vaciar",
+                            color = accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { state.clearQueue() }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
                     IconButton(onClick = { queueOpen = false }, modifier = Modifier.size(24.dp)) {
                         Icon(Icons.Rounded.Close, "Cerrar la cola", tint = CypherColors.TextTertiary, modifier = Modifier.size(14.dp))
                     }
@@ -1659,13 +1735,13 @@ private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, 
                 if (pending.isEmpty()) {
                     Text("La cola está vacía", color = CypherColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                 } else {
-                    pending.forEach { id ->
+                    pending.forEach { (idx, id) ->
                         val view = viewOf(ui.data, id)
                         if (view != null) {
                             Row(
                                 Modifier.fillMaxWidth()
                                     .clickable {
-                                        state.playQueue(ui.queue, ui.queue.indexOf(id))
+                                        state.playQueue(ui.queue, idx)
                                         queueOpen = false
                                     }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1679,6 +1755,13 @@ private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, 
                                 }
                                 if (id == playback.track?.id) {
                                     Icon(Icons.Rounded.Equalizer, null, tint = accent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                IconButton(
+                                    onClick = { state.removeFromQueue(idx) },
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, "Quitar de la cola", tint = CypherColors.TextTertiary, modifier = Modifier.size(12.dp))
                                 }
                             }
                         }

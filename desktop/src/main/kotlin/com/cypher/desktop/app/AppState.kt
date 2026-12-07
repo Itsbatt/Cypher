@@ -1237,6 +1237,38 @@ class AppState {
         _state.update { it.copy(queue = nextQueue, notice = "Añadida a la cola") }
     }
 
+    fun removeFromQueue(index: Int) {
+        val current = _state.value
+        if (index !in current.queue.indices) return
+        val updated = current.queue.toMutableList()
+        updated.removeAt(index)
+        if (updated.isEmpty()) {
+            _state.update { it.copy(queue = emptyList(), queueIndex = -1) }
+            return
+        }
+        val wasCurrent = index == current.queueIndex
+        val nextIndex = when {
+            index < current.queueIndex -> current.queueIndex - 1
+            wasCurrent -> current.queueIndex.coerceAtMost(updated.lastIndex)
+            else -> current.queueIndex
+        }
+        _state.update { it.copy(queue = updated, queueIndex = nextIndex) }
+        if (wasCurrent) {
+            startTrack(updated[nextIndex])
+        }
+    }
+
+    fun clearQueue() {
+        val current = _state.value
+        if (current.queue.isEmpty()) return
+        val activeId = current.queue.getOrNull(current.queueIndex)
+        if (current.queue.size > 1 && activeId != null) {
+            _state.update { it.copy(queue = listOf(activeId), queueIndex = 0, notice = "Cola limpiada") }
+        } else {
+            _state.update { it.copy(queue = emptyList(), queueIndex = -1, notice = "Cola vacía") }
+        }
+    }
+
     fun playNext(trackId: String) {
         val current = _state.value
         if (current.queue.isEmpty()) {

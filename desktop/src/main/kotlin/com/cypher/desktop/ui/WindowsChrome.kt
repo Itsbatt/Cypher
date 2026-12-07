@@ -10,6 +10,7 @@ import com.sun.jna.platform.win32.WinDef.BOOL
 import com.sun.jna.platform.win32.WinDef.HWND
 import com.sun.jna.platform.win32.WinDef.LPARAM
 import com.sun.jna.platform.win32.WinDef.LRESULT
+import com.sun.jna.platform.win32.WinDef.POINT
 import com.sun.jna.platform.win32.WinDef.RECT
 import com.sun.jna.platform.win32.WinDef.WPARAM
 import com.sun.jna.platform.win32.WinUser
@@ -58,6 +59,7 @@ object WindowsChrome {
     private const val SWP_NOACTIVATE = 0x0010
     private const val SWP_FRAMECHANGED = 0x0020
 
+    private const val WM_GETMINMAXINFO = 0x0024
     private const val WM_NCCALCSIZE = 0x0083
     private const val WM_NCHITTEST = 0x0084
 
@@ -155,6 +157,20 @@ object WindowsChrome {
         val proc = object : WndProc {
             override fun callback(hWnd: HWND, uMsg: Int, wParam: WPARAM, lParam: LPARAM): LRESULT {
                 when (uMsg) {
+                    WM_GETMINMAXINFO -> {
+                        val mmi = MinMaxInfo(Pointer(lParam.toLong()))
+                        mmi.read()
+                        val monitor = User32.INSTANCE.MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST)
+                        val info = WinUser.MONITORINFO()
+                        if (User32.INSTANCE.GetMonitorInfo(monitor, info).booleanValue()) {
+                            mmi.ptMaxPosition.x = info.rcWork.left - info.rcMonitor.left
+                            mmi.ptMaxPosition.y = info.rcWork.top - info.rcMonitor.top
+                            mmi.ptMaxSize.x = info.rcWork.right - info.rcWork.left
+                            mmi.ptMaxSize.y = info.rcWork.bottom - info.rcWork.top
+                            mmi.write()
+                            return LRESULT(0)
+                        }
+                    }
                     WM_NCCALCSIZE -> {
                         if (wParam.toInt() != 0) {
                             if (user32.IsZoomed(hWnd)) {
@@ -289,6 +305,15 @@ object WindowsChrome {
         companion object {
             val INSTANCE: User32Ex = Native.load("user32", User32Ex::class.java, W32APIOptions.DEFAULT_OPTIONS)
         }
+    }
+
+    @Structure.FieldOrder("ptReserved", "ptMaxSize", "ptMaxPosition", "ptMinTrackSize", "ptMaxTrackSize")
+    open class MinMaxInfo(p: Pointer? = null) : Structure(p) {
+        @JvmField var ptReserved: POINT = POINT()
+        @JvmField var ptMaxSize: POINT = POINT()
+        @JvmField var ptMaxPosition: POINT = POINT()
+        @JvmField var ptMinTrackSize: POINT = POINT()
+        @JvmField var ptMaxTrackSize: POINT = POINT()
     }
 
     @Structure.FieldOrder("rgrc0", "rgrc1", "rgrc2", "lppos")

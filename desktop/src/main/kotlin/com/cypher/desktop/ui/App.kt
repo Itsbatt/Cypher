@@ -217,6 +217,7 @@ fun CypherApp(
                 // Fixed: the reference panel never grows when the pointer enters it.
                 val panelWidth = 301.dp
 
+                val compactWidth = maxWidth < 900.dp
                 Column(
                     Modifier
                         .fillMaxSize()
@@ -278,6 +279,7 @@ fun CypherApp(
                         accent = accent,
                         state = state,
                         searchFocus = searchFocus,
+                        compactWidth = compactWidth,
                         showWindowControls = showWindowControls,
                         isMaximized = isMaximized,
                         onHeaderRegionChanged = onHeaderRegionChanged,
@@ -626,7 +628,7 @@ private fun LibraryFlyout(
                 ) {
                     PlaylistArtwork(ui.data, playlist, 42, accent)
                     Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f)) {
                         Text(
                             playlist.name,
                             color = CypherColors.TextPrimary,
@@ -779,6 +781,7 @@ private fun AppTopBar(
     accent: Color,
     state: AppState,
     searchFocus: FocusRequester,
+    compactWidth: Boolean = false,
     showWindowControls: Boolean = false,
     isMaximized: Boolean = false,
     onHeaderRegionChanged: (Int, List<WindowsChrome.HeaderRect>) -> Unit = { _, _ -> },
@@ -808,7 +811,10 @@ private fun AppTopBar(
     ) {
         // Left zone: one circular button, and it means Settings. It is not a home button,
         // it is not the library, and it never changes its meaning with the screen.
-        Box(Modifier.weight(0.22f).widthIn(min = 56.dp), contentAlignment = Alignment.CenterStart) {
+        Box(
+            if (compactWidth) Modifier.padding(end = 4.dp) else Modifier.weight(0.18f),
+            contentAlignment = Alignment.CenterStart
+        ) {
             Box(
                 Modifier.size(40.dp).clip(CircleShape)
                     .onGloballyPositioned { coords ->
@@ -830,12 +836,15 @@ private fun AppTopBar(
                 )
             }
         }
-        Box(Modifier.weight(0.56f), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.weight(1f).padding(horizontal = if (compactWidth) 8.dp else 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
             // One circle and one pill, both 42 dp tall. Using BasicTextField avoids Material 3's
             // default 16dp vertical padding that clipped the placeholder inside a 42dp pill.
             Row(
                 Modifier
-                    .widthIn(min = 240.dp, max = 504.dp)
+                    .widthIn(max = 504.dp)
                     .fillMaxWidth()
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInWindow()
@@ -905,7 +914,7 @@ private fun AppTopBar(
                         IconButton(onClick = { state.setQuery("") }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Rounded.Close, "Limpiar", tint = CypherColors.TextTertiary, modifier = Modifier.size(16.dp))
                         }
-                    } else {
+                    } else if (!compactWidth) {
                         Box(Modifier.padding(end = 4.dp).background(CypherColors.Pill, RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 3.dp)) {
                             Text("Ctrl K", color = CypherColors.TextTertiary, fontSize = 10.sp)
                         }
@@ -915,7 +924,7 @@ private fun AppTopBar(
         }
         // Right zone: local profile + integrated window controls.
         Box(
-            Modifier.weight(0.22f).widthIn(min = 200.dp),
+            if (compactWidth) Modifier else Modifier.weight(0.18f),
             contentAlignment = Alignment.CenterEnd
         ) {
             Row(
@@ -941,18 +950,20 @@ private fun AppTopBar(
                     ) {
                         Text(initials(ui.data.profile.displayName), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
-                    Spacer(Modifier.width(9.dp))
-                    Column {
-                        Text(
-                            ui.data.profile.displayName.ifBlank { "Tu perfil" },
-                            color = CypherColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            "Perfil local",
-                            color = CypherColors.TextTertiary, fontSize = 10.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
+                    if (!compactWidth) {
+                        Spacer(Modifier.width(9.dp))
+                        Column {
+                            Text(
+                                ui.data.profile.displayName.ifBlank { "Tu perfil" },
+                                color = CypherColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "Perfil local",
+                                color = CypherColors.TextTertiary, fontSize = 10.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Spacer(Modifier.width(4.dp))
                     Icon(Lucide.ChevronDown, "Opciones del perfil", tint = CypherColors.TextTertiary, modifier = Modifier.size(16.dp))
@@ -1186,7 +1197,7 @@ private fun SearchPanel(ui: UiState, accent: Color, state: AppState) {
                             }
                         }
                         Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f)) {
                             Text(entry.title, color = CypherColors.TextPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${entry.kind} · ${entry.subtitle}", color = CypherColors.TextTertiary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -1474,7 +1485,7 @@ private fun QueueTab(ui: UiState, playback: PlaybackState, accent: Color, state:
                 ) {
                     Artwork(view, 34, accent)
                     Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f)) {
                         Text(
                             view.title,
                             color = if (id == playback.track?.id) accent else CypherColors.TextPrimary,
@@ -1547,7 +1558,7 @@ private fun FloatingPlayer(
             Row(
                 Modifier
                     .weight(0.28f)
-                    .widthIn(min = 160.dp, max = 300.dp)
+                    .widthIn(min = 120.dp, max = 300.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(enabled = playback.track != null) { state.expandPlayer() }
                     .padding(horizontal = 4.dp, vertical = 4.dp),
@@ -1644,7 +1655,7 @@ private fun FloatingPlayer(
                 }
             }
             Row(
-                Modifier.weight(0.28f).widthIn(min = 210.dp),
+                Modifier.weight(0.28f).widthIn(min = 175.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1749,7 +1760,7 @@ private fun FloatingPlayer(
                             ) {
                                 Artwork(view, 28, accent)
                                 Spacer(Modifier.width(9.dp))
-                                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f)) {
                                     Text(view.title, color = CypherColors.TextPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(view.artist, color = CypherColors.TextTertiary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }

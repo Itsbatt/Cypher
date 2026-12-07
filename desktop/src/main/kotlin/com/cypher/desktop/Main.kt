@@ -142,7 +142,7 @@ fun main(args: Array<String>) {
             undecorated = true
         ) {
             LaunchedEffect(Unit) {
-                window.minimumSize = Dimension(1120, 720)
+                window.minimumSize = Dimension(680, 600)
                 WindowsChrome.applyBorderlessFrame(window)
             }
             LaunchedEffect(isVisible) {

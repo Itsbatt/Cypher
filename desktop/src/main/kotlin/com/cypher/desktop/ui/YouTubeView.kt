@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
@@ -45,7 +47,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,7 +100,18 @@ fun YouTubeView(ui: UiState, accent: Color, state: AppState) {
                     focusedTextColor = CypherColors.TextPrimary,
                     unfocusedTextColor = CypherColors.TextPrimary
                 ),
-                modifier = Modifier.weight(1f)
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    if (!ui.onlineBusy && ui.onlineQuery.isNotBlank()) state.searchOnline()
+                }),
+                modifier = Modifier
+                    .weight(1f)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
+                            if (!ui.onlineBusy && ui.onlineQuery.isNotBlank()) state.searchOnline()
+                            true
+                        } else false
+                    }
             )
             Spacer(Modifier.width(10.dp))
             Button(
@@ -127,7 +146,18 @@ fun YouTubeView(ui: UiState, accent: Color, state: AppState) {
                     focusedTextColor = CypherColors.TextPrimary,
                     unfocusedTextColor = CypherColors.TextPrimary
                 ),
-                modifier = Modifier.weight(1f)
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    if (!ui.onlineBusy && ui.onlineQuery.isNotBlank()) state.searchOnline()
+                }),
+                modifier = Modifier
+                    .weight(1f)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
+                            if (!ui.onlineBusy && ui.onlineQuery.isNotBlank()) state.searchOnline()
+                            true
+                        } else false
+                    }
             )
             Spacer(Modifier.width(6.dp))
             TextButton(onClick = state::loadOnlinePlaylist, enabled = !ui.onlineBusy && ui.onlineLink.isNotBlank()) {

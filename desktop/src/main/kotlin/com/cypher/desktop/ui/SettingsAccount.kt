@@ -88,6 +88,18 @@ fun SettingsView(ui: UiState, accent: Color, state: AppState) {
                 }
             }
             Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Autoplay infinito", color = CypherColors.TextPrimary, fontSize = 13.sp)
+                    Text("Reproduce automáticamente canciones relacionadas al terminar la cola", color = CypherColors.TextTertiary, fontSize = 11.sp)
+                }
+                Switch(
+                    checked = ui.data.preferences.autoplay,
+                    onCheckedChange = { state.toggleAutoplay() },
+                    colors = SwitchDefaults.colors(checkedThumbColor = accent, checkedTrackColor = accent.copy(alpha = 0.4f))
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             Text(
                 "Repetición actual: ${when (ui.data.preferences.repeat) {
                     "ONE" -> "una canción"

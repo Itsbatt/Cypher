@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.cypher"
-version = "1.3.2"
+version = "1.3.3"
 
 kotlin {
     jvmToolchain(17)
@@ -121,7 +121,7 @@ compose.desktop {
             // leaves out unless the module is requested explicitly.
             modules("jdk.httpserver", "java.net.http")
             packageName = "CypherMusic"
-            packageVersion = "1.3.2"
+            packageVersion = "1.3.3"
             description = "Cypher Music Desktop"
             vendor = "itsbatt"
             windows {

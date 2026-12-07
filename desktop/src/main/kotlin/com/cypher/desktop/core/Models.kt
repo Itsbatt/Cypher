@@ -218,7 +218,9 @@ data class Preferences(
     /** Volume scroll on Windows System Tray / taskbar icon. */
     val trayVolumeScroll: Boolean = true,
     /** Cypher Connect LAN remote server port (default 8484, 0 = disabled). */
-    val connectServerPort: Int = 8484
+    val connectServerPort: Int = 8484,
+    /** Autoplay Infinite Radio when queue ends with Repeat OFF. */
+    val autoplay: Boolean = true
 )
 
 /**

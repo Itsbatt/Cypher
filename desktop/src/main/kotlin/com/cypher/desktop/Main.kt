@@ -9,6 +9,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.cypher.desktop.app.AppState
@@ -137,13 +138,12 @@ fun main(args: Array<String>) {
             },
             title = "Cypher",
             icon = painterResource("cypher.png"),
-            state = windowState
+            state = windowState,
+            undecorated = true
         ) {
             LaunchedEffect(Unit) {
                 window.minimumSize = Dimension(1120, 720)
-                // Native dark caption, same palette as the app, with Windows keeping
-                // drag, snap, maximize and resize behaviour.
-                WindowsChrome.apply(window)
+                WindowsChrome.applyBorderlessFrame(window)
             }
             LaunchedEffect(isVisible) {
                 if (isVisible) {
@@ -151,7 +151,28 @@ fun main(args: Array<String>) {
                 }
             }
             CypherTheme(accent = androidx.compose.ui.graphics.Color(accent)) {
-                CypherApp(state)
+                CypherApp(
+                    state = state,
+                    showWindowControls = true,
+                    isMaximized = windowState.placement == WindowPlacement.Maximized,
+                    onStartDrag = { WindowsChrome.startDrag(window) },
+                    onMinimize = { windowState.isMinimized = true },
+                    onToggleMaximize = {
+                        windowState.placement = if (windowState.placement == WindowPlacement.Maximized) {
+                            WindowPlacement.Floating
+                        } else {
+                            WindowPlacement.Maximized
+                        }
+                    },
+                    onCloseWindow = {
+                        if (state.state.value.data.preferences.minimizeToTray) {
+                            isVisible = false
+                        } else {
+                            state.shutdown()
+                            exitApplication()
+                        }
+                    }
+                )
             }
         }
     }

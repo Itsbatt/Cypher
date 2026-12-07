@@ -72,7 +72,8 @@ data class UpdateState(
     val progress: Float = 0f,
     val error: String? = null,
     val isMsi: Boolean = false,
-    val isPortable: Boolean = false
+    val isPortable: Boolean = false,
+    val bannerDismissed: Boolean = false
 )
 
 data class UiState(
@@ -1033,7 +1034,10 @@ class AppState {
         var next = current.onlineIndex + 1
         if (next > current.onlineQueue.lastIndex) {
             if (current.data.preferences.repeat == "ALL" || !auto) next = 0
-            else {
+            else if (current.data.preferences.autoplay) {
+                extendWithAutoplay()
+                return
+            } else {
                 player.stop()
                 return
             }
@@ -1372,7 +1376,11 @@ class AppState {
         }
         var nextIndex = current.queueIndex + 1
         if (nextIndex > current.queue.lastIndex) {
-            if (repeat == "ALL" || !auto) nextIndex = 0 else {
+            if (repeat == "ALL" || !auto) nextIndex = 0
+            else if (current.data.preferences.autoplay) {
+                extendWithAutoplay()
+                return
+            } else {
                 player.stop()
                 flushListening()
                 return
@@ -1396,7 +1404,83 @@ class AppState {
         startTrack(current.queue[index])
     }
 
-        fun togglePlayback() {
+    private var autoplayJob: kotlinx.coroutines.Job? = null
+    private var preMuteVolume: Float = 0.8f
+
+    fun toggleAutoplay() {
+        mutate { it.copy(preferences = it.preferences.copy(autoplay = !it.preferences.autoplay)) }
+    }
+
+    fun seekDeltaMs(deltaMs: Long) {
+        val pb = playback.value
+        val dur = pb.durationMs
+        if (pb.track == null || dur <= 0L) return
+        val target = (pb.positionMs + deltaMs).coerceIn(0L, dur)
+        seek(target.toFloat() / dur.toFloat())
+    }
+
+    fun toggleMute() {
+        val currentVol = snapshot().preferences.volume
+        if (currentVol > 0.01f) {
+            preMuteVolume = currentVol
+            setVolume(0f)
+        } else {
+            setVolume(preMuteVolume.coerceIn(0.1f, 1f))
+        }
+    }
+
+    private fun extendWithAutoplay() {
+        val seed = playback.value.track ?: run {
+            player.stop()
+            flushListening()
+            return
+        }
+        autoplayJob?.cancel()
+        autoplayJob = scope.launch {
+            _state.update { it.copy(onlineBusy = true, onlineStatus = "Buscando canciones similares…") }
+            val configured = snapshot().preferences.ytDlpPath
+            val vid = when {
+                seed.id.startsWith("yt:") -> seed.id.removePrefix("yt:")
+                seed.id.startsWith("yt_") -> seed.id.removePrefix("yt_")
+                else -> withContext(Dispatchers.IO) {
+                    YouTubeMusic.search("${seed.artist} ${seed.title}", limit = 1, configured = configured)
+                        .firstOrNull()?.videoId
+                }
+            }
+            if (vid.isNullOrBlank()) {
+                _state.update { it.copy(onlineBusy = false) }
+                player.stop()
+                flushListening()
+                return@launch
+            }
+            val existingVids = _state.value.onlineQueue.map { it.videoId }.toSet() + vid
+            val radioHits = withContext(Dispatchers.IO) {
+                YouTubeMusic.radio(vid, limit = 15, configured = configured)
+                    .filterNot { it.videoId in existingVids }
+            }
+            if (radioHits.isEmpty()) {
+                _state.update { it.copy(onlineBusy = false) }
+                player.stop()
+                flushListening()
+                return@launch
+            }
+            val currentOnline = _state.value.onlineQueue
+            val nextStart = currentOnline.size
+            _state.update {
+                it.copy(
+                    queue = emptyList(),
+                    queueIndex = -1,
+                    onlineQueue = currentOnline + radioHits,
+                    onlineIndex = nextStart,
+                    onlineBusy = false,
+                    onlineStatus = "Autoplay · ${radioHits.first().title}"
+                )
+            }
+            startOnline(nextStart)
+        }
+    }
+
+    fun togglePlayback() {
         val embed = _state.value.embed
         if (embed != null) {
             YouTubeEmbed.command("toggle")
@@ -1533,7 +1617,8 @@ class AppState {
                     updateState = it.updateState.copy(
                         checking = false,
                         available = available,
-                        error = null
+                        error = null,
+                        bannerDismissed = if (available != null) false else it.updateState.bannerDismissed
                     )
                 )
             }
@@ -1543,6 +1628,10 @@ class AppState {
                 }
             }
         }
+    }
+
+    fun dismissUpdateBanner() {
+        _state.update { it.copy(updateState = it.updateState.copy(bannerDismissed = true)) }
     }
 
     fun installUpdate() {

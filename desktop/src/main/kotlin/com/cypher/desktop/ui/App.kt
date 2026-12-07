@@ -10,6 +10,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -33,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -43,11 +45,17 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CropSquare
+import androidx.compose.material.icons.rounded.FilterNone
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CropSquare
+import androidx.compose.material.icons.rounded.FilterNone
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
@@ -105,15 +113,20 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,7 +151,15 @@ val LocalShellSurface = staticCompositionLocalOf { CypherColors.Surface }
 val LocalShellCard = staticCompositionLocalOf { CypherColors.Card }
 
 @Composable
-fun CypherApp(state: AppState) {
+fun CypherApp(
+    state: AppState,
+    showWindowControls: Boolean = false,
+    isMaximized: Boolean = false,
+    onStartDrag: () -> Unit = {},
+    onMinimize: () -> Unit = {},
+    onToggleMaximize: () -> Unit = {},
+    onCloseWindow: () -> Unit = {}
+) {
     val ui by state.state.collectAsState()
     val playback by state.playback.collectAsState()
     val accent = Color(ui.data.preferences.accent)
@@ -195,28 +216,74 @@ fun CypherApp(state: AppState) {
                 // Fixed: the reference panel never grows when the pointer enters it.
                 val panelWidth = 301.dp
 
-                Column(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.K) {
-                        searchFocus.requestFocus()
-                        state.openSearch()
-                        true
-                    } else if (event.type == KeyEventType.KeyDown && event.key == Key.F11) {
-                        state.setFullscreenKaraoke(!ui.fullscreenKaraoke)
-                        true
-                    } else if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                        if (ui.fullscreenKaraoke) {
-                            state.setFullscreenKaraoke(false)
-                            true
-                        } else if (ui.playerExpanded) {
-                            state.collapsePlayer()
-                            true
-                        } else {
-                            state.closeSearch()
-                            false
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .focusable()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.K) {
+                                searchFocus.requestFocus()
+                                state.openSearch()
+                                true
+                            } else if (event.type == KeyEventType.KeyDown && event.key == Key.F11) {
+                                state.setFullscreenKaraoke(!ui.fullscreenKaraoke)
+                                true
+                            } else if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                                if (ui.fullscreenKaraoke) {
+                                    state.setFullscreenKaraoke(false)
+                                    true
+                                } else if (ui.playerExpanded) {
+                                    state.collapsePlayer()
+                                    true
+                                } else {
+                                    state.closeSearch()
+                                    false
+                                }
+                            } else false
                         }
-                    } else false
-                }) {
-                    AppTopBar(ui, accent, state, searchFocus)
+                        .onKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown || event.isCtrlPressed) return@onKeyEvent false
+                            when (event.key) {
+                                Key.Spacebar -> {
+                                    state.togglePlayback()
+                                    true
+                                }
+                                Key.DirectionLeft -> {
+                                    if (event.isShiftPressed) state.playPrevious() else state.seekDeltaMs(-5000L)
+                                    true
+                                }
+                                Key.DirectionRight -> {
+                                    if (event.isShiftPressed) state.playNext() else state.seekDeltaMs(5000L)
+                                    true
+                                }
+                                Key.DirectionUp -> {
+                                    state.setVolume((playback.volume + 0.05f).coerceIn(0f, 1f))
+                                    true
+                                }
+                                Key.DirectionDown -> {
+                                    state.setVolume((playback.volume - 0.05f).coerceIn(0f, 1f))
+                                    true
+                                }
+                                Key.M -> {
+                                    state.toggleMute()
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                ) {
+                    AppTopBar(
+                        ui = ui,
+                        accent = accent,
+                        state = state,
+                        searchFocus = searchFocus,
+                        showWindowControls = showWindowControls,
+                        isMaximized = isMaximized,
+                        onStartDrag = onStartDrag,
+                        onMinimize = onMinimize,
+                        onToggleMaximize = onToggleMaximize,
+                        onCloseWindow = onCloseWindow
+                    )
                     Row(
                         // The dock floats over the content, so the content is not cut
                         // short: pages scroll behind it instead of stopping at a strip.
@@ -324,6 +391,20 @@ fun CypherApp(state: AppState) {
                     ) {
                         SearchPanel(ui, accent, state)
                     }
+                }
+
+                val pendingUpdate = ui.updateState.available
+                if (pendingUpdate != null && (!ui.updateState.bannerDismissed || ui.updateState.downloading)) {
+                    UpdateNotificationCard(
+                        update = pendingUpdate,
+                        updateState = ui.updateState,
+                        accent = accent,
+                        onInstall = { state.installUpdate() },
+                        onDismiss = { state.dismissUpdateBanner() },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 64.dp, end = 16.dp)
+                    )
                 }
             }
             }
@@ -575,19 +656,152 @@ private fun ScaffoldHoverArea(onHover: (Boolean) -> Unit, content: @Composable (
     }
 }
 
+@Composable
+private fun UpdateNotificationCard(
+    update: com.cypher.desktop.core.AvailableUpdate,
+    updateState: com.cypher.desktop.app.UpdateState,
+    accent: Color,
+    onInstall: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier
+            .width(332.dp)
+            .shadow(18.dp, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(CypherColors.Surface.copy(alpha = 0.97f))
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Download, null, tint = accent, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Actualización disponible",
+                    color = CypherColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Cypher PC ${update.version}",
+                    color = accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            if (!updateState.downloading) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
+                    Icon(Icons.Rounded.Close, "Cerrar", tint = CypherColors.TextTertiary, modifier = Modifier.size(15.dp))
+                }
+            }
+        }
+        val notes = update.releaseNotes?.trim().orEmpty()
+        if (notes.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                notes,
+                color = CypherColors.TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        if (updateState.downloading) {
+            Text(
+                "Descargando instalador… ${(updateState.progress * 100).toInt()}%",
+                color = accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(6.dp))
+            Box(
+                Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(CypherColors.Pill)
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(updateState.progress.coerceIn(0f, 1f))
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(accent)
+                )
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Más tarde", color = CypherColors.TextSecondary, fontSize = 11.sp)
+                }
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accent)
+                        .clickable(onClick = onInstall)
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text("Actualizar ahora", color = Color(0xFF14101A), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        updateState.error?.let { err ->
+            Spacer(Modifier.height(6.dp))
+            Text(err, color = CypherColors.Danger, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 /* --------------------------------------------------------------- top bar */
 
 @Composable
-private fun AppTopBar(ui: UiState, accent: Color, state: AppState, searchFocus: FocusRequester) {
+private fun AppTopBar(
+    ui: UiState,
+    accent: Color,
+    state: AppState,
+    searchFocus: FocusRequester,
+    showWindowControls: Boolean = false,
+    isMaximized: Boolean = false,
+    onStartDrag: () -> Unit = {},
+    onMinimize: () -> Unit = {},
+    onToggleMaximize: () -> Unit = {},
+    onCloseWindow: () -> Unit = {}
+) {
+    var searchFocused by remember { mutableStateOf(false) }
+    var lastHeaderPressMs by remember { mutableStateOf(0L) }
     Row(
-        Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp),
+        Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .onPointerEvent(PointerEventType.Press) { event ->
+                if (showWindowControls && event.buttons.isPrimaryPressed && event.changes.none { it.isConsumed }) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastHeaderPressMs < 350L) {
+                        lastHeaderPressMs = 0L
+                        onToggleMaximize()
+                    } else {
+                        lastHeaderPressMs = now
+                        onStartDrag()
+                    }
+                }
+            }
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Left zone: one circular button, and it means Settings. It is not a home button,
         // it is not the library, and it never changes its meaning with the screen.
-        Box(Modifier.width(236.dp), contentAlignment = Alignment.CenterStart) {
-                            Box(
-                    Modifier.size(40.dp).clip(CircleShape)
+        Box(Modifier.weight(0.22f).widthIn(min = 56.dp), contentAlignment = Alignment.CenterStart) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape)
                     .background(
                         if (ui.screen == Screen.SETTINGS) accent.copy(alpha = 0.22f)
                         else CypherColors.Pill.copy(alpha = 0.55f)
@@ -603,101 +817,182 @@ private fun AppTopBar(ui: UiState, accent: Color, state: AppState, searchFocus: 
                 )
             }
         }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            // One circle and one pill, both 42 dp tall: at different heights the pair
-            // looked misaligned, and the duplicated magnifier read as two controls.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape)
-                    .background(if (ui.query.isNotBlank()) accent.copy(alpha = 0.22f) else CypherColors.Pill.copy(alpha = 0.75f))
-                    .clickable { searchFocus.requestFocus(); state.openSearch() },
-                contentAlignment = Alignment.Center
+        Box(Modifier.weight(0.56f), contentAlignment = Alignment.Center) {
+            // One circle and one pill, both 42 dp tall. Using BasicTextField avoids Material 3's
+            // default 16dp vertical padding that clipped the placeholder inside a 42dp pill.
+            Row(
+                Modifier.widthIn(min = 240.dp, max = 504.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
-                Icon(Lucide.Search, "Buscar", tint = CypherColors.TextSecondary, modifier = Modifier.size(18.dp))
-            }
-            Spacer(Modifier.width(4.dp))
-            OutlinedTextField(
-                value = ui.query,
-                onValueChange = { state.setQuery(it); state.openSearch() },
-                singleLine = true,
-                placeholder = { Text("¿Qué quieres reproducir?", color = CypherColors.TextTertiary, fontSize = 13.sp) },
-                trailingIcon = {
+                Box(
+                    Modifier.size(42.dp).clip(CircleShape)
+                        .background(if (ui.query.isNotBlank()) accent.copy(alpha = 0.22f) else CypherColors.Pill.copy(alpha = 0.75f))
+                        .clickable { searchFocus.requestFocus(); state.openSearch() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Lucide.Search, "Buscar", tint = CypherColors.TextSecondary, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .widthIn(max = 456.dp)
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(21.dp))
+                        .background(CypherColors.Pill.copy(alpha = 0.45f))
+                        .border(
+                            width = 1.dp,
+                            color = if (searchFocused) accent.copy(alpha = 0.55f) else CypherColors.Border,
+                            shape = RoundedCornerShape(21.dp)
+                        )
+                        .padding(start = 16.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BasicTextField(
+                        value = ui.query,
+                        onValueChange = { state.setQuery(it); state.openSearch() },
+                        singleLine = true,
+                        textStyle = TextStyle(color = CypherColors.TextPrimary, fontSize = 13.sp),
+                        cursorBrush = SolidColor(accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = {
+                            state.recordQuerySearch(ui.query)
+                            state.openSearch()
+                        }),
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(searchFocus)
+                            .onFocusChanged {
+                                searchFocused = it.isFocused
+                                if (it.isFocused) state.openSearch()
+                            },
+                        decorationBox = { innerTextField ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (ui.query.isEmpty()) {
+                                    Text(
+                                        "¿Qué quieres reproducir?",
+                                        color = CypherColors.TextTertiary,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        }
+                    )
                     if (ui.query.isNotBlank()) {
-                        IconButton(onClick = { state.setQuery("") }) {
+                        IconButton(onClick = { state.setQuery("") }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Rounded.Close, "Limpiar", tint = CypherColors.TextTertiary, modifier = Modifier.size(16.dp))
                         }
                     } else {
-                        Box(Modifier.padding(end = 10.dp).background(CypherColors.Pill, RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 3.dp)) {
+                        Box(Modifier.padding(end = 4.dp).background(CypherColors.Pill, RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 3.dp)) {
                             Text("Ctrl K", color = CypherColors.TextTertiary, fontSize = 10.sp)
                         }
                     }
-                },
-                shape = RoundedCornerShape(21.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = {
-                    state.recordQuerySearch(ui.query)
-                    state.openSearch()
-                }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = accent.copy(alpha = 0.55f),
-                    unfocusedBorderColor = CypherColors.Border,
-                    focusedContainerColor = CypherColors.Pill.copy(alpha = 0.45f),
-                    unfocusedContainerColor = CypherColors.Pill.copy(alpha = 0.45f),
-                    focusedTextColor = CypherColors.TextPrimary,
-                    unfocusedTextColor = CypherColors.TextPrimary
-                ),
-                modifier = Modifier
-                    .width(456.dp)
-                    .height(42.dp)
-                    .focusRequester(searchFocus)
-                    .onFocusChanged { if (it.isFocused) state.openSearch() }
-            )
+                }
             }
         }
-        // Right zone: the local profile. Nothing here talks to a server.
-        Box(Modifier.width(236.dp), contentAlignment = Alignment.CenterEnd) {
-            var profileMenu by remember { mutableStateOf(false) }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .hoverable(remember { MutableInteractionSource() })
-                    .clickable { profileMenu = true }
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-            ) {
-                Box(
-                    Modifier.size(34.dp).background(accent.copy(alpha = 0.22f), CircleShape),
-                    contentAlignment = Alignment.Center
+        // Right zone: local profile + integrated window controls.
+        Row(
+            Modifier.weight(0.22f).widthIn(min = 200.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(contentAlignment = Alignment.CenterEnd) {
+                var profileMenu by remember { mutableStateOf(false) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .hoverable(remember { MutableInteractionSource() })
+                        .clickable { profileMenu = true }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 ) {
-                    Text(initials(ui.data.profile.displayName), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        Modifier.size(34.dp).background(accent.copy(alpha = 0.22f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(initials(ui.data.profile.displayName), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.width(9.dp))
+                    Column {
+                        Text(
+                            ui.data.profile.displayName.ifBlank { "Tu perfil" },
+                            color = CypherColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "Perfil local",
+                            color = CypherColors.TextTertiary, fontSize = 10.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Lucide.ChevronDown, "Opciones del perfil", tint = CypherColors.TextTertiary, modifier = Modifier.size(16.dp))
                 }
-                Spacer(Modifier.width(9.dp))
-                Column {
-                    Text(
-                        ui.data.profile.displayName.ifBlank { "Tu perfil" },
-                        color = CypherColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                androidx.compose.material3.DropdownMenu(expanded = profileMenu, onDismissRequest = { profileMenu = false }) {
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("Cambiar nombre", fontSize = 13.sp) },
+                        onClick = { profileMenu = false; state.openProfileSetup() }
                     )
-                    Text(
-                        "Perfil local",
-                        color = CypherColors.TextTertiary, fontSize = 10.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("Ajustes", fontSize = 13.sp) },
+                        onClick = { profileMenu = false; state.select(Screen.SETTINGS) }
                     )
                 }
-                Spacer(Modifier.width(4.dp))
-                Icon(Lucide.ChevronDown, "Opciones del perfil", tint = CypherColors.TextTertiary, modifier = Modifier.size(16.dp))
             }
-            androidx.compose.material3.DropdownMenu(expanded = profileMenu, onDismissRequest = { profileMenu = false }) {
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text("Cambiar nombre", fontSize = 13.sp) },
-                    onClick = { profileMenu = false; state.openProfileSetup() }
+            if (showWindowControls) {
+                Spacer(Modifier.width(8.dp))
+                WindowCaptionButton(
+                    icon = Icons.Rounded.Remove,
+                    contentDescription = "Minimizar",
+                    onClick = onMinimize
                 )
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text("Ajustes", fontSize = 13.sp) },
-                    onClick = { profileMenu = false; state.select(Screen.SETTINGS) }
+                WindowCaptionButton(
+                    icon = if (isMaximized) Icons.Rounded.FilterNone else Icons.Rounded.CropSquare,
+                    contentDescription = if (isMaximized) "Restaurar" else "Maximizar",
+                    onClick = onToggleMaximize,
+                    iconSize = 14
+                )
+                WindowCaptionButton(
+                    icon = Icons.Rounded.Close,
+                    contentDescription = "Cerrar",
+                    isClose = true,
+                    onClick = onCloseWindow
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun WindowCaptionButton(
+    icon: ImageVector,
+    contentDescription: String,
+    isClose: Boolean = false,
+    iconSize: Int = 16,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val bg = when {
+        hovered && isClose -> CypherColors.Danger.copy(alpha = 0.85f)
+        hovered -> Color.White.copy(alpha = 0.10f)
+        else -> Color.Transparent
+    }
+    val tint = if (hovered && isClose) Color.White else CypherColors.TextSecondary
+    Box(
+        Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .hoverable(interactionSource)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(iconSize.dp))
     }
 }
 
@@ -1185,7 +1480,15 @@ private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, 
                 .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(Modifier.width(250.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .weight(0.28f)
+                    .widthIn(min = 160.dp, max = 300.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = playback.track != null) { state.expandPlayer() }
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Artwork(currentView, 50, accent)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -1210,7 +1513,7 @@ private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, 
                     }
                 }
             }
-            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Column(Modifier.weight(0.44f).padding(horizontal = 12.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = state::toggleShuffle) {
                         Icon(
@@ -1249,7 +1552,7 @@ private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, 
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(formatTime(playback.positionMs), color = CypherColors.TextTertiary, fontSize = 10.sp)
-                    Box(Modifier.width(360.dp).padding(horizontal = 10.dp)) {
+                    Box(Modifier.weight(1f).widthIn(max = 400.dp).padding(horizontal = 10.dp)) {
                         SlimSlider(
                             value = if (playback.durationMs > 0) (playback.positionMs.toFloat() / playback.durationMs).coerceIn(0f, 1f) else 0f,
                             onValueChange = state::seek,
@@ -1261,12 +1564,17 @@ private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, 
                     Text(formatTime(playback.durationMs), color = CypherColors.TextTertiary, fontSize = 10.sp)
                 }
             }
-            Row(Modifier.width(240.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(0.28f).widthIn(min = 210.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 IconButton(
                     onClick = {
                         if (playback.track != null) state.sendCurrentTrackToPhone()
                         else state.openConnectServerDialog()
-                    }
+                    },
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         Icons.Rounded.Smartphone,
@@ -1275,7 +1583,10 @@ private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, 
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(onClick = { queueOpen = !queueOpen }) {
+                IconButton(
+                    onClick = { queueOpen = !queueOpen },
+                    modifier = Modifier.size(34.dp)
+                ) {
                     Icon(
                         Lucide.ListMusic,
                         if (queueOpen) "Cerrar la cola" else "Cola de reproducción",
@@ -1283,8 +1594,21 @@ private fun FloatingPlayer(playback: PlaybackState, ui: UiState, accent: Color, 
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                Icon(Lucide.Volume, null, tint = CypherColors.TextTertiary, modifier = Modifier.size(16.dp))
-                Box(Modifier.width(104.dp).padding(start = 8.dp, end = 6.dp)) {
+                IconButton(
+                    onClick = { state.setFullscreenKaraoke(!ui.fullscreenKaraoke) },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.OpenInFull,
+                        "Pantalla completa (F11)",
+                        tint = if (ui.fullscreenKaraoke) accent else CypherColors.TextSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                IconButton(onClick = state::toggleMute, modifier = Modifier.size(30.dp)) {
+                    Icon(Lucide.Volume, "Silenciar (M)", tint = if (playback.volume <= 0.001f) accent else CypherColors.TextTertiary, modifier = Modifier.size(16.dp))
+                }
+                Box(Modifier.widthIn(min = 64.dp, max = 96.dp).weight(1f, fill = false).padding(start = 4.dp, end = 4.dp)) {
                     SlimSlider(
                         value = playback.volume,
                         onValueChange = state::setVolume,

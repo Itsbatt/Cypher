@@ -64,7 +64,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Cypher-Windows-portable
-          path: desktop/build/dist/Cypher-*-windows-portable.zip
+          path: desktop/build/dist/CypherMusic-*-windows-portable.zip
           if-no-files-found: error
 
       - name: Upload MSI
@@ -83,10 +83,15 @@ jobs:
         run: |
           set -euo pipefail
           notes="docs/releases/PC-${GITHUB_REF_NAME#pc-v}.md"
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --title "Cypher PC ${GITHUB_REF_NAME#pc-v}" --notes-file "$notes"
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            if [ -f "$notes" ]; then
+              gh release create "$GITHUB_REF_NAME" --title "Cypher PC ${GITHUB_REF_NAME#pc-v}" --notes-file "$notes"
+            else
+              gh release create "$GITHUB_REF_NAME" --title "Cypher PC ${GITHUB_REF_NAME#pc-v}" --generate-notes
+            fi
+          fi
           gh release upload "$GITHUB_REF_NAME" \
-            desktop/build/dist/Cypher-*-windows-portable.zip \
+            desktop/build/dist/CypherMusic-*-windows-portable.zip \
             desktop/build/compose/binaries/main/msi/*.msi --clobber
         # The runner's default shell is PowerShell; this step is the same bash script
         # the Android workflow already runs, so it needs bash explicitly. The job runs

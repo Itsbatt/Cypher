@@ -583,6 +583,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveTracksToNewPlaylist(name: String, coverUrl: String?, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            playlistRepository.createPlaylist(name, "", coverUrl, tracks)
+        }
+    }
+
+    fun addTracksToPlaylist(playlist: Playlist, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            playlistRepository.addTracksToPlaylist(playlist.id, tracks)
+        }
+    }
+
     fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
         viewModelScope.launch {
             playlistRepository.removeTrackFromPlaylist(playlistId, trackId)

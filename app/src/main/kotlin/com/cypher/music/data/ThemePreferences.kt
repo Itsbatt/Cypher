@@ -72,7 +72,8 @@ val CrossfadeOptions = listOf(
     2 to "2 segundos",
     4 to "4 segundos",
     6 to "6 segundos",
-    8 to "8 segundos"
+    8 to "8 segundos",
+    10 to "10 segundos"
 )
 
 class ThemePreferencesManager(private val context: Context) {

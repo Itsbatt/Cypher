@@ -46,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,7 +67,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import coil.compose.AsyncImage
+import com.cypher.music.data.ArtistNormalizer
+import com.cypher.music.network.YouTubeArtistClient
+import com.cypher.music.network.YouTubeArtistHit
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -116,6 +122,17 @@ fun SearchScreen(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     var isSearchFocused by remember { mutableStateOf(false) }
+
+    var ytArtistHits by remember { mutableStateOf<List<YouTubeArtistHit>>(emptyList()) }
+    LaunchedEffect(searchQuery) {
+        val clean = searchQuery.trim()
+        if (clean.length < 2) {
+            ytArtistHits = emptyList()
+        } else {
+            kotlinx.coroutines.delay(350)
+            ytArtistHits = YouTubeArtistClient.searchArtists(clean, limit = 6)
+        }
+    }
 
     // Consistent floating capsule aesthetics (matching CypherNavBar)
     val pillShape = RoundedCornerShape(32.dp)
@@ -375,7 +392,7 @@ fun SearchScreen(
 
         // Active Unified Search Results
         if (searchQuery.isNotBlank()) {
-            val hasResults = !unifiedResults.isEmpty || searchResults.isNotEmpty()
+            val hasResults = !unifiedResults.isEmpty || searchResults.isNotEmpty() || ytArtistHits.isNotEmpty()
 
             if (!hasResults && !isSearching) {
                 item {
@@ -393,6 +410,104 @@ fun SearchScreen(
                     }
                 }
             } else {
+                // Section 0: "Artistas" (YouTube Music artist profiles + local library matches)
+                val globalTracksForArtists = if (unifiedResults.globalTracks.isNotEmpty()) {
+                    unifiedResults.globalTracks
+                } else {
+                    searchResults.filter { it.sourceType != com.cypher.music.model.AudioSourceType.LOCAL }
+                }
+                val qLower = searchQuery.trim().lowercase()
+                val ytNames = ytArtistHits.map { it.name.lowercase() }.toSet()
+                val localMatchedArtists = (unifiedResults.localTracks + globalTracksForArtists)
+                    .asSequence()
+                    .filter { it.artist.isNotBlank() }
+                    .groupBy { ArtistNormalizer.normalize(it.artist).lowercase() }
+                    .values
+                    .map { group ->
+                        val canonical = ArtistNormalizer.normalize(group.first().artist)
+                        val art = group.firstNotNullOfOrNull { it.displayArtworkUrl }
+                        Triple(canonical, art, "${group.size} pistas")
+                    }
+                    .filter { (name, _, _) -> name.lowercase().contains(qLower) && name.lowercase() !in ytNames }
+                    .take(6)
+                    .toList()
+                val combinedArtists = (ytArtistHits.map { hit ->
+                    Triple(hit.name, hit.thumbnailUrl, hit.subtitle.ifBlank { "YouTube Music" })
+                } + localMatchedArtists).distinctBy { it.first.trim().lowercase() }
+                if (combinedArtists.isNotEmpty()) {
+                    item {
+                        CypherSectionHeader(
+                            title = "Artistas",
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                        )
+                    }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.padding(bottom = 14.dp)
+                        ) {
+                            items(
+                                items = combinedArtists.withIndex().toList(),
+                                key = { (idx, item) -> "artist_${idx}_${item.first.lowercase()}" }
+                            ) { (_, entry) ->
+                                val (artistName, artUrl, subText) = entry
+                                Column(
+                                    modifier = Modifier
+                                        .width(96.dp)
+                                        .clickable {
+                                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                            onViewArtist(artistName)
+                                        },
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(84.dp)
+                                            .clip(CircleShape)
+                                            .background(themeColors.card),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (!artUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = artUrl,
+                                                contentDescription = artistName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = artistName.take(2).uppercase(),
+                                                color = themeColors.accent,
+                                                fontSize = 22.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = artistName,
+                                        color = themeColors.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = subText,
+                                        color = themeColors.textSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Section 1: "En tu biblioteca" (Local Playlists + Local Tracks)
                 if (unifiedResults.hasLocalMatches) {
                     item {

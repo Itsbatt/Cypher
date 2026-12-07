@@ -178,19 +178,11 @@ fun HomeView(ui: UiState, accent: Color, state: AppState) {
             }
 
             if (data.artists.isNotEmpty()) {
-                item {
-                    SectionHeader("ARTISTAS", accent) {
-                        TextButton(onClick = { state.select(Screen.LIBRARY); state.setLibrarySection(LibrarySection.ARTISTS) }) {
-                            Text("Mostrar todos", color = accent, fontSize = 11.sp)
-                        }
-                    }
-                }
+                item { SectionHeader("ARTISTAS", accent) }
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
                         items(data.artists, key = { "artist-${it.name}" }) { artist: ArtistGroup ->
                             ArtistCard(artist, accent) {
-                                state.select(Screen.LIBRARY)
-                                state.setLibrarySection(LibrarySection.ARTISTS)
                                 state.openArtist(artist.name)
                             }
                         }

@@ -98,8 +98,8 @@ class UiSmokeTest {
             state.setLibrarySection(LibrarySection.ALBUMS)
             LibraryView(state.state.value, CypherColors.Lavender, state)
         }
-        render("biblioteca artistas") {
-            state.setLibrarySection(LibrarySection.ARTISTS)
+        render("perfil artista") {
+            state.openArtist("Artista Uno")
             LibraryView(state.state.value, CypherColors.Lavender, state)
         }
         render("album") {

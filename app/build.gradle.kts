@@ -33,8 +33,8 @@ android {
     applicationId = "com.cypher.music"
     minSdk = 29
     targetSdk = 36
-    versionCode = 23
-    versionName = "1.5.2"
+    versionCode = 24
+    versionName = "1.6.0"
 
     // Identifies this exact compilation inside the APK. Two builds that only differ in
     // timestamp get a different id, so a rebuilt 1.0.6 can be told apart from the first one.

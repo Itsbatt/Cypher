@@ -131,7 +131,8 @@ class YouTubeRepository {
 
                                 val thumbs = video.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
                                 val thumbUrl = if (thumbs != null && thumbs.length() > 0) {
-                                    thumbs.getJSONObject(thumbs.length() - 1).optString("url")
+                                    val rawThumb = thumbs.getJSONObject(thumbs.length() - 1).optString("url")
+                                    YouTubeArtwork.upgrade(rawThumb) ?: rawThumb
                                 } else {
                                     YouTubeArtwork.url(videoId)
                                 }

@@ -6,15 +6,17 @@
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Owner: itsbatt](https://img.shields.io/badge/Owner-itsbatt-7952b3.svg)](https://github.com/Itsbatt)
 [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B%20%7C%20Windows-green.svg)](https://github.com/Itsbatt/Cypher)
-[![Android Version](https://img.shields.io/badge/Android-v1.5.2-purple.svg)](https://github.com/Itsbatt/Cypher/releases/tag/v1.5.2)
-[![PC Version](https://img.shields.io/badge/PC-v1.3.3-informational.svg)](https://github.com/Itsbatt/Cypher/releases/tag/pc-v1.3.3)
+[![Android Version](https://img.shields.io/badge/Android-v1.6.0-purple.svg)](https://github.com/Itsbatt/Cypher/releases/tag/v1.6.0)
+[![PC Version](https://img.shields.io/badge/PC-v1.4.0-informational.svg)](https://github.com/Itsbatt/Cypher/releases/tag/pc-v1.4.0)
 [![Language](https://img.shields.io/badge/Language-Kotlin%20%7C%20Java%2017-orange.svg)](https://kotlinlang.org)
 
 ---
 
 ## ✨ Características Principales
 
-### 📱 Experiencia en Android (Cypher v1.5.2)
+### 📱 Experiencia en Android (Cypher v1.6.0)
+- **Perfiles reales de artista y Discografía navegable:** Consulta perfiles oficiales de YouTube Music (oyentes mensuales, suscriptores, biografía, top canciones con duración real, álbumes/singles clicables con lista completa de pistas, artistas relacionados *"A los fans también les gusta"* y botón para guardar un álbum entero en una playlist nueva o existente).
+- **Gestos rápidos y Crossfade (0–10 s):** Desliza una canción hacia la derecha en Buscar o Playlists para añadirla a la cola, desliza hacia abajo desde la mitad superior del reproductor para cerrarlo y configura el Crossfade hasta 10 segundos en Ajustes.
 - **Motor híbrido de streaming y local:** Reproducción de audio local de alta definición sin pérdidas (FLAC, WAV, ALAC, MP3, AAC, Ogg Opus) y streaming de YouTube Music mediante arquitectura desacoplada (`StreamResolver`) con InnerTube, DoH y fallback de contingencia mediante proxies (Piped / Invidious) ante bloqueos de red o 403.
 - **Suite de Audio DSP:** Normalización de volumen calibrada a -14 LUFS (`LoudnessEnhancer`), ecualizador gráfico interactivo de 5 bandas con preajustes afinados y amplificación de graves (*Bass Boost*).
 - **Temporizador de sueño con fundido suave:** Apagado inteligente programable con rampa de desvanecimiento (*fade-out*) progresiva durante los últimos 30 segundos en lugar de cortes abruptos.
@@ -31,7 +33,8 @@
 - **Android Auto y segundo plano:** Servicio multimedia en primer plano (`MediaLibraryService`) con navegación por biblioteca en sistemas de infoentretenimiento de vehículos.
 - **Actualizaciones integradas:** Verificación directa con GitHub Releases con comprobación de firmas criptográficas e instalación segura.
 
-### 💻 Experiencia en Escritorio (Cypher PC v1.3.3)
+### 💻 Experiencia en Escritorio (Cypher PC v1.4.0)
+- **Perfiles reales de artista, Discografía y artistas relacionados:** Ficha completa de artistas desde YouTube Music con estadísticas reales, top canciones, discografía navegable con guardado directo en playlists y sección *"A los fans también les gusta"* para explorar artistas similares. Clic directo en el nombre del artista desde la barra lateral de reproducción.
 - **Barra de ventana integrada y controles nativos:** Marco sin bordes integrado en la app con soporte completo de arrastre, *Aero Snap* (`Win + flechas` o arrastrar a bordes), doble clic para maximizar y redimensionado nativo.
 - **Paleta dinámica desde el color acento:** Al elegir un color acento (predefinido o personalizado), toda la interfaz (fondo, paneles, tarjetas, bordes y textos) se tiñe automáticamente acorde a ese tono.
 - **Dock inferior flexible con acceso rápido:** Reproductor flotante adaptable, botón directo de ❤️ Favorito, clic en la carátula/título para expandir, botón de Pantalla Completa (`F11`) y cola emergente adaptativa con acciones para quitar pistas o vaciar la cola.
@@ -58,9 +61,9 @@
 
 Descarga las últimas versiones oficiales desde la sección de **[Releases](https://github.com/Itsbatt/Cypher/releases)**:
 
-### Android (v1.5.2)
-- **[app-arm64-v8a-release.apk](https://github.com/Itsbatt/Cypher/releases/tag/v1.5.2)** — Para dispositivos móviles de 64 bits (recomendado para la gran mayoría de teléfonos y tablets).
-- **[app-universal-release.apk](https://github.com/Itsbatt/Cypher/releases/tag/v1.5.2)** — Compatible con todas las arquitecturas ABI admitidas.
+### Android (v1.6.0)
+- **[app-arm64-v8a-release.apk](https://github.com/Itsbatt/Cypher/releases/tag/v1.6.0)** — Para dispositivos móviles de 64 bits (recomendado para la gran mayoría de teléfonos y tablets).
+- **[app-universal-release.apk](https://github.com/Itsbatt/Cypher/releases/tag/v1.6.0)** — Compatible con todas las arquitecturas ABI admitidas.
 - **`SHA256SUMS.txt`** — Sumas de verificación criptográfica para verificar la integridad del APK.
 
 Para comprobar la integridad del paquete descargado:
@@ -68,12 +71,11 @@ Para comprobar la integridad del paquete descargado:
 sha256sum -c SHA256SUMS.txt
 ```
 
-> **Versión actual de Android:** **1.5.2** (`versionCode 23`). Compatible con Android 10 (API 29) hasta Android 16 (API 36).
+> **Versión actual de Android:** **1.6.0** (`versionCode 24`). Compatible con Android 10 (API 29) hasta Android 16 (API 36).
 
-### Cypher PC (v1.3.3)
-- **[CypherMusic-1.3.3.msi](https://github.com/Itsbatt/Cypher/releases/tag/pc-v1.3.3)** — Instalador por usuario de Windows (no requiere permisos de administrador y habilita actualizaciones automáticas).
-- **[CypherMusic-1.3.3.exe](https://github.com/Itsbatt/Cypher/releases/tag/pc-v1.3.3)** — Instalador ejecutable para Windows.
-- **[CypherMusic-1.3.3-windows-portable.zip](https://github.com/Itsbatt/Cypher/releases/tag/pc-v1.3.3)** — Versión portable empaquetada lista para descomprimir y ejecutar, con Java y Chromium preinstalados para funcionamiento 100% offline.
+### Cypher PC (v1.4.0)
+- **[CypherMusic-1.4.0.msi](https://github.com/Itsbatt/Cypher/releases/tag/pc-v1.4.0)** — Instalador por usuario de Windows (no requiere permisos de administrador y habilita actualizaciones automáticas).
+- **[CypherMusic-1.4.0-windows-portable.zip](https://github.com/Itsbatt/Cypher/releases/tag/pc-v1.4.0)** — Versión portable empaquetada lista para descomprimir y ejecutar, con Java y Chromium preinstalados para funcionamiento 100% offline.
 
 > Consulta el historial de lanzamientos en [`docs/releases/`](docs/releases/).
 

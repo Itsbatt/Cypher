@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,7 +48,7 @@ import java.util.UUID
 
 enum class Screen { HOME, LIBRARY, FAVORITES, PLAYLISTS, STATS, WRAPPED, DOWNLOADS, ONLINE, IMPORT, SETTINGS }
 
-enum class LibrarySection { ALBUMS, ARTISTS, SONGS }
+enum class LibrarySection { ALBUMS, SONGS }
 
 enum class SortMode(val label: String) {
     TITLE("Título"), ARTIST("Artista"), ALBUM("Álbum"), ADDED("Añadidas"), DURATION("Duración")
@@ -91,6 +92,7 @@ data class UiState(
     val librarySection: LibrarySection = LibrarySection.SONGS,
     val albumFilter: String? = null,
     val artistFilter: String? = null,
+    val artistBrowseId: String? = null,
     val sort: SortMode = SortMode.TITLE,
     val queue: List<String> = emptyList(),
     val queueIndex: Int = -1,
@@ -98,6 +100,7 @@ data class UiState(
     val scanningDownloads: Boolean = false,
     val onlineQuery: String = "",
     val onlineHits: List<MusicHit> = emptyList(),
+    val onlineArtistHits: List<com.cypher.desktop.core.YouTubeArtistHit> = emptyList(),
     val onlineBusy: Boolean = false,
     val onlineStatus: String? = null,
     val ytDlpAvailable: Boolean = false,
@@ -479,8 +482,7 @@ class AppState {
                 _state.update { it.copy(searchOpen = false) }
             }
             "ARTIST" -> {
-                _state.update { it.copy(screen = Screen.LIBRARY, librarySection = LibrarySection.ARTISTS, artistFilter = entry.targetId) }
-                _state.update { it.copy(searchOpen = false) }
+                _state.update { it.copy(artistFilter = entry.targetId, artistBrowseId = null, searchOpen = false) }
             }
             else -> {
                 entry.targetId?.let { playQueue(listOf(it)) }
@@ -544,11 +546,13 @@ class AppState {
     }
     fun setSort(sort: SortMode) = _state.update { it.copy(sort = sort) }
     fun setLibrarySection(section: LibrarySection) = _state.update {
-        it.copy(librarySection = section, albumFilter = null, artistFilter = null)
+        it.copy(librarySection = section, albumFilter = null, artistFilter = null, artistBrowseId = null)
     }
     fun openAlbum(name: String) = _state.update { it.copy(albumFilter = name) }
-    fun openArtist(name: String) = _state.update { it.copy(artistFilter = name) }
-    fun clearFilter() = _state.update { it.copy(albumFilter = null, artistFilter = null) }
+    fun openArtist(name: String, browseId: String? = null) = _state.update {
+        it.copy(artistFilter = name, artistBrowseId = browseId)
+    }
+    fun clearFilter() = _state.update { it.copy(albumFilter = null, artistFilter = null, artistBrowseId = null) }
     fun dismissNotice() = _state.update { it.copy(notice = null) }
 
     // ---------------------------------------------------------------- library
@@ -862,6 +866,10 @@ class AppState {
         _state.update { it.copy(onlineBusy = true, onlineQuery = query, onlineStatus = "Buscando «$query»…") }
         scope.launch {
             val configured = _state.value.data.preferences.ytDlpPath
+            val artistsDeferred = async {
+                runCatching { com.cypher.desktop.core.YouTubeArtistClient.searchArtists(query, limit = 4) }
+                    .getOrDefault(emptyList())
+            }
             val first = runCatching { YouTubeMusic.search(query, limit = 20, configured = configured) }
             var hits = first.getOrDefault(emptyList())
             var failure = first.exceptionOrNull()?.message
@@ -876,6 +884,7 @@ class AppState {
                 }
             }
 
+            val artistHits = artistsDeferred.await()
             // ytsearch lists the same upload under several ids.
             val unique = hits.distinctBy { it.videoId }
             _state.update { current ->
@@ -883,6 +892,7 @@ class AppState {
                     onlineBusy = false,
                     // A failed search must not wipe the list the user is looking at.
                     onlineHits = if (unique.isEmpty() && failure != null) current.onlineHits else unique,
+                    onlineArtistHits = if (artistHits.isNotEmpty() || failure == null) artistHits else current.onlineArtistHits,
                     onlineListName = null,
                     onlineStatus = when {
                         failure != null -> "No se pudo buscar: $failure"
@@ -972,6 +982,13 @@ class AppState {
         if (hits.isEmpty()) return
         _state.update { it.copy(onlineQueue = hits, onlineIndex = 0) }
         startOnline(0)
+    }
+
+    fun playOnlineList(hits: List<MusicHit>, startIndex: Int = 0, listName: String? = null) {
+        if (hits.isEmpty()) return
+        val idx = startIndex.coerceIn(0, hits.lastIndex)
+        _state.update { it.copy(onlineQueue = hits, onlineIndex = idx, onlineListName = listName) }
+        startOnline(idx)
     }
 
     /**
@@ -2347,6 +2364,49 @@ class AppState {
             next
         }
         return playlist.id
+    }
+
+    fun saveOnlineAlbumToPlaylist(
+        playlistId: String?,
+        newPlaylistName: String?,
+        albumTitle: String,
+        hits: List<MusicHit>
+    ) {
+        if (hits.isEmpty()) return
+        val now = System.currentTimeMillis()
+        mutate { data ->
+            val newRemotes = hits.mapNotNull { hit ->
+                val id = "yt_${hit.videoId}"
+                if (data.remoteTrack(id) != null) null else RemoteTrack(
+                    id = id,
+                    videoId = hit.videoId,
+                    title = hit.title,
+                    artist = hit.artist,
+                    album = albumTitle,
+                    durationMs = hit.durationMs,
+                    artworkUrl = hit.thumbnail,
+                    source = "YOUTUBE"
+                )
+            }
+            val trackIds = hits.map { "yt_${it.videoId}" }
+            val updatedPlaylists = if (playlistId != null) {
+                data.playlists.map { pl ->
+                    if (pl.id != playlistId) pl else pl.copy(
+                        trackIds = (pl.trackIds + trackIds).distinct(),
+                        updatedAt = now
+                    )
+                }
+            } else {
+                val cleanName = newPlaylistName?.trim()?.takeIf { it.isNotBlank() } ?: albumTitle
+                val pl = Playlist(UUID.randomUUID().toString(), cleanName, "", trackIds, now, now)
+                data.playlists + pl
+            }
+            data.copy(
+                remoteTracks = data.remoteTracks + newRemotes,
+                playlists = updatedPlaylists
+            )
+        }
+        _state.update { it.copy(notice = "Álbum «$albumTitle» guardado en playlist (${hits.size} canciones).") }
     }
 
     fun updatePlaylist(playlistId: String, name: String? = null, description: String? = null) {

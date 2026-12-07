@@ -66,7 +66,7 @@ object YouTubeArtwork {
     ): String? {
         val raw = artworkUrl?.takeIf { it.isNotBlank() }
         if (sourceType != AudioSourceType.YOUTUBE) return raw
-        if (servesArtwork(raw)) return raw
+        if (servesArtwork(raw)) return upgrade(raw) ?: raw
         val videoId = videoIdFrom(streamUrl) ?: videoIdFrom(id)
         if (videoId != null) return url(videoId)
         return raw

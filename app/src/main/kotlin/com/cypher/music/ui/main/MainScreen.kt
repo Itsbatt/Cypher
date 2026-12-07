@@ -223,10 +223,24 @@ fun MainScreen(
     val bottomContentPadding = navBarBottomInset + dockHeight + (if (isPlayerActive) miniPlayerHeight + 10.dp else 0.dp) + 24.dp
 
     // Navigation drill-down helpers
+    var returnTabAfterArtist by remember { mutableStateOf<CypherTab?>(null) }
+
     fun navigateToArtist(artist: String) {
+        if (selectedArtist == null) {
+            returnTabAfterArtist = currentTab
+        }
         viewModel.selectTab(CypherTab.LIBRARY)
-        viewModel.setLibrarySection("artistas")
         viewModel.selectArtist(artist)
+    }
+
+    fun dismissArtist() {
+        viewModel.selectArtist(null)
+        returnTabAfterArtist?.let { prev ->
+            if (prev != CypherTab.LIBRARY) {
+                viewModel.selectTab(prev)
+            }
+            returnTabAfterArtist = null
+        }
     }
 
     fun navigateToAlbum(album: String) {
@@ -240,9 +254,9 @@ fun MainScreen(
         when {
             isSettingsOpen -> viewModel.setSettingsOpen(false)
             isNowPlayingExpanded -> viewModel.setNowPlayingExpanded(false)
+            selectedArtist != null -> dismissArtist()
             selectedPlaylist != null -> viewModel.selectPlaylist(null)
             selectedAlbum != null -> viewModel.selectAlbum(null)
-            selectedArtist != null -> viewModel.selectArtist(null)
             librarySection != null -> viewModel.setLibrarySection(null)
         }
     }
@@ -454,7 +468,9 @@ fun MainScreen(
                         themeColors = themeColors,
                         bottomPadding = bottomContentPadding,
                         onSectionChange = { viewModel.setLibrarySection(it) },
-                        onArtistSelect = { viewModel.selectArtist(it) },
+                        onArtistSelect = { next ->
+                            if (next == null) dismissArtist() else viewModel.selectArtist(next)
+                        },
                         onAlbumSelect = { viewModel.selectAlbum(it) },
                         onPlaylistSelect = { viewModel.selectPlaylist(it) },
                         onCreatePlaylist = { viewModel.openCreatePlaylistDialog() },
@@ -462,6 +478,12 @@ fun MainScreen(
                         onPlayNext = { viewModel.enqueueNext(it) },
                         onAddToQueue = { viewModel.addToQueue(it) },
                         onAddToPlaylist = { viewModel.openAddToPlaylistSheet(it) },
+                        onSaveAlbumToNewPlaylist = { name, cover, tracks ->
+                            viewModel.saveTracksToNewPlaylist(name, cover, tracks)
+                        },
+                        onAddAlbumToPlaylist = { playlist, tracks ->
+                            viewModel.addTracksToPlaylist(playlist, tracks)
+                        },
                         onToggleFavorite = { viewModel.toggleFavorite(it) },
                         onRemoveTrackFromPlaylist = { plId, trkId -> viewModel.removeTrackFromPlaylist(plId, trkId) },
                         onReorderPlaylistTracks = { plId, trks -> viewModel.reorderPlaylistTracks(plId, trks) },

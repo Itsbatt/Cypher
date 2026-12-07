@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +97,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.cypher.music.data.LiquidGlassConfig
@@ -190,11 +192,67 @@ fun CypherNowPlayingModal(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showContextMenu by remember { mutableStateOf(false) }
 
+    // Downward swipe starting from the upper half of the screen dismisses the player modal.
+    var modalHeightPx by remember { mutableFloatStateOf(0f) }
+    var dismissDragActive by remember { mutableStateOf(false) }
+    var dismissDragAllow by remember { mutableStateOf(false) }
+    var dismissDragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var dismissLastDeltaPx by remember { mutableFloatStateOf(0f) }
+    val dismissThresholdPx = with(LocalDensity.current) { 100.dp.toPx() }
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val animatedDismissOffset by animateFloatAsState(
+        targetValue = if (dismissDragActive) dismissDragOffsetPx else 0f,
+        animationSpec = if (dismissDragActive) tween(0) else spring(dampingRatio = 0.72f, stiffness = 480f),
+        label = "ModalDismissOffset"
+    )
+
     Surface(
         modifier = modifier.fillMaxSize(),
         color = Color.Transparent
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { modalHeightPx = it.height.toFloat() }
+                .offset { IntOffset(0, animatedDismissOffset.roundToInt()) }
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { startOffset ->
+                            dismissDragAllow = modalHeightPx <= 0f || startOffset.y <= modalHeightPx * 0.52f
+                            dismissDragActive = dismissDragAllow
+                            dismissDragOffsetPx = 0f
+                            dismissLastDeltaPx = 0f
+                        },
+                        onDragCancel = {
+                            dismissDragAllow = false
+                            dismissDragActive = false
+                            dismissDragOffsetPx = 0f
+                            dismissLastDeltaPx = 0f
+                        },
+                        onDragEnd = {
+                            val shouldDismiss = dismissDragAllow &&
+                                (dismissDragOffsetPx >= dismissThresholdPx || (dismissDragOffsetPx > 32f && dismissLastDeltaPx > 14f))
+                            dismissDragAllow = false
+                            dismissDragActive = false
+                            dismissDragOffsetPx = 0f
+                            dismissLastDeltaPx = 0f
+                            if (shouldDismiss) {
+                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                latestOnDismiss()
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            if (!dismissDragAllow) return@detectVerticalDragGestures
+                            val next = (dismissDragOffsetPx + dragAmount).coerceAtLeast(0f)
+                            if (next > 0f || dragAmount > 0f) {
+                                change.consume()
+                            }
+                            dismissDragOffsetPx = next
+                            dismissLastDeltaPx = dragAmount
+                        }
+                    )
+                }
+        ) {
             // Ambient AGSL Liquid Glass Background
             val effectiveOpacity = if (themePrefs.ambientGlowEnabled) liquidGlassConfig.overallOpacity else 0f
             LiquidGlassBackground(
@@ -603,7 +661,10 @@ fun CypherNowPlayingModal(
                                                 fontSize = 15.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.clickable { onViewArtist(track.artist) }
+                                                modifier = Modifier.clickable {
+                                                    onDismiss()
+                                                    onViewArtist(track.artist)
+                                                }
                                             )
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -772,7 +833,10 @@ fun CypherNowPlayingModal(
                                         fontWeight = FontWeight.Normal,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.clickable { onViewArtist(track.artist) }
+                                        modifier = Modifier.clickable {
+                                            onDismiss()
+                                            onViewArtist(track.artist)
+                                        }
                                     )
                                 }
 

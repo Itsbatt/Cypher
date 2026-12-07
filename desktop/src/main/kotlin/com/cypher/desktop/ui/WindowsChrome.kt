@@ -3,14 +3,11 @@ package com.cypher.desktop.ui
 import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Pointer
-import com.sun.jna.Structure
 import com.sun.jna.platform.win32.BaseTSD.LONG_PTR
 import com.sun.jna.platform.win32.User32
-import com.sun.jna.platform.win32.WinDef.BOOL
 import com.sun.jna.platform.win32.WinDef.HWND
 import com.sun.jna.platform.win32.WinDef.LPARAM
 import com.sun.jna.platform.win32.WinDef.LRESULT
-import com.sun.jna.platform.win32.WinDef.POINT
 import com.sun.jna.platform.win32.WinDef.RECT
 import com.sun.jna.platform.win32.WinDef.WPARAM
 import com.sun.jna.platform.win32.WinUser
@@ -159,32 +156,34 @@ object WindowsChrome {
                 when (uMsg) {
                     WM_GETMINMAXINFO -> {
                         val res = user32.CallWindowProc(origProc, hWnd, uMsg, wParam, lParam)
-                        val mmi = MinMaxInfo(Pointer(lParam.toLong()))
-                        mmi.read()
-                        val monitor = User32.INSTANCE.MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST)
-                        val info = WinUser.MONITORINFO()
-                        if (User32.INSTANCE.GetMonitorInfo(monitor, info).booleanValue()) {
-                            mmi.ptMaxPosition.x = info.rcWork.left - info.rcMonitor.left
-                            mmi.ptMaxPosition.y = info.rcWork.top - info.rcMonitor.top
-                            mmi.ptMaxSize.x = info.rcWork.right - info.rcWork.left
-                            mmi.ptMaxSize.y = info.rcWork.bottom - info.rcWork.top
-                            mmi.write()
+                        val ptrVal = lParam.toLong()
+                        if (ptrVal != 0L) {
+                            val monitor = User32.INSTANCE.MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST)
+                            val info = WinUser.MONITORINFO()
+                            if (User32.INSTANCE.GetMonitorInfo(monitor, info).booleanValue()) {
+                                val ptr = Pointer(ptrVal)
+                                // MINMAXINFO: ptMaxSize at +8,+12; ptMaxPosition at +16,+20
+                                ptr.setInt(8, info.rcWork.right - info.rcWork.left)
+                                ptr.setInt(12, info.rcWork.bottom - info.rcWork.top)
+                                ptr.setInt(16, info.rcWork.left - info.rcMonitor.left)
+                                ptr.setInt(20, info.rcWork.top - info.rcMonitor.top)
+                            }
                         }
                         return res
                     }
                     WM_NCCALCSIZE -> {
                         if (wParam.toInt() != 0) {
-                            if (user32.IsZoomed(hWnd)) {
-                                val params = NcCalcSizeParams(Pointer(lParam.toLong()))
-                                params.read()
+                            val ptrVal = lParam.toLong()
+                            if (ptrVal != 0L && user32.IsZoomed(hWnd)) {
                                 val monitor = User32.INSTANCE.MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST)
                                 val info = WinUser.MONITORINFO()
                                 if (User32.INSTANCE.GetMonitorInfo(monitor, info).booleanValue()) {
-                                    params.rgrc0.left = info.rcWork.left
-                                    params.rgrc0.top = info.rcWork.top
-                                    params.rgrc0.right = info.rcWork.right
-                                    params.rgrc0.bottom = info.rcWork.bottom
-                                    params.write()
+                                    val ptr = Pointer(ptrVal)
+                                    // NCCALCSIZE_PARAMS.rgrc[0] at +0,+4,+8,+12
+                                    ptr.setInt(0, info.rcWork.left)
+                                    ptr.setInt(4, info.rcWork.top)
+                                    ptr.setInt(8, info.rcWork.right)
+                                    ptr.setInt(12, info.rcWork.bottom)
                                 }
                             }
                             return LRESULT(0)
@@ -306,23 +305,6 @@ object WindowsChrome {
         companion object {
             val INSTANCE: User32Ex = Native.load("user32", User32Ex::class.java, W32APIOptions.DEFAULT_OPTIONS)
         }
-    }
-
-    @Structure.FieldOrder("ptReserved", "ptMaxSize", "ptMaxPosition", "ptMinTrackSize", "ptMaxTrackSize")
-    open class MinMaxInfo(p: Pointer? = null) : Structure(p) {
-        @JvmField var ptReserved: POINT = POINT()
-        @JvmField var ptMaxSize: POINT = POINT()
-        @JvmField var ptMaxPosition: POINT = POINT()
-        @JvmField var ptMinTrackSize: POINT = POINT()
-        @JvmField var ptMaxTrackSize: POINT = POINT()
-    }
-
-    @Structure.FieldOrder("rgrc0", "rgrc1", "rgrc2", "lppos")
-    open class NcCalcSizeParams(p: Pointer? = null) : Structure(p) {
-        @JvmField var rgrc0: RECT = RECT()
-        @JvmField var rgrc1: RECT = RECT()
-        @JvmField var rgrc2: RECT = RECT()
-        @JvmField var lppos: Pointer? = null
     }
 
     private interface DwmApi : StdCallLibrary {

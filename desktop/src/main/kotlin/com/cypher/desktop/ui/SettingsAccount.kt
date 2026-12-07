@@ -390,7 +390,6 @@ fun SettingsView(ui: UiState, accent: Color, state: AppState) {
                 LibrarySection.entries.forEach { section ->
                     val label = when (section) {
                         LibrarySection.ALBUMS -> "Álbumes"
-                        LibrarySection.ARTISTS -> "Artistas"
                         LibrarySection.SONGS -> "Canciones"
                     }
                     Pill(label, ui.data.preferences.libraryStart == section.name, accent) {

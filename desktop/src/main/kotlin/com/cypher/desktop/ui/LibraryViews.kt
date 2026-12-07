@@ -48,6 +48,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -170,6 +171,12 @@ private fun HomeViewLegacy(ui: UiState, accent: Color, state: AppState) {
 @Composable
 fun LibraryView(ui: UiState, accent: Color, state: AppState) {
     val data = ui.data
+    val album = ui.albumFilter
+    val artist = ui.artistFilter
+    if (artist != null) {
+        ArtistProfileView(artist, ui, accent, state) { state.clearFilter() }
+        return
+    }
     if (data.tracks.isEmpty()) {
         EmptyState(
             Icons.Rounded.Search,
@@ -180,16 +187,9 @@ fun LibraryView(ui: UiState, accent: Color, state: AppState) {
         ) { pickFolder(state) }
         return
     }
-    val album = ui.albumFilter
-    val artist = ui.artistFilter
     if (album != null) {
         val tracks = data.tracks.filter { it.album.ifBlank { "Sin álbum" } == album }
         CollectionHeader("Álbum", album, tracks, accent, state) { state.clearFilter() }
-        return
-    }
-    if (artist != null) {
-        val tracks = data.tracks.filter { it.artist == artist }
-        CollectionHeader("Artista", artist, tracks, accent, state) { state.clearFilter() }
         return
     }
 
@@ -197,7 +197,6 @@ fun LibraryView(ui: UiState, accent: Color, state: AppState) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Álbumes", ui.librarySection == LibrarySection.ALBUMS, accent) { state.setLibrarySection(LibrarySection.ALBUMS) }
-                Pill("Artistas", ui.librarySection == LibrarySection.ARTISTS, accent) { state.setLibrarySection(LibrarySection.ARTISTS) }
                 Pill("Canciones", ui.librarySection == LibrarySection.SONGS, accent) { state.setLibrarySection(LibrarySection.SONGS) }
             }
             Spacer(Modifier.weight(1f))
@@ -212,7 +211,6 @@ fun LibraryView(ui: UiState, accent: Color, state: AppState) {
         Box(Modifier.weight(1f)) {
             when (ui.librarySection) {
                 LibrarySection.ALBUMS -> AlbumGrid(data, ui.query, accent, state)
-                LibrarySection.ARTISTS -> ArtistList(data, ui.query, accent, state)
                 LibrarySection.SONGS -> SongList(data, ui, accent, state)
             }
         }
@@ -289,29 +287,386 @@ private fun AlbumGrid(data: LibraryData, query: String, accent: Color, state: Ap
 }
 
 @Composable
-private fun ArtistList(data: LibraryData, query: String, accent: Color, state: AppState) {
-    val artists = data.artists.filter { query.isBlank() || it.name.lowercase().contains(query.lowercase()) }
-    if (artists.isEmpty()) {
-        EmptyState(Icons.Rounded.Person, "Sin artistas", "La búsqueda no coincide con ningún artista.", accent)
+internal fun ArtistProfileView(artistName: String, ui: UiState, accent: Color, state: AppState, onBack: () -> Unit) {
+    val data = ui.data
+    val localTracks = data.tracks.filter { it.artist.equals(artistName, ignoreCase = true) }
+    val remoteTracks = data.remoteTracks.filter { it.artist.equals(artistName, ignoreCase = true) }
+    val allIds = (localTracks.map { it.id } + remoteTracks.map { it.id }).distinct()
+    val views = viewsOf(data, allIds)
+
+    var ytProfile by remember(artistName, ui.artistBrowseId) {
+        mutableStateOf<com.cypher.desktop.core.YouTubeArtistProfile?>(null)
+    }
+    var loadingProfile by remember(artistName, ui.artistBrowseId) { mutableStateOf(true) }
+    var expandBio by remember(artistName) { mutableStateOf(false) }
+    var selectedRelease by remember(artistName, ui.artistBrowseId) {
+        mutableStateOf<com.cypher.desktop.core.YouTubeArtistRelease?>(null)
+    }
+
+    val activeRelease = selectedRelease
+    if (activeRelease != null) {
+        YouTubeAlbumDetailView(
+            release = activeRelease,
+            fallbackArtist = ytProfile?.name ?: artistName,
+            ui = ui,
+            accent = accent,
+            state = state,
+            onBack = { selectedRelease = null }
+        )
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        items(artists, key = { it.name }) { group ->
-            Row(
-                Modifier.fillMaxWidth().height(58.dp).clickable { state.openArtist(group.name) }.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.size(40.dp).background(accent.copy(alpha = 0.18f), RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
-                    Text(initials(group.name), color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+
+    LaunchedEffect(artistName, ui.artistBrowseId) {
+        loadingProfile = true
+        ytProfile = com.cypher.desktop.core.YouTubeArtistClient.fetchProfile(artistName, ui.artistBrowseId)
+        loadingProfile = false
+    }
+
+    val displayName = ytProfile?.name ?: artistName
+    val heroArt = ytProfile?.thumbnailUrl
+        ?: views.firstNotNullOfOrNull { it.artwork ?: it.artworkUrl }
+    val ytTopSongs = ytProfile?.topSongs.orEmpty()
+    val ytAlbums = ytProfile?.albums.orEmpty()
+    val ytSingles = ytProfile?.singles.orEmpty()
+    val ytRelatedArtists = ytProfile?.relatedArtists.orEmpty().take(12)
+
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, "Volver", tint = CypherColors.TextSecondary) }
+            Text("PERFIL DE ARTISTA · YOUTUBE MUSIC", color = CypherColors.TextTertiary, fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(LocalShellCard.current, RoundedCornerShape(20.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(20.dp))
+                .padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(96.dp).clip(CircleShape).background(accent.copy(alpha = 0.20f)), contentAlignment = Alignment.Center) {
+                if (heroArt != null) {
+                    Artwork(TrackView(displayName, displayName, displayName, "", 0, heroArt), 96, accent)
+                } else {
+                    Text(
+                        displayName.trim().take(2).uppercase(),
+                        color = accent,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(group.name, color = CypherColors.TextPrimary, fontSize = 13.sp)
-                    Text("${group.tracks.size} canciones · ${group.tracks.map { it.album }.distinct().size} álbumes", color = CypherColors.TextTertiary, fontSize = 11.sp)
+            }
+            Spacer(Modifier.width(18.dp))
+            Column(Modifier.weight(1f)) {
+                Text(displayName, color = CypherColors.TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ytProfile?.monthlyListeners?.let { ArtistStatChip(it, "Oyentes mensuales", accent) }
+                    ytProfile?.subscribers?.let { ArtistStatChip(it, "Suscriptores", accent) }
+                    if (ytAlbums.isNotEmpty() || ytSingles.isNotEmpty()) {
+                        ArtistStatChip("${ytAlbums.size + ytSingles.size}", "Lanzamientos", accent)
+                    }
+                    if (views.isNotEmpty()) {
+                        ArtistStatChip("${views.size}", "En biblioteca", accent)
+                    }
+                    if (loadingProfile && ytProfile == null) {
+                        ArtistStatChip("Cargando…", "YouTube Music", accent)
+                    }
                 }
-                Icon(Icons.Rounded.PlayArrow, null, tint = accent.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+                ytProfile?.description?.let { bio ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        bio,
+                        color = CypherColors.TextSecondary,
+                        fontSize = 11.sp,
+                        maxLines = if (expandBio) 6 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable { expandBio = !expandBio }
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton("Reproducir Top", accent, ytTopSongs.isNotEmpty() || views.isNotEmpty()) {
+                        if (ytTopSongs.isNotEmpty()) {
+                            state.playOnline(ytTopSongs.first())
+                        } else if (views.isNotEmpty()) {
+                            state.playQueue(views.map { it.id })
+                        }
+                    }
+                    TextButton(onClick = {
+                        state.setOnlineQuery(displayName)
+                        state.select(Screen.ONLINE)
+                        state.searchOnline()
+                    }) {
+                        Text("Ver todo en YouTube Music", color = accent, fontSize = 12.sp)
+                    }
+                }
             }
         }
+        Spacer(Modifier.height(12.dp))
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (ytTopSongs.isNotEmpty()) {
+                item {
+                    Text(
+                        "CANCIONES MÁS ESCUCHADAS",
+                        color = CypherColors.TextTertiary,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 6.dp, start = 6.dp)
+                    )
+                }
+                items(ytTopSongs, key = { "yt-top-${it.videoId}" }) { hit ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { state.playOnline(hit) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Artwork(TrackView("yt_${hit.videoId}", hit.title, hit.artist, "", hit.durationMs, hit.thumbnail), 40, accent)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(hit.title, color = CypherColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(hit.artist, color = CypherColors.TextTertiary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            if (ytAlbums.isNotEmpty() || ytSingles.isNotEmpty()) {
+                item {
+                    Text(
+                        "DISCOGRAFÍA",
+                        color = CypherColors.TextTertiary,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 14.dp, bottom = 8.dp, start = 6.dp)
+                    )
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items((ytAlbums + ytSingles).take(12), key = { "${it.browseId}-${it.title}" }) { rel ->
+                            Column(
+                                Modifier
+                                    .width(132.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(LocalShellCard.current)
+                                    .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(14.dp))
+                                    .clickable { selectedRelease = rel }
+                                    .padding(10.dp)
+                            ) {
+                                Artwork(TrackView(rel.browseId, rel.title, displayName, "", 0, rel.thumbnailUrl), 112, accent)
+                                Spacer(Modifier.height(6.dp))
+                                Text(rel.title, color = CypherColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (rel.subtitle.isNotBlank()) {
+                                    Text(rel.subtitle, color = CypherColors.TextTertiary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (views.isNotEmpty()) {
+                item {
+                    Text(
+                        "EN TU BIBLIOTECA",
+                        color = CypherColors.TextTertiary,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 14.dp, bottom = 6.dp, start = 6.dp)
+                    )
+                }
+                items(views, key = { it.id }) { view ->
+                    TrackRow(view, data, accent, state, ui.currentTrackId)
+                }
+            }
+            if (ytRelatedArtists.isNotEmpty()) {
+                item {
+                    Text(
+                        "A LOS FANS TAMBIÉN LES GUSTA",
+                        color = CypherColors.TextTertiary,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 14.dp, bottom = 8.dp, start = 6.dp)
+                    )
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(ytRelatedArtists, key = { "rel-${it.browseId}" }) { relArtist ->
+                            Column(
+                                Modifier
+                                    .width(124.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(LocalShellCard.current)
+                                    .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(14.dp))
+                                    .clickable { state.openArtist(relArtist.name, relArtist.browseId) }
+                                    .padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(Modifier.size(76.dp).clip(CircleShape)) {
+                                    Artwork(TrackView(relArtist.browseId, relArtist.name, "", "", 0, relArtist.thumbnailUrl), 76, accent)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    relArtist.name,
+                                    color = CypherColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (relArtist.subtitle.isNotBlank()) {
+                                    Text(
+                                        relArtist.subtitle.replace(" usuarios mensuales", ""),
+                                        color = CypherColors.TextTertiary,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeAlbumDetailView(
+    release: com.cypher.desktop.core.YouTubeArtistRelease,
+    fallbackArtist: String,
+    ui: UiState,
+    accent: Color,
+    state: AppState,
+    onBack: () -> Unit
+) {
+    var albumDetail by remember(release.browseId) {
+        mutableStateOf<com.cypher.desktop.core.YouTubeAlbumDetail?>(null)
+    }
+    var loading by remember(release.browseId) { mutableStateOf(true) }
+    var saveMenuOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(release.browseId) {
+        loading = true
+        albumDetail = com.cypher.desktop.core.YouTubeArtistClient.fetchAlbum(
+            browseId = release.browseId,
+            fallbackTitle = release.title,
+            fallbackArtist = fallbackArtist,
+            fallbackThumb = release.thumbnailUrl
+        )
+        loading = false
+    }
+
+    val title = albumDetail?.title ?: release.title
+    val artist = albumDetail?.artist?.ifBlank { fallbackArtist } ?: fallbackArtist
+    val coverUrl = albumDetail?.thumbnailUrl ?: release.thumbnailUrl
+    val tracks = albumDetail?.tracks.orEmpty()
+
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Rounded.ArrowBack, "Volver", tint = CypherColors.TextPrimary)
+            }
+            Text("Discografía", color = CypherColors.TextSecondary, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(6.dp))
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            item {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(LocalShellCard.current, RoundedCornerShape(18.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(18.dp))
+                        .padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Artwork(TrackView(release.browseId, title, artist, "", 0, coverUrl), 108, accent)
+                    Spacer(Modifier.width(18.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(title, color = CypherColors.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(artist, color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        val status = when {
+                            loading -> "Cargando canciones…"
+                            tracks.isNotEmpty() -> "${tracks.size} canciones"
+                            else -> release.subtitle.ifBlank { "YouTube Music" }
+                        }
+                        Text(status, color = CypherColors.TextSecondary, fontSize = 12.sp)
+                        if (tracks.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PrimaryButton("Reproducir todo", accent) {
+                                    state.playOnlineList(tracks, 0, title)
+                                }
+                                Box {
+                                    TextButton(onClick = { saveMenuOpen = true }) {
+                                        Text("Guardar en playlist", color = accent, fontSize = 12.sp)
+                                    }
+                                    androidx.compose.material3.DropdownMenu(
+                                        expanded = saveMenuOpen,
+                                        onDismissRequest = { saveMenuOpen = false }
+                                    ) {
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("+ Crear «$title»") },
+                                            onClick = {
+                                                state.saveOnlineAlbumToPlaylist(null, title, title, tracks)
+                                                saveMenuOpen = false
+                                            }
+                                        )
+                                        ui.data.playlists.forEach { pl ->
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = { Text(pl.name) },
+                                                onClick = {
+                                                    state.saveOnlineAlbumToPlaylist(pl.id, null, title, tracks)
+                                                    saveMenuOpen = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            items(tracks.withIndex().toList(), key = { (idx, h) -> "yt-alb-${idx}-${h.videoId}" }) { (idx, hit) ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { state.playOnlineList(tracks, idx, title) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("${idx + 1}", color = CypherColors.TextTertiary, fontSize = 12.sp, modifier = Modifier.width(26.dp))
+                    Artwork(TrackView("yt_${hit.videoId}", hit.title, hit.artist, title, hit.durationMs, hit.thumbnail), 40, accent)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(hit.title, color = CypherColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(hit.artist, color = CypherColors.TextTertiary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (hit.durationMs > 0) {
+                        Text(formatDuration(hit.durationMs), color = CypherColors.TextTertiary, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistStatChip(value: String, label: String, accent: Color) {
+    Column(
+        Modifier
+            .background(CypherColors.Pill.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(value, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = CypherColors.TextTertiary, fontSize = 10.sp)
     }
 }
 

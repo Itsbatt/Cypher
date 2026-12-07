@@ -1,14 +1,18 @@
 package com.cypher.music.ui.components
 
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -43,13 +48,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import com.cypher.music.model.AudioSourceType
 import com.cypher.music.model.Track
@@ -101,17 +113,101 @@ fun CypherTrackRow(
     // Driven by the reactive set (synced at app start) so drawing a row never touches disk.
     val isDownloaded = track.isDownloaded || downloadedTrackIds.contains(track.id)
 
+    val offsetX = remember { Animatable(0f) }
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val triggerPx = with(density) { 68.dp.toPx() }
+    val maxSwipePx = with(density) { 112.dp.toPx() }
+    var triggeredHaptic by remember { mutableStateOf(false) }
+
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = { showContextMenu = true }
-                )
-                .padding(vertical = 7.dp, horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .clipToBounds()
         ) {
+            if (onAddToQueue != null && offsetX.value > 2f) {
+                val ready = offsetX.value >= triggerPx
+                Row(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(accentColor.copy(alpha = if (ready) 0.24f else 0.12f))
+                        .padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                        contentDescription = "Añadir a la cola",
+                        tint = if (ready) accentColor else IosDarkTextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (ready) "Soltar para añadir" else "A la cola",
+                        color = if (ready) accentColor else IosDarkTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                    .then(
+                        if (onAddToQueue != null) {
+                            Modifier.pointerInput(track.id, onAddToQueue) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { triggeredHaptic = false },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        val next = (offsetX.value + dragAmount).coerceIn(0f, maxSwipePx)
+                                        if (next >= triggerPx && !triggeredHaptic) {
+                                            triggeredHaptic = true
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        } else if (next < triggerPx) {
+                                            triggeredHaptic = false
+                                        }
+                                        scope.launch { offsetX.snapTo(next) }
+                                    },
+                                    onDragEnd = {
+                                        val shouldQueue = offsetX.value >= triggerPx
+                                        scope.launch {
+                                            offsetX.animateTo(
+                                                0f,
+                                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                            )
+                                        }
+                                        if (shouldQueue) {
+                                            onAddToQueue()
+                                            Toast.makeText(
+                                                context,
+                                                "Añadida a la cola: ${track.title}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        scope.launch {
+                                            offsetX.animateTo(
+                                                0f,
+                                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = { showContextMenu = true }
+                    )
+                    .padding(vertical = 7.dp, horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             // Squircle Artwork with placeholder & Apple-style bottom-corner download badge
             Box(
                 modifier = Modifier.size(46.dp)
@@ -241,7 +337,7 @@ fun CypherTrackRow(
             // every other row keeps its plain duration.
             if (isActivelyPlaying) {
                 PlaybackBars(accentColor = accentColor)
-            } else if (track.formattedDuration.isNotBlank()) {
+            } else if (track.durationMs > 0L) {
                 Text(
                     text = track.formattedDuration,
                     color = IosDarkTextSecondary.copy(alpha = 0.65f),
@@ -261,6 +357,7 @@ fun CypherTrackRow(
                     tint = IosDarkTextSecondary.copy(alpha = 0.7f),
                     modifier = Modifier.size(20.dp)
                 )
+            }
             }
         }
 

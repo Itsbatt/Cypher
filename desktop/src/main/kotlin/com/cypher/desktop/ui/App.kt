@@ -302,17 +302,22 @@ fun CypherApp(
                             onHover = { railHover = it }
                         )
                         Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 22.dp)) {
-                            when (ui.screen) {
-                                Screen.HOME -> HomeView(ui, accent, state)
-                                Screen.LIBRARY -> LibraryView(ui, accent, state)
-                                Screen.FAVORITES -> FavoritesView(ui, accent, state)
-                                Screen.PLAYLISTS -> PlaylistsView(ui, accent, state)
-                                Screen.STATS -> StatsView(ui, accent, state)
-                                Screen.WRAPPED -> WrappedView(ui, accent, state)
-                                Screen.DOWNLOADS -> DownloadsView(ui, accent, state)
-                                Screen.ONLINE -> YouTubeView(ui, accent, state)
-                                Screen.IMPORT -> ImportView(ui, accent, state)
-                                Screen.SETTINGS -> SettingsView(ui, accent, state)
+                            val activeArtist = ui.artistFilter
+                            if (activeArtist != null) {
+                                ArtistProfileView(activeArtist, ui, accent, state) { state.clearFilter() }
+                            } else {
+                                when (ui.screen) {
+                                    Screen.HOME -> HomeView(ui, accent, state)
+                                    Screen.LIBRARY -> LibraryView(ui, accent, state)
+                                    Screen.FAVORITES -> FavoritesView(ui, accent, state)
+                                    Screen.PLAYLISTS -> PlaylistsView(ui, accent, state)
+                                    Screen.STATS -> StatsView(ui, accent, state)
+                                    Screen.WRAPPED -> WrappedView(ui, accent, state)
+                                    Screen.DOWNLOADS -> DownloadsView(ui, accent, state)
+                                    Screen.ONLINE -> YouTubeView(ui, accent, state)
+                                    Screen.IMPORT -> ImportView(ui, accent, state)
+                                    Screen.SETTINGS -> SettingsView(ui, accent, state)
+                                }
                             }
                         }
                         if (wideRight) {
@@ -1091,15 +1096,36 @@ private fun SearchPanel(ui: UiState, accent: Color, state: AppState) {
                         state.closeSearch()
                     })
                 }
-            data.artists.filter { it.name.lowercase().contains(q) }.take(3).forEach { artist ->
-                add(SearchEntry("Artista", artist.name, "${artist.tracks.size} pistas", null) {
-                    state.recordEntitySearch("ARTIST", artist.name)
-                    state.select(Screen.LIBRARY)
-                    state.setLibrarySection(com.cypher.desktop.app.LibrarySection.ARTISTS)
-                    state.openArtist(artist.name)
-                    state.closeSearch()
-                })
+            val onlineMatchedArtists = if (ui.onlineQuery.equals(query, ignoreCase = true)) {
+                ui.onlineArtistHits
+            } else {
+                emptyList()
             }
+            onlineMatchedArtists.take(3).forEach { ytArtist ->
+                add(
+                    SearchEntry(
+                        "Artista · YouTube Music",
+                        ytArtist.name,
+                        ytArtist.subtitle.ifBlank { "Perfil de artista" },
+                        ytArtist.thumbnailUrl
+                    ) {
+                        state.recordEntitySearch("ARTIST", ytArtist.name)
+                        state.openArtist(ytArtist.name, ytArtist.browseId)
+                        state.closeSearch()
+                    }
+                )
+            }
+            val onlineNames = onlineMatchedArtists.map { it.name.lowercase() }.toSet()
+            data.artists
+                .filter { it.name.lowercase().contains(q) && it.name.lowercase() !in onlineNames }
+                .take(3)
+                .forEach { artist ->
+                    add(SearchEntry("Artista", artist.name, "${artist.tracks.size} pistas", artist.tracks.firstOrNull()?.artwork) {
+                        state.recordEntitySearch("ARTIST", artist.name)
+                        state.openArtist(artist.name)
+                        state.closeSearch()
+                    })
+                }
             data.playlists.filter { it.name.lowercase().contains(q) }.take(3).forEach { playlist ->
                 add(SearchEntry("Lista", playlist.name, data.profile.displayName, playlist.artwork) {
                     state.recordEntitySearch("PLAYLIST", playlist.id)
@@ -1307,7 +1333,10 @@ private fun RightInfoPanel(ui: UiState, playback: PlaybackState, accent: Color, 
                 Spacer(Modifier.height(3.dp))
                 Text(
                     view?.artist?.ifBlank { "Elige una canción" } ?: "Elige una canción de tu biblioteca",
-                    color = CypherColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    color = CypherColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = if (view?.artist?.isNotBlank() == true) {
+                        Modifier.clickable { state.openArtist(view.artist) }
+                    } else Modifier
                 )
             }
             if (view != null) {

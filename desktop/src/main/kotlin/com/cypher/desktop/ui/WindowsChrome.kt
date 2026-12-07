@@ -158,6 +158,7 @@ object WindowsChrome {
             override fun callback(hWnd: HWND, uMsg: Int, wParam: WPARAM, lParam: LPARAM): LRESULT {
                 when (uMsg) {
                     WM_GETMINMAXINFO -> {
+                        val res = user32.CallWindowProc(origProc, hWnd, uMsg, wParam, lParam)
                         val mmi = MinMaxInfo(Pointer(lParam.toLong()))
                         mmi.read()
                         val monitor = User32.INSTANCE.MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST)
@@ -168,8 +169,8 @@ object WindowsChrome {
                             mmi.ptMaxSize.x = info.rcWork.right - info.rcWork.left
                             mmi.ptMaxSize.y = info.rcWork.bottom - info.rcWork.top
                             mmi.write()
-                            return LRESULT(0)
                         }
+                        return res
                     }
                     WM_NCCALCSIZE -> {
                         if (wParam.toInt() != 0) {

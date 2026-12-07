@@ -155,7 +155,9 @@ fun main(args: Array<String>) {
                     state = state,
                     showWindowControls = true,
                     isMaximized = windowState.placement == WindowPlacement.Maximized,
-                    onStartDrag = { WindowsChrome.startDrag(window) },
+                    onHeaderRegionChanged = { heightPx, rects ->
+                        WindowsChrome.updateHeaderRegion(window, heightPx, rects)
+                    },
                     onMinimize = { windowState.isMinimized = true },
                     onToggleMaximize = {
                         windowState.placement = if (windowState.placement == WindowPlacement.Maximized) {

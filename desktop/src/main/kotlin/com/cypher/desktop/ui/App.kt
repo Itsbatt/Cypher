@@ -124,8 +124,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -155,7 +156,7 @@ fun CypherApp(
     state: AppState,
     showWindowControls: Boolean = false,
     isMaximized: Boolean = false,
-    onStartDrag: () -> Unit = {},
+    onHeaderRegionChanged: (Int, List<WindowsChrome.HeaderRect>) -> Unit = { _, _ -> },
     onMinimize: () -> Unit = {},
     onToggleMaximize: () -> Unit = {},
     onCloseWindow: () -> Unit = {}
@@ -279,7 +280,7 @@ fun CypherApp(
                         searchFocus = searchFocus,
                         showWindowControls = showWindowControls,
                         isMaximized = isMaximized,
-                        onStartDrag = onStartDrag,
+                        onHeaderRegionChanged = onHeaderRegionChanged,
                         onMinimize = onMinimize,
                         onToggleMaximize = onToggleMaximize,
                         onCloseWindow = onCloseWindow
@@ -771,29 +772,28 @@ private fun AppTopBar(
     searchFocus: FocusRequester,
     showWindowControls: Boolean = false,
     isMaximized: Boolean = false,
-    onStartDrag: () -> Unit = {},
+    onHeaderRegionChanged: (Int, List<WindowsChrome.HeaderRect>) -> Unit = { _, _ -> },
     onMinimize: () -> Unit = {},
     onToggleMaximize: () -> Unit = {},
     onCloseWindow: () -> Unit = {}
 ) {
     var searchFocused by remember { mutableStateOf(false) }
-    var lastHeaderPressMs by remember { mutableStateOf(0L) }
+    var headerHeightPx by remember { mutableStateOf(0) }
+    var leftRect by remember { mutableStateOf<WindowsChrome.HeaderRect?>(null) }
+    var centerRect by remember { mutableStateOf<WindowsChrome.HeaderRect?>(null) }
+    var rightRect by remember { mutableStateOf<WindowsChrome.HeaderRect?>(null) }
+
+    LaunchedEffect(showWindowControls, headerHeightPx, leftRect, centerRect, rightRect) {
+        if (showWindowControls && headerHeightPx > 0) {
+            onHeaderRegionChanged(headerHeightPx, listOfNotNull(leftRect, centerRect, rightRect))
+        }
+    }
+
     Row(
         Modifier
             .fillMaxWidth()
             .height(54.dp)
-            .onPointerEvent(PointerEventType.Press) { event ->
-                if (showWindowControls && event.buttons.isPrimaryPressed && event.changes.none { it.isConsumed }) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastHeaderPressMs < 350L) {
-                        lastHeaderPressMs = 0L
-                        onToggleMaximize()
-                    } else {
-                        lastHeaderPressMs = now
-                        onStartDrag()
-                    }
-                }
-            }
+            .onGloballyPositioned { headerHeightPx = it.size.height }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -802,6 +802,10 @@ private fun AppTopBar(
         Box(Modifier.weight(0.22f).widthIn(min = 56.dp), contentAlignment = Alignment.CenterStart) {
             Box(
                 Modifier.size(40.dp).clip(CircleShape)
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInWindow()
+                        leftRect = WindowsChrome.HeaderRect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                    }
                     .background(
                         if (ui.screen == Screen.SETTINGS) accent.copy(alpha = 0.22f)
                         else CypherColors.Pill.copy(alpha = 0.55f)
@@ -821,7 +825,13 @@ private fun AppTopBar(
             // One circle and one pill, both 42 dp tall. Using BasicTextField avoids Material 3's
             // default 16dp vertical padding that clipped the placeholder inside a 42dp pill.
             Row(
-                Modifier.widthIn(min = 240.dp, max = 504.dp).fillMaxWidth(),
+                Modifier
+                    .widthIn(min = 240.dp, max = 504.dp)
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInWindow()
+                        centerRect = WindowsChrome.HeaderRect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
@@ -895,11 +905,17 @@ private fun AppTopBar(
             }
         }
         // Right zone: local profile + integrated window controls.
-        Row(
+        Box(
             Modifier.weight(0.22f).widthIn(min = 200.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically
+            contentAlignment = Alignment.CenterEnd
         ) {
+            Row(
+                Modifier.onGloballyPositioned { coords ->
+                    val b = coords.boundsInWindow()
+                    rightRect = WindowsChrome.HeaderRect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             Box(contentAlignment = Alignment.CenterEnd) {
                 var profileMenu by remember { mutableStateOf(false) }
                 Row(
@@ -962,6 +978,7 @@ private fun AppTopBar(
                     isClose = true,
                     onClick = onCloseWindow
                 )
+            }
             }
         }
     }

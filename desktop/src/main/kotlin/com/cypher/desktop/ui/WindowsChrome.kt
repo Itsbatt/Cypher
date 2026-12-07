@@ -6,11 +6,10 @@ import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.platform.win32.BaseTSD.LONG_PTR
 import com.sun.jna.platform.win32.User32
-import com.sun.jna.platform.win32.WinDef
+import com.sun.jna.platform.win32.WinDef.BOOL
 import com.sun.jna.platform.win32.WinDef.HWND
 import com.sun.jna.platform.win32.WinDef.LPARAM
 import com.sun.jna.platform.win32.WinDef.LRESULT
-import com.sun.jna.platform.win32.WinDef.POINT
 import com.sun.jna.platform.win32.WinDef.RECT
 import com.sun.jna.platform.win32.WinDef.WPARAM
 import com.sun.jna.platform.win32.WinUser
@@ -19,14 +18,25 @@ import com.sun.jna.win32.W32APIOptions
 import java.awt.Window
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 
 /**
- * Integrates the native Windows 10/11 frame behaviour (Aero Snap, Win+Arrow shortcuts,
- * edge resizing, rounded corners and shadow) into an undecorated Compose window.
+ * Integrates the native Windows 10/11 frame behaviour (dragging, Aero Snap, Win+Arrow
+ * shortcuts, double-click to maximize, edge resizing, rounded corners and shadow) into
+ * an undecorated Compose window.
  */
 object WindowsChrome {
+
+    data class HeaderRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        fun contains(x: Int, y: Int): Boolean = x in left..right && y in top..bottom
+    }
+
+    private class HeaderRegion(
+        @Volatile var heightPx: Int = 0,
+        @Volatile var interactiveRects: List<HeaderRect> = emptyList()
+    )
 
     private const val DWMWA_USE_IMMERSIVE_DARK_MODE = 20
     private const val DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -50,8 +60,9 @@ object WindowsChrome {
 
     private const val WM_NCCALCSIZE = 0x0083
     private const val WM_NCHITTEST = 0x0084
-    private const val WM_SYSCOMMAND = 0x0112
-    private const val SC_MOVE_HTCAPTION = 0xF012
+
+    private const val HTTRANSPARENT = -1
+    private const val HTCAPTION = 2
     private const val HTLEFT = 10
     private const val HTRIGHT = 11
     private const val HTTOP = 12
@@ -65,8 +76,11 @@ object WindowsChrome {
 
     private val isWindows = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
 
-    // Keep strong references to installed WndProc callbacks so GC never collects them.
-    private val installedProcs = Collections.synchronizedMap(WeakHashMap<Window, WndProc>())
+    // Strong references so GC never collects active WndProc callbacks.
+    private val installedParents = Collections.synchronizedMap(WeakHashMap<Window, Long>())
+    private val parentProcs = ConcurrentHashMap<Long, WndProc>()
+    private val childProcs = ConcurrentHashMap<Long, WndProc>()
+    private val headerRegions = ConcurrentHashMap<Long, HeaderRegion>()
 
     private fun colorRef(rgb: Int): Int =
         ((rgb shr 16) and 0xFF) or (rgb and 0x00FF00) or ((rgb and 0xFF) shl 16)
@@ -99,19 +113,18 @@ object WindowsChrome {
     }
 
     /**
-     * Hands window dragging off to Windows' native move loop (WM_SYSCOMMAND / SC_MOVE + HTCAPTION)
-     * so dragging, Aero Snap (drag to top to maximize, drag to sides to split) and multi-monitor
-     * snapping work natively.
+     * Updates the draggable header height and interactive child bounds (in window physical pixels)
+     * so WM_NCHITTEST returns HTCAPTION on empty top-bar space and HTCLIENT on buttons/inputs.
      */
-    fun startDrag(window: Window) {
+    fun updateHeaderRegion(window: Window, heightPx: Int, interactiveRects: List<HeaderRect>) {
         if (!isWindows) return
-        SwingUtilities.invokeLater {
-            runCatching {
-                val hwnd = hwndOf(window) ?: return@invokeLater
-                User32Ex.INSTANCE.ReleaseCapture()
-                User32.INSTANCE.PostMessage(hwnd, WM_SYSCOMMAND, WPARAM(SC_MOVE_HTCAPTION.toLong()), LPARAM(0))
-            }
-        }
+        val hwnd = hwndOf(window) ?: return
+        val key = Pointer.nativeValue(hwnd.pointer)
+        val region = headerRegions.computeIfAbsent(key) { HeaderRegion() }
+        region.heightPx = heightPx
+        region.interactiveRects = interactiveRects
+        // Ensure any late-created SkiaLayer child HWNDs are also subclassed.
+        subclassChildren(hwnd)
     }
 
     private fun hwndOf(window: Window): HWND? {
@@ -121,8 +134,12 @@ object WindowsChrome {
     }
 
     private fun install(window: Window): Boolean {
-        if (installedProcs.containsKey(window)) return true
         val hwnd = hwndOf(window) ?: return false
+        val key = Pointer.nativeValue(hwnd.pointer)
+        if (installedParents.containsKey(window)) {
+            subclassChildren(hwnd)
+            return true
+        }
 
         val user32 = User32Ex.INSTANCE
         val style = user32.GetWindowLongPtr(hwnd, GWL_STYLE).toLong()
@@ -157,31 +174,8 @@ object WindowsChrome {
                         }
                     }
                     WM_NCHITTEST -> {
-                        if (!user32.IsZoomed(hWnd)) {
-                            val raw = lParam.toInt()
-                            val x = (raw and 0xFFFF).toShort().toInt()
-                            val y = ((raw ushr 16) and 0xFFFF).toShort().toInt()
-                            val rect = RECT()
-                            if (User32.INSTANCE.GetWindowRect(hWnd, rect)) {
-                                val border = 6
-                                val onLeft = x < rect.left + border
-                                val onRight = x >= rect.right - border
-                                val onTop = y < rect.top + border
-                                val onBottom = y >= rect.bottom - border
-                                val hit = when {
-                                    onTop && onLeft -> HTTOPLEFT
-                                    onTop && onRight -> HTTOPRIGHT
-                                    onBottom && onLeft -> HTBOTTOMLEFT
-                                    onBottom && onRight -> HTBOTTOMRIGHT
-                                    onLeft -> HTLEFT
-                                    onRight -> HTRIGHT
-                                    onTop -> HTTOP
-                                    onBottom -> HTBOTTOM
-                                    else -> 0
-                                }
-                                if (hit != 0) return LRESULT(hit.toLong())
-                            }
-                        }
+                        val hit = computeHitTest(user32, hWnd, lParam)
+                        if (hit != 0) return LRESULT(hit.toLong())
                     }
                 }
                 return user32.CallWindowProc(origProc, hWnd, uMsg, wParam, lParam)
@@ -190,7 +184,10 @@ object WindowsChrome {
 
         val prev = user32.SetWindowLongPtr(hwnd, GWLP_WNDPROC, proc)
         origProc = Pointer(prev.toLong())
-        installedProcs[window] = proc
+        parentProcs[key] = proc
+        installedParents[window] = key
+
+        subclassChildren(hwnd)
 
         // Re-trigger WM_NCCALCSIZE so the native title bar collapses immediately.
         user32.SetWindowPos(
@@ -205,6 +202,70 @@ object WindowsChrome {
             setDwm(dwm, hwnd, DWMWA_BORDER_COLOR, colorRef(0x2C2738))
         }
         return true
+    }
+
+    private fun subclassChildren(parentHwnd: HWND) {
+        val user32 = User32Ex.INSTANCE
+        User32.INSTANCE.EnumChildWindows(parentHwnd, { childHwnd, _ ->
+            val childKey = Pointer.nativeValue(childHwnd.pointer)
+            if (!childProcs.containsKey(childKey)) {
+                var childOrig = Pointer.NULL
+                val childProc = object : WndProc {
+                    override fun callback(hWnd: HWND, uMsg: Int, wParam: WPARAM, lParam: LPARAM): LRESULT {
+                        if (uMsg == WM_NCHITTEST) {
+                            // Returning HTTRANSPARENT lets Windows route WM_NCHITTEST to the parent JFrame,
+                            // which returns HTCAPTION or HTLEFT/HTRIGHT/etc. natively without Skia capturing.
+                            if (computeHitTest(user32, parentHwnd, lParam) != 0) {
+                                return LRESULT(HTTRANSPARENT.toLong())
+                            }
+                        }
+                        return user32.CallWindowProc(childOrig, hWnd, uMsg, wParam, lParam)
+                    }
+                }
+                val prev = user32.SetWindowLongPtr(childHwnd, GWLP_WNDPROC, childProc)
+                childOrig = Pointer(prev.toLong())
+                childProcs[childKey] = childProc
+            }
+            true
+        }, Pointer.NULL)
+    }
+
+    private fun computeHitTest(user32: User32Ex, parentHwnd: HWND, lParam: LPARAM): Int {
+        val raw = lParam.toInt()
+        val x = (raw and 0xFFFF).toShort().toInt()
+        val y = ((raw ushr 16) and 0xFFFF).toShort().toInt()
+        val rect = RECT()
+        if (!User32.INSTANCE.GetWindowRect(parentHwnd, rect)) return 0
+
+        if (!user32.IsZoomed(parentHwnd)) {
+            val border = 6
+            val onLeft = x < rect.left + border
+            val onRight = x >= rect.right - border
+            val onTop = y < rect.top + border
+            val onBottom = y >= rect.bottom - border
+            val edgeHit = when {
+                onTop && onLeft -> HTTOPLEFT
+                onTop && onRight -> HTTOPRIGHT
+                onBottom && onLeft -> HTBOTTOMLEFT
+                onBottom && onRight -> HTBOTTOMRIGHT
+                onLeft -> HTLEFT
+                onRight -> HTRIGHT
+                onTop -> HTTOP
+                onBottom -> HTBOTTOM
+                else -> 0
+            }
+            if (edgeHit != 0) return edgeHit
+        }
+
+        val region = headerRegions[Pointer.nativeValue(parentHwnd.pointer)] ?: return 0
+        val cx = x - rect.left
+        val cy = y - rect.top
+        if (cy in 0 until region.heightPx) {
+            if (region.interactiveRects.none { it.contains(cx, cy) }) {
+                return HTCAPTION
+            }
+        }
+        return 0
     }
 
     private fun setDwm(dwm: DwmApi, hwnd: HWND, attribute: Int, value: Int) {
@@ -224,8 +285,6 @@ object WindowsChrome {
         fun CallWindowProc(lpPrevWndFunc: Pointer, hWnd: HWND, msg: Int, wParam: WPARAM, lParam: LPARAM): LRESULT
         fun SetWindowPos(hWnd: HWND, hWndInsertAfter: HWND?, X: Int, Y: Int, cx: Int, cy: Int, uFlags: Int): Boolean
         fun IsZoomed(hWnd: HWND): Boolean
-        fun ReleaseCapture(): Boolean
-        fun GetCursorPos(lpPoint: POINT): Boolean
 
         companion object {
             val INSTANCE: User32Ex = Native.load("user32", User32Ex::class.java, W32APIOptions.DEFAULT_OPTIONS)

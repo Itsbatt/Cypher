@@ -122,7 +122,36 @@ data class ThemeColors(
     val textPrimary: Long = 0xFFEDE7ED,
     val textSecondary: Long = 0xFFB8A9B8,
     val textTertiary: Long = 0xFF9E8B9C
-)
+) {
+    companion object {
+        fun fromAccent(accentArgb: Long): ThemeColors {
+            val r = ((accentArgb shr 16) and 0xFF).toInt()
+            val g = ((accentArgb shr 8) and 0xFF).toInt()
+            val b = (accentArgb and 0xFF).toInt()
+            val hsb = java.awt.Color.RGBtoHSB(r, g, b, null)
+            val hue = hsb[0]
+            val baseSat = hsb[1]
+
+            fun tinted(satScale: Float, maxSat: Float, brightness: Float): Long {
+                val s = if (baseSat < 0.05f) 0f else (baseSat * satScale).coerceIn(0f, maxSat)
+                val rgb = java.awt.Color.HSBtoRGB(hue, s, brightness) and 0x00FFFFFF
+                return 0xFF000000L or rgb.toLong()
+            }
+
+            return ThemeColors(
+                background = tinted(0.95f, 0.42f, 0.15f),
+                surface = tinted(0.95f, 0.42f, 0.20f),
+                card = tinted(0.85f, 0.38f, 0.26f),
+                pill = tinted(0.75f, 0.34f, 0.30f),
+                border = tinted(0.70f, 0.34f, 0.37f),
+                separator = tinted(0.80f, 0.36f, 0.23f),
+                textPrimary = tinted(0.12f, 0.08f, 0.93f),
+                textSecondary = tinted(0.28f, 0.18f, 0.72f),
+                textTertiary = tinted(0.40f, 0.24f, 0.62f)
+            )
+        }
+    }
+}
 
 @Serializable
 data class Preferences(

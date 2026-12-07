@@ -2437,7 +2437,15 @@ class AppState {
         }
     }
 
-    fun resetThemeColors() = setThemeColors(com.cypher.desktop.core.ThemeColors())
+    fun resetThemeColors() {
+        val now = System.currentTimeMillis()
+        mutate { data ->
+            data.copy(
+                preferences = data.preferences.copy(colors = com.cypher.desktop.core.ThemeColors.fromAccent(data.preferences.accent)),
+                themeUpdatedAt = now
+            )
+        }
+    }
 
     fun setLyricsColorCustom(color: Long) {
         mutate { it.copy(preferences = it.preferences.copy(lyricsColorCustom = color, lyricsColor = "CUSTOM")) }
@@ -2445,8 +2453,9 @@ class AppState {
 
     fun setAccent(color: Long) {
         val now = System.currentTimeMillis()
+        val derived = com.cypher.desktop.core.ThemeColors.fromAccent(color)
         mutate { data ->
-            data.copy(preferences = data.preferences.copy(accent = color), themeUpdatedAt = now)
+            data.copy(preferences = data.preferences.copy(accent = color, colors = derived), themeUpdatedAt = now)
         }
     }
 

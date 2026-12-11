@@ -1,7 +1,9 @@
 package com.cypher.desktop.connect
 
 import com.cypher.desktop.app.AppState
+import com.cypher.desktop.core.MusicHit
 import com.cypher.desktop.core.Track
+import com.cypher.shared.stats.ListeningRow
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.OutputStream
@@ -30,6 +33,19 @@ data class MobileHandoffPayload(
     val positionMs: Long = 0
 )
 
+/** Una fila de la cola, tal como la ve el mando del móvil. */
+@Serializable
+data class RemoteQueueItem(
+    val id: String,
+    val title: String = "",
+    val artist: String = "",
+    val artwork: String? = null,
+    val durationMs: Long = 0
+)
+
+@Serializable
+data class RemotePlaylist(val id: String, val name: String, val count: Int)
+
 @Serializable
 data class ConnectStatus(
     val connected: Boolean = true,
@@ -42,6 +58,11 @@ data class ConnectStatus(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val volume: Float = 1.0f,
+    /** Cola del PC, para que el móvil pueda verla y cambiarla como si fuera suya. */
+    val queue: List<RemoteQueueItem> = emptyList(),
+    val queueIndex: Int = -1,
+    val shuffle: Boolean = false,
+    val repeat: String = "OFF",
     val handoff: MobileHandoffPayload? = null
 )
 
@@ -77,8 +98,14 @@ class ConnectServer(
             val s = HttpServer.create(InetSocketAddress(port), 0)
             s.createContext("/api/status") { handleStatus(it) }
             s.createContext("/api/action") { handleAction(it) }
+            s.createContext("/api/stats") { handleStats(it) }
+            s.createContext("/api/playlists") { handlePlaylists(it) }
             s.createContext("/") { handleWebRemote(it) }
-            s.executor = null
+            // Sin esto el servidor atiende una petición cada vez. El móvil pregunta cada
+            // segundo y cualquier petición lenta lo dejaba sin respuesta: se desconectaba.
+            s.executor = java.util.concurrent.Executors.newFixedThreadPool(4) { runnable ->
+                Thread(runnable, "cypher-connect").apply { isDaemon = true }
+            }
             s.start()
             server = s
         }.onFailure {
@@ -107,6 +134,34 @@ class ConnectServer(
                 else -> null
             }
         }
+        val ui = appState.state.value
+        val data = ui.data
+        // Cuando suena una canción de YouTube, la cola viva es `onlineQueue` y no `queue`.
+        // Se entrega la que esté en uso para que el mando del móvil vea lo correcto.
+        val playingOnline = ui.queue.isEmpty() && ui.onlineQueue.isNotEmpty()
+        val remoteQueue = if (playingOnline) {
+            ui.onlineQueue.take(400).map { hit ->
+                RemoteQueueItem(
+                    id = "yt:${hit.videoId}",
+                    title = hit.title,
+                    artist = hit.artist,
+                    artwork = hit.thumbnail ?: "https://i.ytimg.com/vi/${hit.videoId}/hqdefault.jpg",
+                    durationMs = hit.durationMs
+                )
+            }
+        } else {
+            ui.queue.take(400).map { id ->
+                val local = data.track(id)
+                val remote = data.remoteTrack(id)
+                RemoteQueueItem(
+                    id = id,
+                    title = local?.title ?: remote?.title ?: "Pista desconocida",
+                    artist = local?.artist ?: remote?.artist.orEmpty(),
+                    artwork = local?.artwork ?: remote?.artworkUrl,
+                    durationMs = local?.durationMs ?: remote?.durationMs ?: 0L
+                )
+            }
+        }
         val status = ConnectStatus(
             connected = true,
             videoId = extractedVid,
@@ -117,7 +172,11 @@ class ConnectServer(
             playing = playback.playing,
             positionMs = playback.positionMs,
             durationMs = playback.durationMs,
-            volume = appState.snapshot().preferences.volume,
+            volume = data.preferences.volume,
+            queue = remoteQueue,
+            queueIndex = if (playingOnline) ui.onlineIndex else ui.queueIndex,
+            shuffle = data.preferences.shuffle,
+            repeat = data.preferences.repeat,
             handoff = appState.currentMobileHandoff()
         )
         val jsonBytes = json.encodeToString(status).toByteArray(Charsets.UTF_8)
@@ -125,6 +184,12 @@ class ConnectServer(
         exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
         exchange.sendResponseHeaders(200, jsonBytes.size.toLong())
         exchange.responseBody.use { it.write(jsonBytes) }
+    }
+
+    /** La cola viva: la de YouTube cuando `queue` está vacía (lo normal al mandar del móvil). */
+    private fun usingOnlineQueue(): Boolean {
+        val ui = appState.state.value
+        return ui.queue.isEmpty() && ui.onlineQueue.isNotEmpty()
     }
 
     private fun handleAction(exchange: HttpExchange) {
@@ -142,6 +207,7 @@ class ConnectServer(
         }
 
         val body = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        var accepted = true
         runCatching {
             val element = json.parseToJsonElement(body) as? JsonObject
             val action = element?.get("action")?.jsonPrimitive?.content ?: ""
@@ -170,19 +236,116 @@ class ConnectServer(
                         val dur = element?.get("durationMs")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
                         val posMs = element?.get("positionMs")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
                         appState.playRemoteHandoff(vid, title, artist, dur, artwork, posMs)
+                    } else {
+                        // Archivo sin vídeo de YouTube: se busca por título y artista.
+                        val query = element?.get("query")?.jsonPrimitive?.content ?: value
+                        if (!query.isNullOrBlank()) appState.playRemoteQuery(query)
+                        else accepted = false
                     }
+                }
+                // Una playlist o la cola del móvil, en el mismo orden.
+                "play_tracks" -> {
+                    val array = element?.get("tracks") as? JsonArray
+                    val hits = array?.mapNotNull { row ->
+                        val obj = row as? JsonObject ?: return@mapNotNull null
+                        val vid = obj["videoId"]?.jsonPrimitive?.content?.trim().orEmpty()
+                        if (vid.isBlank()) return@mapNotNull null
+                        MusicHit(
+                            videoId = vid,
+                            title = obj["title"]?.jsonPrimitive?.content ?: "Cypher Remote",
+                            artist = obj["artist"]?.jsonPrimitive?.content ?: "YouTube Music",
+                            durationMs = obj["durationMs"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
+                            thumbnail = obj["artwork"]?.jsonPrimitive?.content
+                        )
+                    }.orEmpty()
+                    if (hits.isEmpty()) {
+                        accepted = false
+                    } else {
+                        val start = element?.get("startIndex")?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        val name = element?.get("name")?.jsonPrimitive?.content
+                        appState.playRemoteList(hits, start, name ?: "Cypher móvil")
+                    }
+                }
+                "play_query" -> {
+                    if (value.isNullOrBlank()) accepted = false else appState.playRemoteQuery(value)
+                }
+                "queue_move" -> {
+                    val from = element?.get("from")?.jsonPrimitive?.content?.toIntOrNull()
+                    val to = element?.get("to")?.jsonPrimitive?.content?.toIntOrNull()
+                    if (from == null || to == null) accepted = false
+                    else if (usingOnlineQueue()) appState.moveOnlineQueue(from, to)
+                    else appState.moveQueue(from, to)
                 }
                 "ack_handoff" -> {
                     val id = value?.toLongOrNull()
                     if (id != null) appState.ackMobileHandoff(id)
                 }
+                // ---- mando de la cola y de las listas, como si el móvil fuera el PC
+                "play_queue" -> {
+                    val index = value?.toIntOrNull()
+                    if (index != null) {
+                        if (usingOnlineQueue()) appState.playOnlineIndex(index)
+                        else {
+                            val queue = appState.state.value.queue
+                            if (index in queue.indices) appState.playQueue(queue, index)
+                        }
+                    } else accepted = false
+                }
+                "queue_remove" -> {
+                    val index = value?.toIntOrNull()
+                    if (index == null) accepted = false
+                    else if (usingOnlineQueue()) appState.removeOnlineFromQueue(index)
+                    else appState.removeFromQueue(index)
+                }
+                "queue_add" -> value?.takeIf { it.isNotBlank() }?.let { appState.addToQueue(it) }
+                "queue_clear" -> if (usingOnlineQueue()) appState.clearOnlineQueue() else appState.clearQueue()
+                "play_playlist" -> value?.takeIf { it.isNotBlank() }?.let { id ->
+                    val shuffled = element?.get("shuffled")?.jsonPrimitive?.content == "true"
+                    appState.playPlaylist(id, shuffled)
+                }
+                "shuffle" -> appState.toggleShuffle()
+                "repeat" -> appState.cycleRepeat()
+                else -> accepted = false
             }
-        }
+        }.onFailure { accepted = false }
 
-        val resp = """{"success":true}""".toByteArray(Charsets.UTF_8)
+        val resp = """{"success":$accepted}""".toByteArray(Charsets.UTF_8)
         exchange.responseHeaders.add("Content-Type", "application/json")
         exchange.sendResponseHeaders(200, resp.size.toLong())
         exchange.responseBody.use { it.write(resp) }
+    }
+
+    /**
+     * Escuchas de este PC, para que el móvil sume las horas de los dos equipos.
+     *
+     * Solo se envía: el PC guarda lo que suena aquí y lo entrega al móvil. Los datos del
+     * móvil no se mezclan ni se muestran en el PC.
+     */
+    /** Listas del PC, para arrancarlas desde el móvil. */
+    private fun handlePlaylists(exchange: HttpExchange) {
+        exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
+        if (exchange.requestMethod != "GET") {
+            exchange.sendResponseHeaders(405, -1)
+            return
+        }
+        val rows = appState.state.value.data.playlists.map { RemotePlaylist(it.id, it.name, it.trackIds.size) }
+        val bytes = json.encodeToString(rows).toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+        exchange.sendResponseHeaders(200, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
+    }
+
+    private fun handleStats(exchange: HttpExchange) {
+        exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
+        if (exchange.requestMethod != "GET") {
+            exchange.sendResponseHeaders(405, -1)
+            return
+        }
+        val rows: List<ListeningRow> = appState.exportListeningRows()
+        val bytes = json.encodeToString(rows).toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+        exchange.sendResponseHeaders(200, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
     }
 
     private fun handleWebRemote(exchange: HttpExchange) {

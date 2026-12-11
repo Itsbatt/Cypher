@@ -1,20 +1,24 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
-    kotlin("jvm") version "2.0.21"
-    kotlin("plugin.serialization") version "2.0.21"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
-    id("org.jetbrains.compose") version "1.7.3"
+    // Versiones del build raíz (gradle/libs.versions.toml): Android y escritorio ahora
+    // compilan con el mismo Kotlin y la misma pila de Compose.
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.compose.compiler)
+    alias(libs.plugins.compose.multiplatform)
 }
 
 group = "com.cypher"
-version = "1.4.0"
+    version = "1.5.5"
 
 kotlin {
     jvmToolchain(17)
 }
 
 dependencies {
+    // Código compartido con Android (módulo :shared).
+    implementation(project(":shared"))
     // QR for sharing a playlist without any server.
     implementation("com.google.zxing:core:3.5.3")
     implementation(compose.desktop.currentOs)
@@ -34,6 +38,9 @@ dependencies {
     implementation("org.openjfx:javafx-base:21.0.5:win")
     implementation("org.openjfx:javafx-graphics:21.0.5:win")
     implementation("org.openjfx:javafx-media:21.0.5:win")
+    // Second audio engine: libVLC plays what JavaFX cannot (FLAC, OGG, Opus, WebM).
+    // It uses the VLC installed on the machine; without VLC it is simply not used.
+    implementation("uk.co.caprica:vlcj:4.8.2")
 
     testImplementation(kotlin("test"))
 }
@@ -66,6 +73,9 @@ val cefBundleDir = layout.buildDirectory.dir("cef/windows")
 val extractCef by tasks.registering {
     group = "distribution"
     description = "Extracts the CEF natives that are packaged with the installer."
+    // El build raíz tiene la caché de configuración activada; esta tarea descomprime con
+    // `copy { }` del propio script, que Gradle no puede guardar en la caché.
+    notCompatibleWithConfigurationCache("descomprime CEF con FileSystemOperations del script")
     inputs.files(cefNatives)
     outputs.dir(cefBundleDir)
     doLast {
@@ -120,8 +130,12 @@ compose.desktop {
             // The OAuth loopback listener uses com.sun.net.httpserver, which jpackage
             // leaves out unless the module is requested explicitly.
             modules("jdk.httpserver", "java.net.http")
+            // Windows gives every JVM a quarter of the RAM as max heap, and Cypher used to
+            // grow into it while browsing covers. A music player this size fits in 768 MB
+            // of heap; the rest is native (Skia, JavaFX media).
+            jvmArgs += listOf("-Xmx768m", "-XX:MaxMetaspaceSize=192m", "-XX:+UseG1GC")
             packageName = "CypherMusic"
-            packageVersion = "1.4.0"
+            packageVersion = "1.5.5"
             description = "Cypher Music Desktop"
             vendor = "itsbatt"
             windows {

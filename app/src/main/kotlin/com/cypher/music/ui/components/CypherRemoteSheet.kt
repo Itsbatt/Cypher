@@ -13,16 +13,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +84,17 @@ fun CypherRemoteSheet(
     val savedPcIp by connectManager.pcIp.collectAsState()
     val remoteState by connectManager.remotePlayerState.collectAsState()
     val volume by connectManager.remoteVolume.collectAsState()
+    val queue by connectManager.remoteQueue.collectAsState()
+    val queueIndex by connectManager.remoteQueueIndex.collectAsState()
+    val remotePlaylists by connectManager.remotePlaylists.collectAsState()
+    val shuffleOn by connectManager.remoteShuffle.collectAsState()
+    val repeatMode by connectManager.remoteRepeat.collectAsState()
+
+    // La cola y las listas llegan del PC al conectar; se piden también al abrir el mando.
+    LaunchedEffect(isConnected) {
+        if (isConnected) connectManager.refreshPlaylists()
+    }
+    var panel by remember { mutableStateOf(0) }
 
     var ipInput by remember(savedPcIp) { mutableStateOf(savedPcIp ?: "192.168.1.") }
     var isConnectingManual by remember { mutableStateOf(false) }
@@ -280,6 +299,138 @@ fun CypherRemoteSheet(
                     )
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // ---- cola y listas del PC, con el móvil como mando
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PanelChip("Cola (${queue.size})", panel == 0, accentColor) { panel = 0 }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    PanelChip("Listas (${remotePlaylists.size})", panel == 1, accentColor) { panel = 1 }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    IconButton(onClick = { connectManager.toggleRemoteShuffle() }, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            Icons.Filled.Shuffle,
+                            "Aleatorio",
+                            tint = if (shuffleOn) accentColor else Color.White.copy(alpha = 0.5f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { connectManager.cycleRemoteRepeat() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            when (repeatMode) { "ALL" -> "Repetir todo"; "ONE" -> "Repetir 1"; else -> "Sin repetir" },
+                            color = if (repeatMode == "OFF") Color.White.copy(alpha = 0.5f) else accentColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (panel == 0) {
+                    if (queue.isEmpty()) {
+                        Text("La cola del PC está vacía", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp)
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxWidth().height(220.dp)) {
+                            itemsIndexed(queue) { index, item ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { connectManager.playQueueIndex(index) }
+                                        .background(
+                                            if (index == queueIndex) accentColor.copy(alpha = 0.16f) else Color.Transparent
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "${index + 1}",
+                                        color = Color.White.copy(alpha = 0.45f),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.width(24.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            item.title,
+                                            color = if (index == queueIndex) accentColor else Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (index == queueIndex) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            item.artist.ifBlank { "Cypher PC" },
+                                            color = Color.White.copy(alpha = 0.55f),
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (index > 0) {
+                                        IconButton(
+                                            onClick = { connectManager.moveRemoteQueueItem(index, index - 1) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Filled.KeyboardArrowUp, "Subir en la cola", tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    if (index < queue.lastIndex) {
+                                        IconButton(
+                                            onClick = { connectManager.moveRemoteQueueItem(index, index + 1) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Filled.KeyboardArrowDown, "Bajar en la cola", tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    IconButton(onClick = { connectManager.removeQueueItem(index) }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Filled.Close, "Quitar de la cola", tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if (remotePlaylists.isEmpty()) {
+                        Text("No hay listas en el PC", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp)
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxWidth().height(220.dp)) {
+                            itemsIndexed(remotePlaylists) { _, playlist ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { connectManager.playPlaylistOnPc(playlist.id) }
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Filled.List, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        playlist.name,
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("${playlist.count} pistas", color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     "Desconectar",
@@ -290,5 +441,24 @@ fun CypherRemoteSheet(
                 )
             }
         }
+    }
+}
+
+/** Pestaña pequeña para cambiar entre la cola y las listas del PC. */
+@Composable
+private fun PanelChip(label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(
+            label,
+            color = if (selected) accent else Color.White.copy(alpha = 0.7f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }

@@ -533,6 +533,40 @@ fun initials(name: String): String {
     }
 }
 
+@Composable
+fun ProfileAvatar(
+    displayName: String,
+    avatarPath: String?,
+    size: Int,
+    accent: Color,
+    fontSizeSp: Int = (size / 3).coerceAtLeast(10)
+) {
+    val bitmap = rememberArtwork(avatarPath?.takeIf { it.isNotBlank() })
+    Box(
+        Modifier
+            .size(size.dp)
+            .clip(CircleShape)
+            .background(accent.copy(alpha = 0.22f)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                initials(displayName),
+                color = accent,
+                fontSize = fontSizeSp.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
 /**
  * A slim, flat slider: 4 dp track and a small round thumb, no Material elevation, no
  * overlay ripple. The stock Slider is 48 dp tall and its thumb is much heavier than the

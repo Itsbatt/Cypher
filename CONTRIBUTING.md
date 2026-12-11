@@ -15,7 +15,8 @@ enviar cambios sin fricción.
 | Ruta | Contenido |
 |---|---|
 | `app/` | App Android (Kotlin, Compose, Media3, Room). |
-| `desktop/` | Cypher PC, con su **propio** Gradle wrapper (`desktop/gradlew`). |
+| `desktop/` | Cypher PC. Es el modulo `:desktop` del mismo build que Android. |
+| `shared/` | Codigo comun a Android y PC (modulo `:shared`, Kotlin Multiplatform). |
 | `experimental/` | Código congelado o en exploración; no forma parte de los builds. |
 | `docs/` | Documentación técnica, auditorías y notas de release. |
 
@@ -29,12 +30,12 @@ Android:
 ./gradlew :app:assembleDebug       # APK de depuración, sin firma de producción
 ```
 
-Escritorio:
+Escritorio y modulo comun (desde la raiz):
 
 ```bash
-cd desktop
-./gradlew test
-./gradlew run
+./gradlew :desktop:test
+./gradlew :shared:jvmTest
+./gradlew :desktop:run
 ```
 
 Ambos son obligatorios antes de abrir un Pull Request: si `lintDebug` o los tests fallan, CI

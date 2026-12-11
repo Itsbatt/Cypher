@@ -58,6 +58,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cypher.music.playback.CypherConnectManager
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -102,6 +103,22 @@ fun QrScannerSheet(
         AppHaptics.actionClick(true)
 
         scope.launch {
+            // QR de Cypher PC (Ajustes → Conectar): conecta el mando en vez de intentar
+            // abrirlo como una playlist, que era lo que fallaba entre PC y móvil.
+            val connectManager = CypherConnectManager.getInstance(context)
+            if (connectManager.isConnectCode(rawString)) {
+                connectManager.connectFromQr(rawString.trim()) { ok, message ->
+                    isResolving = false
+                    if (ok) {
+                        onDismiss()
+                        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        errorMessage = message
+                    }
+                }
+                return@launch
+            }
+
             // Direct offline P2P QR decoding (zero network required)
             val offlinePayload = SharedPlaylistPayload.fromP2pQrPayload(rawString.trim())
             if (offlinePayload != null) {

@@ -34,3 +34,7 @@ plugins {
 rootProject.name = "Cypher"
 
 include(":app")
+// Escritorio es un módulo de este mismo build: así comparte versión de Kotlin y de
+// Compose con Android, y los dos leen el mismo módulo común.
+include(":desktop")
+include(":shared")

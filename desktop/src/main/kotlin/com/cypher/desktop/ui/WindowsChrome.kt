@@ -57,8 +57,18 @@ object WindowsChrome {
     private const val SWP_FRAMECHANGED = 0x0020
 
     private const val WM_GETMINMAXINFO = 0x0024
+    private const val WM_SIZE = 0x0005
     private const val WM_NCCALCSIZE = 0x0083
     private const val WM_NCHITTEST = 0x0084
+
+    private const val SW_HIDE = 0
+    private const val SW_MAXIMIZE = 3
+    private const val SW_SHOW = 5
+    private const val SW_MINIMIZE = 6
+    private const val SW_RESTORE = 9
+
+    private const val SIZE_RESTORED = 0
+    private const val SIZE_MAXIMIZED = 2
 
     private const val HTTRANSPARENT = -1
     private const val HTCAPTION = 2
@@ -80,6 +90,7 @@ object WindowsChrome {
     private val parentProcs = ConcurrentHashMap<Long, WndProc>()
     private val childProcs = ConcurrentHashMap<Long, WndProc>()
     private val headerRegions = ConcurrentHashMap<Long, HeaderRegion>()
+    private val maximizeListeners = ConcurrentHashMap<Long, (Boolean) -> Unit>()
 
     private fun colorRef(rgb: Int): Int =
         ((rgb shr 16) and 0xFF) or (rgb and 0x00FF00) or ((rgb and 0xFF) shl 16)
@@ -96,12 +107,23 @@ object WindowsChrome {
         }
     }
 
-    fun applyBorderlessFrame(window: Window) {
+    fun applyBorderlessFrame(window: Window, onMaximizedChanged: ((Boolean) -> Unit)? = null) {
         if (!isWindows) return
         val attempting = intArrayOf(0)
         val timer = Timer(120) { event ->
             attempting[0]++
-            val ok = runCatching { install(window) }.getOrElse {
+            val ok = runCatching {
+                val installed = install(window)
+                if (installed && onMaximizedChanged != null) {
+                    val hwnd = hwndOf(window)
+                    if (hwnd != null) {
+                        val key = Pointer.nativeValue(hwnd.pointer)
+                        maximizeListeners[key] = onMaximizedChanged
+                        onMaximizedChanged(User32Ex.INSTANCE.IsZoomed(hwnd))
+                    }
+                }
+                installed
+            }.getOrElse {
                 System.err.println("WindowsChrome borderless setup skipped: ${it.message}")
                 false
             }
@@ -109,6 +131,46 @@ object WindowsChrome {
         }
         timer.isRepeats = true
         timer.start()
+    }
+
+    fun minimize(window: Window) {
+        if (!isWindows) return
+        SwingUtilities.invokeLater {
+            val hwnd = hwndOf(window) ?: return@invokeLater
+            User32Ex.INSTANCE.ShowWindow(hwnd, SW_MINIMIZE)
+        }
+    }
+
+    fun toggleMaximize(window: Window) {
+        if (!isWindows) return
+        SwingUtilities.invokeLater {
+            val hwnd = hwndOf(window) ?: return@invokeLater
+            val zoomed = User32Ex.INSTANCE.IsZoomed(hwnd)
+            User32Ex.INSTANCE.ShowWindow(hwnd, if (zoomed) SW_RESTORE else SW_MAXIMIZE)
+        }
+    }
+
+    fun restoreAndFocus(window: Window, maximize: Boolean = false) {
+        SwingUtilities.invokeLater {
+            window.isVisible = true
+            if (isWindows) {
+                val hwnd = hwndOf(window)
+                if (hwnd != null) {
+                    val u32 = User32Ex.INSTANCE
+                    if (maximize) {
+                        u32.ShowWindow(hwnd, SW_MAXIMIZE)
+                    } else if (u32.IsIconic(hwnd)) {
+                        u32.ShowWindow(hwnd, SW_RESTORE)
+                    } else {
+                        u32.ShowWindow(hwnd, SW_SHOW)
+                    }
+                    u32.BringWindowToTop(hwnd)
+                    u32.SetForegroundWindow(hwnd)
+                }
+            }
+            window.toFront()
+            window.requestFocus()
+        }
     }
 
     /**
@@ -154,6 +216,12 @@ object WindowsChrome {
         val proc = object : WndProc {
             override fun callback(hWnd: HWND, uMsg: Int, wParam: WPARAM, lParam: LPARAM): LRESULT {
                 when (uMsg) {
+                    WM_SIZE -> {
+                        val sizeType = wParam.toInt()
+                        if (sizeType == SIZE_MAXIMIZED || sizeType == SIZE_RESTORED) {
+                            maximizeListeners[key]?.invoke(sizeType == SIZE_MAXIMIZED)
+                        }
+                    }
                     WM_GETMINMAXINFO -> {
                         val res = user32.CallWindowProc(origProc, hWnd, uMsg, wParam, lParam)
                         val ptrVal = lParam.toLong()
@@ -254,6 +322,17 @@ object WindowsChrome {
         if (!User32.INSTANCE.GetWindowRect(parentHwnd, rect)) return 0
 
         if (!user32.IsZoomed(parentHwnd)) {
+            val region = headerRegions[Pointer.nativeValue(parentHwnd.pointer)]
+            val cx = x - rect.left
+            val cy = y - rect.top
+            val insideInteractive = region != null &&
+                cy in 3 until region.heightPx &&
+                cx < (rect.right - rect.left) - 3 &&
+                region.interactiveRects.any { it.contains(cx, cy) }
+            if (insideInteractive) {
+                return 0
+            }
+
             val border = 6
             val onLeft = x < rect.left + border
             val onRight = x >= rect.right - border
@@ -301,6 +380,10 @@ object WindowsChrome {
         fun CallWindowProc(lpPrevWndFunc: Pointer, hWnd: HWND, msg: Int, wParam: WPARAM, lParam: LPARAM): LRESULT
         fun SetWindowPos(hWnd: HWND, hWndInsertAfter: HWND?, X: Int, Y: Int, cx: Int, cy: Int, uFlags: Int): Boolean
         fun IsZoomed(hWnd: HWND): Boolean
+        fun IsIconic(hWnd: HWND): Boolean
+        fun ShowWindow(hWnd: HWND, nCmdShow: Int): Boolean
+        fun SetForegroundWindow(hWnd: HWND): Boolean
+        fun BringWindowToTop(hWnd: HWND): Boolean
 
         companion object {
             val INSTANCE: User32Ex = Native.load("user32", User32Ex::class.java, W32APIOptions.DEFAULT_OPTIONS)

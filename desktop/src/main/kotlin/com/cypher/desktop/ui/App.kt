@@ -311,8 +311,9 @@ fun CypherApp(
                                     Screen.LIBRARY -> LibraryView(ui, accent, state)
                                     Screen.FAVORITES -> FavoritesView(ui, accent, state)
                                     Screen.PLAYLISTS -> PlaylistsView(ui, accent, state)
-                                    Screen.STATS -> StatsView(ui, accent, state)
-                                    Screen.WRAPPED -> WrappedView(ui, accent, state)
+                                    // Las escuchas se ven solo en el móvil. El PC las guarda
+                                    // y las envía por Cypher Connect, pero no las muestra.
+                                    Screen.STATS, Screen.WRAPPED -> HomeView(ui, accent, state)
                                     Screen.DOWNLOADS -> DownloadsView(ui, accent, state)
                                     Screen.ONLINE -> YouTubeView(ui, accent, state)
                                     Screen.IMPORT -> ImportView(ui, accent, state)
@@ -384,10 +385,23 @@ fun CypherApp(
                 if (ui.profileSetup || !ui.data.profileSetupDone) {
                     ProfileSetupDialog(
                         initialName = ui.data.profile.displayName,
+                        initialAvatarPath = ui.data.profile.avatarPath,
                         accent = accent,
                         firstRun = !ui.data.profileSetupDone,
+                        onPickAvatar = { onPicked ->
+                            state.openFilePicker(
+                                FilePickerConfig(
+                                    title = "Elige tu foto de perfil",
+                                    subtitle = "Imagen PNG, JPG o WEBP para tu avatar.",
+                                    extensions = setOf("png", "jpg", "jpeg", "webp"),
+                                    onPick = { files -> files.firstOrNull()?.let(onPicked) }
+                                )
+                            )
+                        },
                         onDismiss = { state.closeProfileSetup() },
-                        onSave = { state.saveProfileName(it) }
+                        onSave = { name, avatarFile, clearAvatar ->
+                            state.saveProfile(name, avatarFile, clearAvatar)
+                        }
                     )
                 }
 
@@ -817,7 +831,7 @@ private fun AppTopBar(
         // Left zone: one circular button, and it means Settings. It is not a home button,
         // it is not the library, and it never changes its meaning with the screen.
         Box(
-            if (compactWidth) Modifier.padding(end = 4.dp) else Modifier.weight(0.18f),
+            Modifier.padding(end = 8.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             Box(
@@ -927,9 +941,9 @@ private fun AppTopBar(
                 }
             }
         }
-        // Right zone: local profile + integrated window controls.
+        // Right zone: local profile + integrated window controls (natural width so buttons never clip).
         Box(
-            if (compactWidth) Modifier else Modifier.weight(0.18f),
+            Modifier.padding(start = 8.dp),
             contentAlignment = Alignment.CenterEnd
         ) {
             Row(
@@ -949,12 +963,13 @@ private fun AppTopBar(
                         .clickable { profileMenu = true }
                         .padding(horizontal = 6.dp, vertical = 4.dp)
                 ) {
-                    Box(
-                        Modifier.size(34.dp).background(accent.copy(alpha = 0.22f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(initials(ui.data.profile.displayName), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
+                    ProfileAvatar(
+                        displayName = ui.data.profile.displayName,
+                        avatarPath = ui.data.profile.avatarPath,
+                        size = 34,
+                        accent = accent,
+                        fontSizeSp = 11
+                    )
                     if (!compactWidth) {
                         Spacer(Modifier.width(9.dp))
                         Column {
@@ -978,6 +993,26 @@ private fun AppTopBar(
                         text = { Text("Cambiar nombre", fontSize = 13.sp) },
                         onClick = { profileMenu = false; state.openProfileSetup() }
                     )
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(if (ui.data.profile.avatarPath.isNullOrBlank()) "Añadir foto" else "Cambiar foto", fontSize = 13.sp) },
+                        onClick = {
+                            profileMenu = false
+                            state.openFilePicker(
+                                FilePickerConfig(
+                                    title = "Elige tu foto de perfil",
+                                    subtitle = "Imagen PNG, JPG o WEBP para tu avatar.",
+                                    extensions = setOf("png", "jpg", "jpeg", "webp"),
+                                    onPick = { files -> files.firstOrNull()?.let { state.setProfileAvatar(it) } }
+                                )
+                            )
+                        }
+                    )
+                    if (!ui.data.profile.avatarPath.isNullOrBlank()) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Quitar foto", fontSize = 13.sp) },
+                            onClick = { profileMenu = false; state.setProfileAvatar(null) }
+                        )
+                    }
                     androidx.compose.material3.DropdownMenuItem(
                         text = { Text("Ajustes", fontSize = 13.sp) },
                         onClick = { profileMenu = false; state.select(Screen.SETTINGS) }
@@ -1027,7 +1062,8 @@ private fun WindowCaptionButton(
     val tint = if (hovered && isClose) Color.White else CypherColors.TextSecondary
     Box(
         Modifier
-            .size(32.dp)
+            .width(36.dp)
+            .height(32.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .hoverable(interactionSource)
@@ -1382,6 +1418,29 @@ private fun RightInfoPanel(ui: UiState, playback: PlaybackState, accent: Color, 
                     },
                     color = accent.copy(alpha = 0.85f), fontSize = 9.sp
                 )
+                if (storedLyrics.source == "IMPORTED" && view != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "Cambiar",
+                        color = CypherColors.TextTertiary.copy(alpha = 0.75f),
+                        fontSize = 9.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable {
+                                state.openFilePicker(
+                                    FilePickerConfig(
+                                        title = "Cambiar letra",
+                                        subtitle = "Archivos .lrc o .txt con la letra sincronizada.",
+                                        extensions = setOf("lrc", "txt"),
+                                        onPick = { files ->
+                                            files.firstOrNull()?.let { state.notify(state.importLyricsFile(it, view.id)) }
+                                        }
+                                    )
+                                )
+                            }
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
             } else if (track != null) {
                 // The cached YouTube audio lives in a local file, so the path no longer
                 // tells the source; the id does.

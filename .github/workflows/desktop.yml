@@ -9,6 +9,8 @@ on:
     tags: ["pc-v*"]
     paths:
       - "desktop/**"
+      - "shared/**"
+      - "gradle/libs.versions.toml"
       - ".github/workflows/desktop.yml"
 
 # Artifacts for a branch push; a pc-v* tag is published as a GitHub release.
@@ -19,9 +21,6 @@ jobs:
   windows:
     name: Windows portable + MSI
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
 
@@ -45,20 +44,22 @@ jobs:
         shell: pwsh
 
       - name: Rebuild SMTC helper from source
-        run: powershell -ExecutionPolicy Bypass -File native/build-smtc.ps1
+        run: powershell -ExecutionPolicy Bypass -File build-smtc.ps1
         shell: pwsh
+        working-directory: desktop/native
 
+      # Un solo build Gradle en la raíz: escritorio, Android y el módulo común.
       - name: Unit tests
-        run: ./gradlew test --no-daemon --console=plain
+        run: ./gradlew :desktop:test --no-daemon --console=plain
 
       - name: Build app image (portable)
-        run: ./gradlew createDistributable --no-daemon --console=plain
+        run: ./gradlew :desktop:createDistributable --no-daemon --console=plain
 
       - name: Build MSI installer
-        run: ./gradlew packageMsi --no-daemon --console=plain
+        run: ./gradlew :desktop:packageMsi --no-daemon --console=plain
 
       - name: Zip portable build
-        run: ./gradlew packagePortable --no-daemon --console=plain
+        run: ./gradlew :desktop:packagePortable --no-daemon --console=plain
 
       - name: Upload portable
         uses: actions/upload-artifact@v4

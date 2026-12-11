@@ -1,9 +1,9 @@
 # Backend de sincronización de Cypher (Supabase)
 
 > **OBSOLETO.** La versión 1.5.0 retiró las cuentas y la nube (la biblioteca viaja en un ZIP
-> local), así que la app actual no consume este servidor. El código se conserva **congelado** en
-> [`experimental/supabase/`](../experimental/supabase/README.md) y este documento describe el
-> contrato histórico, no el producto vigente. Se mantiene solo como referencia.
+> local), así que la app actual no consume este servidor. El código se retiró del repositorio
+> (la carpeta `experimental/supabase/` ya no existe) y este documento describe el contrato
+> histórico, no el producto vigente. Se mantiene solo como referencia.
 
 Implementación del servidor que consume la app 1.5.0. Respeta **exactamente** el
 contrato de `app/src/main/kotlin/com/cypher/music/sync/SyncBackend.kt`; no requiere

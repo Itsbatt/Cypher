@@ -141,6 +141,8 @@ fun SettingsScreen(
     onUpdatePrefs: ((ThemePreferences) -> ThemePreferences) -> Unit,
     onResetDefaults: () -> Unit,
     onUpdateUsername: (String) -> Unit = {},
+    onUpdateProfile: (name: String, avatarUri: android.net.Uri?, clearAvatar: Boolean) -> Unit = { name, _, _ -> onUpdateUsername(name) },
+    onUpdateAvatar: (android.net.Uri?) -> Unit = {},
     onOpenYouTubeLogin: () -> Unit = {},
     onSyncYouTube: () -> Unit = {},
     onUnlinkYouTube: () -> Unit = {},
@@ -183,6 +185,11 @@ fun SettingsScreen(
     // The recap only exists inside its end-of-year window; outside it there is no
     // entry here at all, so nothing can open an empty or off-season recap.
     val wrappedYear = WrappedAvailability.activeYear()
+    val avatarPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onUpdateAvatar(uri)
+    }
     var isUsernameDialogOpen by remember { mutableStateOf(false) }
     var showHomeCustomization by remember { mutableStateOf(false) }
     var showLegalNotice by remember { mutableStateOf(false) }
@@ -378,20 +385,21 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(if (user != null) Color(user.avatarColor) else themeColors.accent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Person,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
+                    com.cypher.music.ui.components.ProfileAvatar(
+                        avatarUri = user?.avatarUri,
+                        backgroundColor = if (user != null) Color(user.avatarColor) else themeColors.accent,
+                        size = 48.dp,
+                        iconSize = 26.dp,
+                        contentDescription = "Foto de perfil",
+                        modifier = Modifier.clickable {
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            avatarPicker.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                                )
+                            )
+                        }
+                    )
 
                     Spacer(modifier = Modifier.width(14.dp))
 
@@ -411,29 +419,67 @@ fun SettingsScreen(
                 }
 
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            isUsernameDialogOpen = true
-                        }
-                        .padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = null,
-                        tint = themeColors.accent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                isUsernameDialogOpen = true
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = null,
+                            tint = themeColors.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Cambiar nombre",
+                            color = themeColors.accent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
                     Text(
-                        text = "Cambiar nombre",
+                        text = if (user?.avatarUri.isNullOrBlank()) "Añadir foto" else "Cambiar foto",
                         color = themeColors.accent,
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                avatarPicker.launch(
+                                    androidx.activity.result.PickVisualMediaRequest(
+                                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    )
+                                )
+                            }
+                            .padding(vertical = 10.dp, horizontal = 4.dp)
                     )
+
+                    if (!user?.avatarUri.isNullOrBlank()) {
+                        Text(
+                            text = "Quitar",
+                            color = themeColors.textSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                    onUpdateAvatar(null)
+                                }
+                                .padding(vertical = 10.dp, horizontal = 4.dp)
+                        )
+                    }
                 }
             }
 
@@ -2314,10 +2360,12 @@ fun SettingsScreen(
     if (isUsernameDialogOpen) {
         UsernameDialog(
             currentName = user?.displayName.orEmpty(),
+            currentAvatarUri = user?.avatarUri,
+            avatarColor = if (user != null) Color(user.avatarColor) else themeColors.accent,
             themeColors = themeColors,
             isOnboarding = false,
-            onConfirm = { name ->
-                onUpdateUsername(name)
+            onConfirm = { name, avatarUri, clearAvatar ->
+                onUpdateProfile(name, avatarUri, clearAvatar)
                 isUsernameDialogOpen = false
             },
             onDismiss = { isUsernameDialogOpen = false }

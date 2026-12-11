@@ -33,8 +33,10 @@ android {
     applicationId = "com.cypher.music"
     minSdk = 29
     targetSdk = 36
-    versionCode = 24
-    versionName = "1.6.0"
+    // Nombre pedido para la publicación en la tienda. El código baja de nombre pero
+    // sigue subiendo, porque Google no acepta un código repetido.
+    versionCode = 31
+    versionName = "1.6.7"
 
     // Identifies this exact compilation inside the APK. Two builds that only differ in
     // timestamp get a different id, so a rebuilt 1.0.6 can be told apart from the first one.
@@ -131,6 +133,9 @@ ksp {
 }
 
 dependencies {
+  // Código compartido con el PC (módulo :shared).
+  implementation(project(":shared"))
+
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)
   androidTestImplementation(composeBom)

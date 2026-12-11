@@ -98,6 +98,9 @@ interface PlaybackDailyDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsertRow(row: PlaybackDailyEntity)
 
+    @Query("DELETE FROM playback_daily WHERE day = :day AND trackId = :trackId")
+    fun deleteRow(day: String, trackId: String)
+
     data class TrackTuple(
         var trackId: String? = null,
         var title: String? = null,

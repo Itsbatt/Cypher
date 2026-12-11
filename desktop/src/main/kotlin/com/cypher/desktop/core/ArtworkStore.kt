@@ -50,7 +50,44 @@ object ArtworkStore {
 
     data class Load(val bitmap: ImageBitmap?, val status: Status, val source: String?)
 
-    private val memory = ConcurrentHashMap<String, Load>()
+    /**
+     * Decoded covers kept in memory, bounded by total pixels.
+     *
+     * It used to be an unbounded map: scrolling a big library decoded every cover and never
+     * released it, so the heap grew with the library instead of with what is on screen.
+     * A cover is about 3 MB once decoded from a 640 px JPEG, so the limit is counted in
+     * bytes, not entries.
+     */
+    private class MemoryCache(private val maxBytes: Long) {
+        private val entries = LinkedHashMap<String, Load>(32, 0.75f, true)
+        private var bytes = 0L
+
+        @Synchronized
+        operator fun get(key: String): Load? = entries[key]
+
+        @Synchronized
+        fun put(key: String, load: Load) {
+            entries.remove(key)?.let { bytes -= it.bytes() }
+            entries[key] = load
+            bytes += load.bytes()
+            val iterator = entries.entries.iterator()
+            while (bytes > maxBytes && entries.size > 1) {
+                val eldest = iterator.next()
+                iterator.remove()
+                bytes -= eldest.value.bytes()
+            }
+        }
+
+        @Synchronized
+        fun remove(key: String) {
+            entries.remove(key)?.let { bytes -= it.bytes() }
+        }
+
+        private fun Load.bytes(): Long =
+            bitmap?.let { it.width.toLong() * it.height.toLong() * 4L } ?: 0L
+    }
+
+    private val memory = MemoryCache(96L * 1024 * 1024)
     private val locks = ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
 
     private val cacheDir: File
@@ -68,7 +105,10 @@ object ArtworkStore {
         return lock.withLock {
             memory[source]?.takeIf { it.status != Status.LOADING } ?: run {
                 val result = withContext(Dispatchers.IO) { resolve(source) }
-                memory[source] = result
+                memory.put(source, result)
+                // Locks are per-source and only useful while the work runs; dropping them
+                // here keeps the map proportional to the covers in flight.
+                locks.remove(source)
                 result
             }
         }

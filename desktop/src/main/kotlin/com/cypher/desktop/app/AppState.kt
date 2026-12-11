@@ -27,6 +27,8 @@ import com.cypher.desktop.core.Storage
 import com.cypher.desktop.core.Track
 import com.cypher.desktop.core.videoKey
 import com.cypher.desktop.core.YouTubeMusic
+import com.cypher.shared.stats.ListeningRow as KnownRow
+import com.cypher.shared.stats.StatsSync
 import com.cypher.desktop.player.AudioPlayer
 import com.cypher.desktop.player.YouTubeEmbed
 import com.cypher.desktop.player.YouTubeWindow
@@ -37,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +48,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+
+/** Filas que llegaron de otro equipo: se guardan aparte para no reenviarlas. */
+private const val SYNC_STAT_PREFIX = "sync:"
 
 enum class Screen { HOME, LIBRARY, FAVORITES, PLAYLISTS, STATS, WRAPPED, DOWNLOADS, ONLINE, IMPORT, SETTINGS }
 
@@ -76,6 +82,9 @@ data class UpdateState(
     val isPortable: Boolean = false,
     val bannerDismissed: Boolean = false
 )
+
+/** Where the tray menu opens, in screen pixels. */
+data class TrayMenuAnchor(val x: Int, val y: Int)
 
 data class UiState(
     val data: LibraryData = LibraryData(),
@@ -153,6 +162,8 @@ data class UiState(
     val sleepTimerMinutes: Int? = null,
     val sleepTimerRemainingSeconds: Int? = null,
     val connectServerDialogOpen: Boolean = false,
+    /** Non-null while the tray menu window is open. */
+    val trayMenu: TrayMenuAnchor? = null,
     val radioLoading: Boolean = false,
     val updateState: UpdateState = UpdateState(
         isMsi = com.cypher.desktop.core.DesktopUpdater.isMsiInstalled(),
@@ -231,6 +242,11 @@ class AppState {
         trayBridge.onPrevious = { playPrevious() }
         trayBridge.onRestore = { onRestoreWindow?.invoke() }
         trayBridge.onExit = { onExitRequested?.invoke() }
+        // Right click asks the window to draw the menu: the native popup cannot use the
+        // colours the user picked.
+        trayBridge.onMenuRequested = { x, y ->
+            _state.update { it.copy(trayMenu = TrayMenuAnchor(x, y)) }
+        }
         trayBridge.onVolumeUp = {
             if (_state.value.data.preferences.trayVolumeScroll) {
                 val v = (_state.value.data.preferences.volume + 0.05f).coerceIn(0f, 1f)
@@ -327,7 +343,8 @@ class AppState {
         com.cypher.desktop.player.DiscordRpc.close()
         YouTubeWindow.close()
         smtc.close()
-        player.stop()
+        // Both engines: JavaFX media and libVLC (when it was used for this session).
+        player.release()
     }
 
     // --------------------------------------------------------------- plumbing
@@ -364,24 +381,83 @@ class AppState {
 
     // ---------------------------------------------------------------- profile
 
+    fun closeTrayMenu() = _state.update { if (it.trayMenu == null) it else it.copy(trayMenu = null) }
+
     fun openProfileSetup() = _state.update { it.copy(profileSetup = true) }
 
     fun closeProfileSetup() = _state.update { it.copy(profileSetup = false) }
 
     /**
-     * Stores the local display name. "Ahora no" is remembered too, so the welcome
-     * screen appears once instead of on every start.
+     * Stores the local display name and optional avatar. "Ahora no" is remembered too, so
+     * the welcome screen appears once instead of on every start.
      */
-    fun saveProfileName(name: String) {
+    fun saveProfileName(name: String) = saveProfile(name)
+
+    fun saveProfile(name: String, avatarFile: File? = null, clearAvatar: Boolean = false) {
         val trimmed = name.trim().take(24)
+        val nextAvatar = when {
+            clearAvatar -> {
+                deleteUnusedProfileAvatars(keepPath = null)
+                null
+            }
+            avatarFile != null -> copyProfileAvatar(avatarFile) ?: snapshot().profile.avatarPath
+            else -> snapshot().profile.avatarPath
+        }
         mutate { data ->
             data.copy(
-                profile = data.profile.copy(displayName = trimmed.ifBlank { "Cypher" }),
+                profile = data.profile.copy(
+                    displayName = trimmed.ifBlank { "Cypher" },
+                    avatarPath = nextAvatar
+                ),
                 profileUpdatedAt = System.currentTimeMillis(),
                 profileSetupDone = true
             )
         }
         closeProfileSetup()
+    }
+
+    fun setProfileAvatar(file: File?) {
+        val nextAvatar = if (file == null) {
+            deleteUnusedProfileAvatars(keepPath = null)
+            null
+        } else {
+            copyProfileAvatar(file) ?: return
+        }
+        mutate { data ->
+            data.copy(
+                profile = data.profile.copy(avatarPath = nextAvatar),
+                profileUpdatedAt = System.currentTimeMillis()
+            )
+        }
+        _state.update {
+            it.copy(notice = if (nextAvatar == null) "Foto de perfil eliminada" else "Foto de perfil actualizada")
+        }
+    }
+
+    private fun copyProfileAvatar(file: File): String? {
+        val avatarsDir = Storage.dataDir.resolve("profile-avatars")
+        runCatching { java.nio.file.Files.createDirectories(avatarsDir) }
+        val extension = file.extension.ifBlank { "png" }.lowercase()
+        val target = avatarsDir.resolve("avatar-${System.currentTimeMillis()}.$extension")
+        val copied = runCatching {
+            java.nio.file.Files.copy(
+                file.toPath(), target,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+            target.toString()
+        }.getOrNull() ?: return null
+        deleteUnusedProfileAvatars(keepPath = copied)
+        return copied
+    }
+
+    private fun deleteUnusedProfileAvatars(keepPath: String?) {
+        val avatarsDir = Storage.dataDir.resolve("profile-avatars").toFile()
+        if (!avatarsDir.isDirectory) return
+        avatarsDir.listFiles()?.forEach { candidate ->
+            if (candidate.absolutePath != keepPath) {
+                runCatching { candidate.delete() }
+            }
+        }
     }
 
     /** Test and demo hook: replaces the whole document and persists it. */
@@ -974,6 +1050,101 @@ class AppState {
             it.copy(onlineQueue = listOf(hit), onlineIndex = 0)
         }
         startOnline(0, initialPositionMs = positionMs)
+    }
+
+    /** Reproduce en este PC una lista que llega del móvil (playlist o cola del teléfono). */
+    fun playRemoteList(hits: List<MusicHit>, startIndex: Int = 0, listName: String? = "Cypher móvil") {
+        if (hits.isEmpty()) return
+        playOnlineList(hits, startIndex, listName)
+    }
+
+    /** Busca en YouTube lo que suena en el móvil y lo pone aquí. Sirve para archivos locales. */
+    fun playRemoteQuery(query: String) {
+        val text = query.trim()
+        if (text.isBlank()) return
+        _state.update { it.copy(onlineBusy = true, onlineStatus = "Buscando «$text»…") }
+        scope.launch {
+            val result = runCatching {
+                YouTubeMusic.search(text, limit = 5, configured = _state.value.data.preferences.ytDlpPath)
+            }
+            val hit = result.getOrDefault(emptyList()).firstOrNull()
+            if (hit == null) {
+                _state.update { it.copy(onlineBusy = false, onlineStatus = "No se encontró «$text» en YouTube Music.") }
+                return@launch
+            }
+            _state.update { it.copy(onlineBusy = false) }
+            playOnlineList(listOf(hit), 0, "Cypher móvil")
+        }
+    }
+
+    /** Reordena la cola del PC desde el mando del móvil. */
+    fun moveQueue(from: Int, to: Int) {
+        val current = _state.value
+        if (from !in current.queue.indices || to !in current.queue.indices || from == to) return
+        val q = current.queue.toMutableList()
+        val item = q.removeAt(from)
+        q.add(to, item)
+        val activeIndex = when {
+            current.queueIndex == from -> to
+            from < current.queueIndex && to >= current.queueIndex -> current.queueIndex - 1
+            from > current.queueIndex && to <= current.queueIndex -> current.queueIndex + 1
+            else -> current.queueIndex
+        }
+        _state.update { it.copy(queue = q, queueIndex = activeIndex) }
+    }
+
+    // ---- cola online (lo que suena desde YouTube, incluido lo que manda el móvil)
+
+    fun playOnlineIndex(index: Int) {
+        val ui = _state.value
+        if (index !in ui.onlineQueue.indices) return
+        _state.update { it.copy(onlineIndex = index) }
+        startOnline(index)
+    }
+
+    fun removeOnlineFromQueue(index: Int) {
+        val ui = _state.value
+        if (index !in ui.onlineQueue.indices) return
+        val list = ui.onlineQueue.toMutableList()
+        val wasCurrent = index == ui.onlineIndex
+        list.removeAt(index)
+        if (list.isEmpty()) {
+            _state.update { it.copy(onlineQueue = emptyList(), onlineIndex = -1) }
+            return
+        }
+        val nextIndex = when {
+            index < ui.onlineIndex -> ui.onlineIndex - 1
+            wasCurrent -> ui.onlineIndex.coerceAtMost(list.lastIndex)
+            else -> ui.onlineIndex
+        }
+        _state.update { it.copy(onlineQueue = list, onlineIndex = nextIndex) }
+        if (wasCurrent) startOnline(nextIndex)
+    }
+
+    fun moveOnlineQueue(from: Int, to: Int) {
+        val ui = _state.value
+        if (from !in ui.onlineQueue.indices || to !in ui.onlineQueue.indices || from == to) return
+        val list = ui.onlineQueue.toMutableList()
+        val item = list.removeAt(from)
+        list.add(to, item)
+        val activeIndex = when {
+            ui.onlineIndex == from -> to
+            from < ui.onlineIndex && to >= ui.onlineIndex -> ui.onlineIndex - 1
+            from > ui.onlineIndex && to <= ui.onlineIndex -> ui.onlineIndex + 1
+            else -> ui.onlineIndex
+        }
+        _state.update { it.copy(onlineQueue = list, onlineIndex = activeIndex) }
+    }
+
+    /** Deja solo la canción que suena, sin cortarla. */
+    fun clearOnlineQueue() {
+        val ui = _state.value
+        val current = ui.onlineQueue.getOrNull(ui.onlineIndex)
+        if (current == null) {
+            _state.update { it.copy(onlineQueue = emptyList(), onlineIndex = -1) }
+        } else {
+            _state.update { it.copy(onlineQueue = listOf(current), onlineIndex = 0) }
+        }
     }
 
     /** Starts the whole visible list: search results or a loaded playlist. */
@@ -1585,6 +1756,9 @@ class AppState {
         _state.update { it.copy(embed = null, notice = "Cargando audio de «$title»…", ytSetupIssue = null, ytPending = null) }
 
         remoteJob?.cancel()
+        // A skipped song leaves yt-dlp running in the background: it keeps downloading into
+        // the cache and holds memory. Kill it before starting the next one.
+        YouTubeMusic.cancelActive()
         remoteJob = scope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
@@ -1595,12 +1769,16 @@ class AppState {
             }
             val audio = result.getOrNull()
             if (audio == null || !audio.isFile || audio.length() == 0L) {
+                // The song was skipped while downloading: say nothing about it.
+                if (!isActive) return@launch
                 val err = result.exceptionOrNull()?.message ?: "Error al obtener audio"
-                _state.update { it.copy(notice = "No se pudo cargar «$title»: $err") }
-                delay(2000)
-                playNext(auto = true)
+                // Stopping with the real reason beats skipping: a broken yt-dlp used to
+                // walk the whole queue and leave the user with no idea why.
+                player.stop()
+                _state.update { it.copy(notice = "No se pudo reproducir «$title»: $err") }
                 return@launch
             }
+            if (!isActive) return@launch
 
             val playableTrack = track.copy(path = audio.absolutePath)
             playStartedAt = System.currentTimeMillis()
@@ -1969,6 +2147,30 @@ class AppState {
         val next = order[(order.indexOf(_state.value.data.preferences.repeat).coerceAtLeast(0) + 1) % order.size]
         mutate { it.copy(preferences = it.preferences.copy(repeat = next)) }
     }
+
+    // ------------------------------------------------- escuchas compartidas
+
+    /**
+     * Filas de escucha de este equipo, listas para entregarlas al móvil por Cypher Connect.
+     * El PC no las muestra: aquí solo se guardan y se envían.
+     */
+    fun exportListeningRows(): List<KnownRow> =
+        snapshot().stats
+            .filterNot { it.trackId.startsWith(SYNC_STAT_PREFIX) }
+            .map { stat ->
+                KnownRow(
+                    device = "pc",
+                    day = stat.day,
+                    trackKey = StatsSync.trackKey(stat.trackId, stat.title, stat.artist),
+                    title = stat.title,
+                    artist = stat.artist,
+                    album = stat.album,
+                    artworkUrl = stat.artworkUrl,
+                    listenDurationMs = stat.listenDurationMs,
+                    playCount = stat.playCount,
+                    lastListenedAt = stat.lastListenedAt
+                )
+            }
 
     private fun registerPlay(track: Track) {
         val now = System.currentTimeMillis()

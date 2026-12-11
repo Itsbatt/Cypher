@@ -43,6 +43,10 @@ class AudioPlayer {
     private var player: javafx.scene.media.MediaPlayer? = null
     private var outgoingPlayer: javafx.scene.media.MediaPlayer? = null
 
+    /** Second engine for the formats JavaFX cannot decode. VLC loads on first use. */
+    private val vlc by lazy { VlcEngine() }
+    private var usingVlc = false
+
     var available: Boolean = false
         private set
 
@@ -136,6 +140,13 @@ class AudioPlayer {
             _state.update { it.copy(track = track, playing = false, durationMs = track.durationMs, error = "Archivo no disponible en este equipo") }
             return
         }
+        // FLAC, OGG, Opus and WebM have no JavaFX decoder: VLC plays them when it is
+        // installed, instead of failing with "formato no soportado".
+        val unsupported = !remote && File(track.path).extension.lowercase() in VlcEngine.JAVA_FX_UNSUPPORTED
+        if (!remote && (unsupported || !available) && vlc.isAvailable) {
+            playWithVlc(track, initialPositionMs)
+            return
+        }
         crossfadeTriggeredForCurrent = false
         javafx.application.Platform.runLater {
             runCatching {
@@ -172,6 +183,12 @@ class AudioPlayer {
                         onFinished?.invoke()
                     }
                     setOnError {
+                        // The usual reason is a container JavaFX cannot decode: hand the
+                        // file to VLC once before reporting a failure.
+                        if (usingVlc.not() && vlc.isAvailable && File(track.path).isFile) {
+                            playWithVlc(track, _state.value.positionMs)
+                            return@setOnError
+                        }
                         _state.update { current ->
                             current.copy(
                                 playing = false,
@@ -248,7 +265,7 @@ class AudioPlayer {
      * iframe owns the audio, and this only keeps the app's progress and lyrics in step.
      */
     fun external(positionMs: Long, durationMs: Long, playing: Boolean) {
-        if (player != null) return
+        if (player != null || usingVlc) return
         _state.update {
             it.copy(
                 positionMs = positionMs.coerceAtLeast(0),
@@ -259,6 +276,10 @@ class AudioPlayer {
     }
 
     fun toggle() {
+        if (usingVlc) {
+            if (_state.value.playing) pause() else resume()
+            return
+        }
         val current = player ?: return
         if (current.status == javafx.scene.media.MediaPlayer.Status.PLAYING) {
             pause()
@@ -270,11 +291,16 @@ class AudioPlayer {
     /** Explicit pause, used by the Windows media controls as well as the in-app button. */
     fun pause() {
         crossfadeJob?.cancel()
-        player?.pause()
+        if (usingVlc) vlc.pause() else player?.pause()
         _state.update { it.copy(playing = false, stopped = false) }
     }
 
     fun resume() {
+        if (usingVlc) {
+            vlc.resume()
+            _state.update { it.copy(playing = true, stopped = false) }
+            return
+        }
         val current = player ?: return
         current.play()
         _state.update { it.copy(playing = true, stopped = false) }
@@ -286,13 +312,75 @@ class AudioPlayer {
         outgoingPlayer?.dispose()
         outgoingPlayer = null
         player?.stop()
+        if (usingVlc) {
+            vlc.stop()
+            usingVlc = false
+        }
         _state.update { it.copy(playing = false, positionMs = 0, stopped = true) }
     }
 
     fun seek(fraction: Float) {
+        if (usingVlc) {
+            val total = _state.value.durationMs
+            if (total > 0) vlc.seekTo((total * fraction.coerceIn(0f, 1f)).toLong())
+            return
+        }
         val current = player ?: return
         val total = current.totalDuration.toMillis()
         if (total > 0) current.seek(javafx.util.Duration.millis(total * fraction.coerceIn(0f, 1f).toDouble()))
+    }
+
+    /** Releases both engines when the window closes. */
+    fun release() {
+        stop()
+        if (vlc.isAvailable) runCatching { vlc.close() }
+    }
+
+    /** Plays a file with libVLC: same state and callbacks, no equalizer or crossfade. */
+    private fun playWithVlc(track: Track, initialPositionMs: Long = 0L) {
+        if (!vlc.isAvailable) return
+        crossfadeJob?.cancel()
+        crossfadeTriggeredForCurrent = false
+        javafx.application.Platform.runLater {
+            runCatching {
+                player?.stop()
+                player?.dispose()
+                player = null
+                outgoingPlayer?.stop()
+                outgoingPlayer?.dispose()
+                outgoingPlayer = null
+            }
+        }
+        usingVlc = true
+        vlc.onPosition = { position, duration ->
+            _state.update {
+                it.copy(positionMs = position, durationMs = if (duration > 0) duration else it.durationMs)
+            }
+        }
+        vlc.onFinished = {
+            _state.update { it.copy(playing = false) }
+            onFinished?.invoke()
+        }
+        vlc.onError = { message ->
+            _state.update { it.copy(playing = false, error = message) }
+        }
+        if (!vlc.play(File(track.path), calculateEffectiveVolume(), initialPositionMs)) {
+            usingVlc = false
+            _state.update {
+                it.copy(track = track, playing = false, error = "No se pudo reproducir con VLC")
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                track = track,
+                playing = true,
+                positionMs = initialPositionMs,
+                durationMs = track.durationMs.takeIf { duration -> duration > 0 } ?: it.durationMs,
+                error = null,
+                stopped = false
+            )
+        }
     }
 
     fun setVolume(volume: Float) {
@@ -310,6 +398,10 @@ class AudioPlayer {
 
     private fun applyVolume() {
         val effective = calculateEffectiveVolume()
+        if (usingVlc) {
+            vlc.setVolume(effective)
+            return
+        }
         if (!available || player == null) return
         runCatching {
             javafx.application.Platform.runLater {

@@ -3,8 +3,8 @@
 > **Nombre Oficial:** Cypher  
 > **Propietario / Autor:** itsbatt ([@Itsbatt](https://github.com/Itsbatt))  
 > **Identificador de Paquete (Package Name):** `com.cypher.music`  
-> **Versión Actual Android:** **1.5.1** (`versionCode 22`)  
-> **Versión Actual Cypher PC:** **1.1.1** (`Cypher-1.1.1.msi` / Portable)  
+> **Versión Actual Android:** **1.6.0** (`versionCode 24`)  
+> **Versión Actual Cypher PC:** **1.4.0** (`CypherMusic-1.4.0.msi` / Portable)  
 > **Licencia:** Código Abierto (GNU General Public License v3.0 — GPL-3.0)  
 > **Compatibilidad Android:** Android 10+ (API 29 a API 36) | `minSdk = 29`, `targetSdk = 36`, `compileSdk = 36`  
 > **Compatibilidad PC:** Windows 10 / 11 (64-bit)  
@@ -181,6 +181,13 @@ Navigation 3 (Runtime & UI)                              Ventana con DWM Oscuro 
 adb install -r app\build\outputs\apk\release\app-arm64-v8a-release.apk
 ```
 
+*Nota:* Las compilaciones de release se firman mediante el keystore configurado en `keystore.properties` (ignorado por Git). Para compilar una variante de depuración sin credenciales de firma de producción, utiliza `:app:assembleDebug`.
+
+### Verificación de Artefactos Publicados
+```bash
+sha256sum -c SHA256SUMS.txt
+```
+
 ### Compilar Cypher PC (Desktop)
 ```powershell
 cd desktop
@@ -194,12 +201,37 @@ cd desktop
 # Generar instalador MSI
 .\gradlew.bat packageMsi
 
-# Generar versión portable (build\dist\Cypher-1.1.1-windows-portable.zip)
+# Generar versión portable (build\dist\CypherMusic-1.4.0-windows-portable.zip)
 .\gradlew.bat packagePortable
 ```
 
 ---
 
-## 5. Licencia
+## 5. Detalle Funcional, Red y Módulos Complementarios
+
+### 📱 Capacidades Técnicas en Android (v1.6.0)
+- **Perfiles de artista y discografía:** Consulta de perfiles de YouTube Music (oyentes mensuales, suscriptores, biografía, top canciones con duración real, álbumes/singles clicables, artistas relacionados *"A los fans también les gusta"* y guardado directo de álbumes completos en playlists).
+- **Motor híbrido de streaming y local:** Reproducción local sin pérdidas (FLAC, WAV, ALAC, MP3, AAC, Ogg Opus) y streaming desacoplado (`StreamResolver`) con InnerTube, DoH y fallback mediante proxies (Piped / Invidious) ante bloqueos de red o HTTP 403.
+- **Suite de Audio DSP y Crossfade:** Normalización calibrada a -14 LUFS (`LoudnessEnhancer`), ecualizador de 5 bandas, *Bass Boost*, crossfade configurable (0–10 s) y temporizador de sueño con rampa *fade-out* de 30 s.
+- **Gestos, accesos y cola:** Deslizar hacia la derecha para añadir a la cola, deslizar hacia abajo desde la mitad superior del reproductor para cerrarlo, reordenación mediante *long-press drag* y atajos dinámicos desde el lanzador.
+- **Almacenamiento, respaldos y actualizaciones:** Descargas aisladas en memoria interna o MicroSD con marcador `.nomedia`, exportación/importación ZIP (playlists, favoritos, ajustes de proxy y letras) compatible con Cypher PC, migración desde Spotify (ZIP, CSV/JSON o enlace público) y auto-updater contra GitHub Releases con verificación criptográfica.
+
+### 💻 Capacidades Técnicas en Escritorio (Cypher PC v1.4.0)
+- **Perfiles, discografía y radio:** Fichas completas de artista desde YouTube Music, autoplay infinito y generación dinámica de radio (Mix / Start Radio) con InnerTube.
+- **Ventana, Dock y Atajos:** Marco sin bordes con *Aero Snap*, teñido automático de toda la UI a partir del color acento, dock inferior adaptable, modo pantalla completa inmersivo / karaoke (`F11`) y atajos completos (`Espacio`, `←`/`→`, `Shift+←`/`→`, `↑`/`↓`, `M`, `Ctrl+K`, `Enter`).
+- **Audio DSP y Cypher Connect:** Ecualizador nativo de 10 bandas, crossfade y gapless, temporizador de apagado con *fade-out*, y control remoto Wi-Fi/LAN mediante QR o detección local.
+- **Integración con Windows:** Instalador MSI por usuario con auto-updater, versión portable offline con Java y Chromium (JCEF) embebido, formato `.cypherpack` con asociación de doble clic, Discord Rich Presence nativo (Win32 RPC sin DLLs externas) y bandeja del sistema (*System Tray*).
+
+### 📚 Índice de Documentación Adicional
+- [`docs/PROYECTO_COMPLETO.md`](PROYECTO_COMPLETO.md) — Ficha maestra de componentes, dependencias, persistencia y estado funcional.
+- [`docs/MAPEO_ARCHIVOS.md`](MAPEO_ARCHIVOS.md) — Índice y mapa rápido de archivos fuente y módulos del proyecto.
+- [`docs/AUDIT_REPORT.md`](AUDIT_REPORT.md) — Informes de auditoría y pruebas de estabilidad en dispositivos reales.
+- [`docs/INFORME_REPARACION_REPRODUCCION.md`](INFORME_REPARACION_REPRODUCCION.md) — Informe técnico sobre la resiliencia del motor de streaming.
+- [`docs/releases/`](releases/) — Notas de versión detalladas de cada lanzamiento publicado (Android y PC).
+- [`docs/liquid-glass/`](liquid-glass/) — Especificaciones técnicas de los shaders AGSL/SkSL.
+
+---
+
+## 6. Licencia
 
 Cypher es software libre publicado bajo la **GNU General Public License v3.0**. Consulta el archivo `LICENSE` para los términos legales completos.

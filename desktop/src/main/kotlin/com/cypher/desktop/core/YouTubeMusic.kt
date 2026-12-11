@@ -200,10 +200,12 @@ object YouTubeMusic {
      */
     fun cachedAudio(videoId: String, configured: String? = null, onStatus: (String) -> Unit = {}): File {
         val dir = Storage.dataDir.resolve("stream-cache").toFile().apply { mkdirs() }
+        cachedFile(dir, videoId)?.let { return it }
+        // Half-written files from a song the user skipped: they are not playable and they
+        // would be picked up again as if they were.
         dir.listFiles()
-            ?.filter { it.isFile && it.name.startsWith("$videoId.") && it.length() > 0 }
-            ?.maxByOrNull { it.lastModified() }
-            ?.let { return it }
+            ?.filter { it.isFile && it.name.startsWith("$videoId.") && it.name.endsWith(".part") }
+            ?.forEach { runCatching { it.delete() } }
 
         val bin = requireBinary(configured)
         val template = File(dir, "%(id)s.%(ext)s").absolutePath
@@ -218,11 +220,9 @@ object YouTubeMusic {
             ),
             timeoutSeconds = 300
         )
-        val file = dir.listFiles()
-            ?.filter { it.isFile && it.name.startsWith("$videoId.") && it.length() > 0 }
-            ?.maxByOrNull { it.lastModified() }
+        val file = cachedFile(dir, videoId)
             ?: throw YouTubeMusicException("YouTube no entregó audio para este vídeo.")
-        if (file.extension.lowercase() !in setOf("m4a", "mp3", "aac", "wav", "mp4")) {
+        if (file.extension.lowercase() !in PLAYABLE_AUDIO) {
             throw YouTubeMusicException(
                 "YouTube solo ofreció audio en formato ${file.extension.uppercase()}, que el reproductor no admite. " +
                     "Prueba con otra canción."
@@ -231,6 +231,20 @@ object YouTubeMusic {
         pruneCache()
         return file
     }
+
+    /** Extensions JavaFX can decode; anything else is not worth returning to the player. */
+    private val PLAYABLE_AUDIO = setOf("m4a", "mp3", "aac", "wav", "mp4")
+
+    /** The newest complete, playable file for this video, if the cache already has one. */
+    private fun cachedFile(dir: File, videoId: String): File? =
+        dir.listFiles()
+            ?.filter {
+                it.isFile && it.length() > 0 &&
+                    it.name.startsWith("$videoId.") &&
+                    !it.name.endsWith(".part") &&
+                    it.extension.lowercase() in PLAYABLE_AUDIO
+            }
+            ?.maxByOrNull { it.lastModified() }
 
     /** Keeps the audio cache bounded: newest 25 files and at most 700 MB. */
     private fun pruneCache(maxFiles: Int = 25, maxBytes: Long = 700L * 1024 * 1024) {
@@ -361,10 +375,26 @@ object YouTubeMusic {
             ?: throw YouTubeMusicException("No se encontró yt-dlp y falló la descarga automática. Revisa la conexión.")
     }
 
+    /** yt-dlp processes still running. A skipped song must not keep downloading. */
+    private val active = java.util.Collections.synchronizedSet(mutableSetOf<Process>())
+
+    /**
+     * Stops every download in flight. Cancelling the coroutine is not enough: the blocking
+     * process survives, keeps writing into the cache and holds its memory while the next
+     * song starts its own download.
+     */
+    fun cancelActive() {
+        synchronized(active) {
+            active.forEach { process -> runCatching { process.destroyForcibly() } }
+            active.clear()
+        }
+    }
+
     private fun run(bin: File, args: List<String>, timeoutSeconds: Long): String {
         val process = ProcessBuilder(listOf(bin.absolutePath) + args)
             .redirectErrorStream(false)
             .start()
+        active.add(process)
         val errors = StringBuilder()
         val drain = Thread {
             runCatching {
@@ -374,18 +404,23 @@ object YouTubeMusic {
             }
         }.apply { isDaemon = true; start() }
 
-        val output = process.inputStream.bufferedReader(Charsets.UTF_8).readText()
-        if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            throw YouTubeMusicException("yt-dlp tardó demasiado y se detuvo.")
+        try {
+            val output = process.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                throw YouTubeMusicException("yt-dlp tardó demasiado y se detuvo.")
+            }
+            drain.join(1_000)
+            if (process.exitValue() != 0) {
+                val detail = errors.lineSequence()
+                    .map { it.removePrefix("ERROR: ").trim() }
+                    .lastOrNull { it.isNotBlank() && !it.startsWith("WARNING") }
+                throw YouTubeMusicException(detail ?: "yt-dlp falló con código ${process.exitValue()}.")
+            }
+            return output
+        } finally {
+            active.remove(process)
+            if (process.isAlive) runCatching { process.destroyForcibly() }
         }
-        drain.join(1_000)
-        if (process.exitValue() != 0) {
-            val detail = errors.lineSequence()
-                .map { it.removePrefix("ERROR: ").trim() }
-                .lastOrNull { it.isNotBlank() && !it.startsWith("WARNING") }
-            throw YouTubeMusicException(detail ?: "yt-dlp falló con código ${process.exitValue()}.")
-        }
-        return output
     }
 }

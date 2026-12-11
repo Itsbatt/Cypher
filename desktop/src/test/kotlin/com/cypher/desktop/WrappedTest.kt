@@ -3,10 +3,14 @@ package com.cypher.desktop
 import com.cypher.desktop.core.DailyStat
 import com.cypher.desktop.core.LibraryData
 import com.cypher.desktop.core.Track
+import com.cypher.desktop.core.WrappedAvailability
 import com.cypher.desktop.core.WrappedBuilder
+import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WrappedTest {
@@ -78,5 +82,14 @@ class WrappedTest {
     @Test
     fun `available years are real and newest first`() {
         assertEquals(listOf(2026, 2025), WrappedBuilder.availableYears(data.stats))
+    }
+
+    @Test
+    fun `wrapped window runs from first wednesday of december to first wednesday of january`() {
+        assertNull(WrappedAvailability.activeYear(LocalDate.of(2026, 12, 1)))
+        assertFalse(WrappedAvailability.isAvailable(LocalDate.of(2026, 12, 1)))
+        assertEquals(2026, WrappedAvailability.activeYear(LocalDate.of(2026, 12, 2)))
+        assertEquals(2026, WrappedAvailability.activeYear(LocalDate.of(2027, 1, 6)))
+        assertNull(WrappedAvailability.activeYear(LocalDate.of(2027, 1, 7)))
     }
 }

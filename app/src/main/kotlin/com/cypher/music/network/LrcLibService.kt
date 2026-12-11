@@ -11,7 +11,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
-import java.util.regex.Pattern
 
 data class LyricLine(
     val timeMs: Long,
@@ -37,8 +36,6 @@ object LrcLibService {
 
     // In-memory cache for up to 60 tracks
     private val memoryCache = LruCache<String, TrackLyrics>(60)
-
-    private val lrcPattern = Pattern.compile("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?\\](.*)")
 
     suspend fun getLyrics(track: Track): TrackLyrics? = withContext(Dispatchers.IO) {
         val cacheKey = "${track.id}_${track.title}_${track.artist}"
@@ -153,37 +150,9 @@ object LrcLibService {
         )
     }
 
-    fun parseLrc(lrcText: String): List<LyricLine> {
-        val lines = mutableListOf<LyricLine>()
-        val rawLines = lrcText.split("\n")
-
-        for (line in rawLines) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty()) continue
-
-            val matcher = lrcPattern.matcher(trimmed)
-            if (matcher.find()) {
-                val minStr = matcher.group(1) ?: "0"
-                val secStr = matcher.group(2) ?: "0"
-                val fracStr = matcher.group(3) ?: "0"
-                val text = matcher.group(4)?.trim() ?: ""
-
-                val minutes = minStr.toLongOrNull() ?: 0L
-                val seconds = secStr.toLongOrNull() ?: 0L
-                val ms = when (fracStr.length) {
-                    1 -> (fracStr.toLongOrNull() ?: 0L) * 100
-                    2 -> (fracStr.toLongOrNull() ?: 0L) * 10
-                    3 -> fracStr.toLongOrNull() ?: 0L
-                    else -> 0L
-                }
-
-                val totalMs = (minutes * 60 * 1000) + (seconds * 1000) + ms
-                lines.add(LyricLine(timeMs = totalMs, text = text))
-            }
-        }
-
-        return lines.sortedBy { it.timeMs }
-    }
+    /** La lectura del formato vive en `:shared`, igual que en el PC. */
+    fun parseLrc(lrcText: String): List<LyricLine> =
+        com.cypher.shared.lyrics.LrcParser.parse(lrcText).map { LyricLine(it.atMs, it.text) }
 
     private fun cleanTrackTitle(title: String): String {
         return title

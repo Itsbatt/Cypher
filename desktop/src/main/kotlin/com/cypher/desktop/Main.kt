@@ -3,6 +3,7 @@ package com.cypher.desktop
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.painterResource
@@ -76,6 +77,10 @@ fun main(args: Array<String>) {
         val index = args.indexOf("--local-audio")
         exitProcess(SelfTest.runLocalAudio(args.getOrNull(index + 1) ?: "tono"))
     }
+    if (args.contains("--vlc-check")) {
+        val index = args.indexOf("--vlc-check")
+        exitProcess(SelfTest.runVlcCheck(args.getOrNull(index + 1).orEmpty()))
+    }
     if (args.contains("--yt-audio")) {
         val index = args.indexOf("--yt-audio")
         val query = args.getOrNull(index + 1) ?: "milo j"
@@ -90,22 +95,30 @@ fun main(args: Array<String>) {
         val index = args.indexOf("--import")
         exitProcess(SelfTest.runImportBackup(args.getOrNull(index + 1).orEmpty()))
     }
+
+    val initialPackArg = args.firstOrNull { it.endsWith(".cypherpack", ignoreCase = true) }
+    var activeState: AppState? = null
+    var restoreAction: ((String?, Boolean) -> Unit)? = null
+    val isPrimary = com.cypher.desktop.core.SingleInstance.acquireOrNotify(
+        appDir = com.cypher.desktop.core.Storage.appDir.toFile(),
+        packPath = initialPackArg,
+        onRestoreRequested = { packPath ->
+            restoreAction?.invoke(packPath, true)
+        }
+    )
+    if (!isPrimary) {
+        exitProcess(0)
+    }
+
     application {
-        val state = remember { AppState() }
+        val state = remember { AppState().also { activeState = it } }
         val ui by state.state.collectAsState()
         val accent = ui.data.preferences.accent
         var isVisible by remember { androidx.compose.runtime.mutableStateOf(true) }
+        var nativeMaximized by remember { androidx.compose.runtime.mutableStateOf(false) }
         val windowState = rememberWindowState(size = DpSize(1320.dp, 860.dp))
 
-        LaunchedEffect(ui.fullscreenKaraoke) {
-            windowState.placement = if (ui.fullscreenKaraoke) {
-                androidx.compose.ui.window.WindowPlacement.Fullscreen
-            } else {
-                androidx.compose.ui.window.WindowPlacement.Floating
-            }
-        }
-
-        val cypherPackArg = args.firstOrNull { it.endsWith(".cypherpack", ignoreCase = true) }
+        val cypherPackArg = initialPackArg
         LaunchedEffect(cypherPackArg) {
             if (cypherPackArg != null) {
                 val packFile = java.io.File(cypherPackArg)
@@ -117,9 +130,10 @@ fun main(args: Array<String>) {
 
         androidx.compose.runtime.DisposableEffect(state) {
             state.onRestoreWindow = {
-                isVisible = true
+                restoreAction?.invoke(null, false) ?: run { isVisible = true }
             }
             state.onExitRequested = {
+                com.cypher.desktop.core.SingleInstance.release()
                 state.shutdown()
                 exitApplication()
             }
@@ -132,6 +146,7 @@ fun main(args: Array<String>) {
                 if (state.state.value.data.preferences.minimizeToTray) {
                     isVisible = false
                 } else {
+                    com.cypher.desktop.core.SingleInstance.release()
                     state.shutdown()
                     exitApplication()
                 }
@@ -142,9 +157,49 @@ fun main(args: Array<String>) {
             undecorated = true
         ) {
             LaunchedEffect(Unit) {
-                window.minimumSize = Dimension(680, 600)
-                WindowsChrome.applyBorderlessFrame(window)
+                window.minimumSize = Dimension(520, 520)
+                WindowsChrome.applyBorderlessFrame(window) { zoomed ->
+                    nativeMaximized = zoomed
+                }
+                restoreAction = { packPath, maximizeIfHidden ->
+                    val wasHidden = !isVisible
+                    isVisible = true
+                    windowState.isMinimized = false
+                    WindowsChrome.restoreAndFocus(window, maximize = maximizeIfHidden && wasHidden)
+                    if (!packPath.isNullOrBlank()) {
+                        val f = java.io.File(packPath)
+                        if (f.isFile) activeState?.importCypherPack(f)
+                    }
+                }
             }
+            // F11 karaoke: a borderless window that covers the monitor, not Windows'
+            // exclusive fullscreen. That mode minimized the window as soon as another
+            // window took focus, which is what made the karaoke look closed.
+            var karaokeSaved by remember {
+                androidx.compose.runtime.mutableStateOf<Pair<java.awt.Rectangle, Boolean>?>(null)
+            }
+            LaunchedEffect(ui.fullscreenKaraoke) {
+                if (ui.fullscreenKaraoke) {
+                    val maximized = window.extendedState and java.awt.Frame.MAXIMIZED_BOTH != 0
+                    karaokeSaved = window.bounds to maximized
+                    window.extendedState = java.awt.Frame.NORMAL
+                    val screen = window.graphicsConfiguration?.bounds
+                        ?: java.awt.Rectangle(java.awt.Toolkit.getDefaultToolkit().screenSize)
+                    window.setBounds(screen)
+                    // Covers the taskbar without taking exclusive control of the screen.
+                    window.isAlwaysOnTop = true
+                    window.toFront()
+                } else {
+                    window.isAlwaysOnTop = false
+                    val saved = karaokeSaved
+                    if (saved != null) {
+                        window.setBounds(saved.first)
+                        if (saved.second) window.extendedState = java.awt.Frame.MAXIMIZED_BOTH
+                        karaokeSaved = null
+                    }
+                }
+            }
+
             LaunchedEffect(isVisible) {
                 if (isVisible) {
                     window.toFront()
@@ -154,25 +209,47 @@ fun main(args: Array<String>) {
                 CypherApp(
                     state = state,
                     showWindowControls = true,
-                    isMaximized = windowState.placement == WindowPlacement.Maximized,
+                    isMaximized = nativeMaximized || windowState.placement == WindowPlacement.Maximized,
                     onHeaderRegionChanged = { heightPx, rects ->
                         WindowsChrome.updateHeaderRegion(window, heightPx, rects)
                     },
-                    onMinimize = { windowState.isMinimized = true },
-                    onToggleMaximize = {
-                        windowState.placement = if (windowState.placement == WindowPlacement.Maximized) {
-                            WindowPlacement.Floating
-                        } else {
-                            WindowPlacement.Maximized
-                        }
-                    },
+                    onMinimize = { WindowsChrome.minimize(window) },
+                    onToggleMaximize = { WindowsChrome.toggleMaximize(window) },
                     onCloseWindow = {
                         if (state.state.value.data.preferences.minimizeToTray) {
                             isVisible = false
                         } else {
+                            com.cypher.desktop.core.SingleInstance.release()
                             state.shutdown()
                             exitApplication()
                         }
+                    }
+                )
+            }
+        }
+
+        // The tray menu is its own small window: it has to open outside the app window,
+        // next to the clock, which a popup inside the main window cannot do.
+        val trayAnchor = ui.trayMenu
+        if (trayAnchor != null) {
+            key(trayAnchor) {
+                com.cypher.desktop.ui.TrayMenuWindow(
+                    anchor = trayAnchor,
+                    state = state,
+                    onShow = {
+                        state.closeTrayMenu()
+                        restoreAction?.invoke(null, false)
+                    },
+                    onSettings = {
+                        state.closeTrayMenu()
+                        state.select(com.cypher.desktop.app.Screen.SETTINGS)
+                        restoreAction?.invoke(null, false)
+                    },
+                    onExit = {
+                        state.closeTrayMenu()
+                        com.cypher.desktop.core.SingleInstance.release()
+                        state.shutdown()
+                        exitApplication()
                     }
                 )
             }

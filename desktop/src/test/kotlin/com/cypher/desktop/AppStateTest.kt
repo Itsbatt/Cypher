@@ -147,6 +147,22 @@ class AppStateTest {
     }
 
     @Test
+    fun `profile avatar can be saved and cleared`() {
+        val state = stateWithTracks()
+        val temp = java.io.File.createTempFile("avatar", ".png").apply {
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+            deleteOnExit()
+        }
+        state.saveProfile("Bat", avatarFile = temp, clearAvatar = false)
+        val savedPath = state.snapshot().profile.avatarPath
+        assertNotNull(savedPath)
+        assertTrue(java.io.File(savedPath!!).exists())
+
+        state.setProfileAvatar(null)
+        assertEquals(null, state.snapshot().profile.avatarPath)
+    }
+
+    @Test
     fun `search matches title artist and album`() {
         val data = stateWithTracks().snapshot()
         assertEquals(listOf("t2", "t3"), data.search("artista a").map { it.id })

@@ -271,6 +271,37 @@ object SelfTest {
         return if (state.positionMs > 500 && state.error == null) 0 else 1
     }
 
+    /**
+     * `--vlc-check <archivo>`: plays a real file through libVLC and reports the position it
+     * reached, so the second engine is checked with the audio device, not just compiled.
+     */
+    fun runVlcCheck(path: String): Int {
+        val file = File(path)
+        if (!file.isFile) {
+            println("FALLO: no existe $path")
+            return 2
+        }
+        val engine = com.cypher.desktop.player.VlcEngine()
+        if (!engine.isAvailable) {
+            println("FALLO: no se encontró VLC (libvlc.dll) en este equipo")
+            return 3
+        }
+        var position = 0L
+        var duration = 0L
+        engine.onPosition = { pos, dur -> position = pos; duration = dur }
+        engine.onError = { println("error VLC: $it") }
+        if (!engine.play(file, 0.8f, 0L)) {
+            println("FALLO: VLC no abrió ${file.name}")
+            return 4
+        }
+        val deadline = System.currentTimeMillis() + 8_000
+        while (System.currentTimeMillis() < deadline && position < 900) Thread.sleep(200)
+        println("vlc: ${file.name} posición=${position}ms duración=${duration}ms")
+        engine.stop()
+        engine.close()
+        return if (position > 500) 0 else 1
+    }
+
     private fun format(ms: Long): String {
         val total = (ms / 1000).coerceAtLeast(0)
         return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"

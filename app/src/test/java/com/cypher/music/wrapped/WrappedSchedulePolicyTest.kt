@@ -20,26 +20,29 @@ class WrappedSchedulePolicyTest {
 
     @Test
     fun `window follows an injected clock`() {
-        assertNull(WrappedAvailability.activeYear(clockAt("2026-12-14T23:59:00")))
-        assertEquals(2026, WrappedAvailability.activeYear(clockAt("2026-12-15T00:00:00")))
-        assertEquals(2026, WrappedAvailability.activeYear(clockAt("2027-01-10T23:59:00")))
-        assertNull(WrappedAvailability.activeYear(clockAt("2027-01-11T00:00:00")))
+        assertNull(WrappedAvailability.activeYear(clockAt("2026-12-01T23:59:00")))
+        assertEquals(2026, WrappedAvailability.activeYear(clockAt("2026-12-02T00:00:00")))
+        assertEquals(2026, WrappedAvailability.activeYear(clockAt("2027-01-06T23:59:00")))
+        assertNull(WrappedAvailability.activeYear(clockAt("2027-01-07T00:00:00")))
     }
 
     @Test
-    fun `alarm is planned at 20 00 on 31 december`() {
+    fun `alarm is planned at 10 00 on first wednesday of december`() {
         val plan = WrappedScheduler.plan(
             now = ZonedDateTime.of(2026, 12, 1, 0, 0, 0, 0, zone),
             recapYear = year
         )
         assertFalse(plan.alreadyPassed)
-        assertEquals(WrappedScheduler.eventTime(year, zone).toInstant().toEpochMilli(), plan.triggerAtMillis)
+        assertEquals(
+            ZonedDateTime.of(2026, 12, 2, 10, 0, 0, 0, zone).toInstant().toEpochMilli(),
+            plan.triggerAtMillis
+        )
     }
 
     @Test
     fun `passed events are not scheduled`() {
         val plan = WrappedScheduler.plan(
-            now = ZonedDateTime.of(2026, 12, 31, 20, 0, 0, 0, zone),
+            now = ZonedDateTime.of(2026, 12, 2, 10, 0, 0, 0, zone),
             recapYear = year
         )
         assertTrue(plan.alreadyPassed)

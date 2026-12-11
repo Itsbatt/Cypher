@@ -1,17 +1,30 @@
 package com.cypher.music.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -24,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -34,18 +48,36 @@ import androidx.compose.ui.window.DialogProperties
 import com.cypher.music.ui.theme.ResolvedThemeColors
 
 /**
- * Shared name dialog. Used non-dismissible for first-launch onboarding and
- * dismissible when editing the name from Settings, so both flows share one UI.
+ * Shared profile dialog. Used non-dismissible for first-launch onboarding and
+ * dismissible when editing the name/photo from Settings, so both flows share one UI.
  */
 @Composable
 fun UsernameDialog(
     currentName: String,
+    currentAvatarUri: String? = null,
+    avatarColor: Color? = null,
     themeColors: ResolvedThemeColors,
     isOnboarding: Boolean,
-    onConfirm: (String) -> Unit,
+    onConfirm: (name: String, avatarUri: Uri?, clearAvatar: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var name by remember(currentName) { mutableStateOf(currentName) }
+    var pickedAvatarUri by remember(currentAvatarUri) { mutableStateOf<Uri?>(null) }
+    var clearAvatar by remember(currentAvatarUri) { mutableStateOf(false) }
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            pickedAvatarUri = uri
+            clearAvatar = false
+        }
+    }
+    val previewUri = when {
+        clearAvatar -> null
+        pickedAvatarUri != null -> pickedAvatarUri?.toString()
+        else -> currentAvatarUri
+    }
+    val hasAvatar = !previewUri.isNullOrBlank()
     val canSave = name.isNotBlank()
 
     Dialog(
@@ -69,7 +101,7 @@ fun UsernameDialog(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = if (isOnboarding) "Bienvenido a Cypher" else "Cambiar nombre",
+                    text = if (isOnboarding) "Bienvenido a Cypher" else "Tu perfil",
                     color = themeColors.textPrimary,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
@@ -79,15 +111,85 @@ fun UsernameDialog(
 
                 Text(
                     text = if (isOnboarding) {
-                        "¿Cómo quieres que te llamemos?"
+                        "Elige tu nombre y, si quieres, una foto de perfil."
                     } else {
-                        "Tu nombre se actualizará al instante en toda la aplicación."
+                        "Tu nombre y foto se actualizarán al instante en toda la aplicación."
                     },
                     color = themeColors.textSecondary,
                     fontSize = 13.sp
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Box(contentAlignment = Alignment.BottomEnd) {
+                    ProfileAvatar(
+                        avatarUri = previewUri,
+                        backgroundColor = avatarColor ?: themeColors.accent,
+                        size = 76.dp,
+                        iconSize = 40.dp,
+                        contentDescription = "Foto de perfil",
+                        modifier = Modifier
+                            .border(1.5.dp, themeColors.separator, CircleShape)
+                            .clickable {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(themeColors.accent)
+                            .border(1.5.dp, themeColors.cardBackground, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CameraAlt,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (hasAvatar) "Cambiar foto" else "Añadir foto",
+                        color = themeColors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                    if (hasAvatar) {
+                        Text(
+                            text = "Quitar",
+                            color = themeColors.textSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    pickedAvatarUri = null
+                                    clearAvatar = true
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 OutlinedTextField(
                     value = name,
@@ -105,7 +207,7 @@ fun UsernameDialog(
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
-                        onDone = { if (canSave) onConfirm(name) }
+                        onDone = { if (canSave) onConfirm(name, pickedAvatarUri, clearAvatar) }
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -129,7 +231,7 @@ fun UsernameDialog(
                     }
 
                     Button(
-                        onClick = { if (canSave) onConfirm(name) },
+                        onClick = { if (canSave) onConfirm(name, pickedAvatarUri, clearAvatar) },
                         enabled = canSave,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = themeColors.accent,

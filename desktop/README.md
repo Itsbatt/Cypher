@@ -5,34 +5,35 @@
 Versión de escritorio de Cypher: misma identidad visual, misma cuenta y misma biblioteca
 que la app de Android, con funcionamiento local-first.
 
-Estado: **0.2**, paridad funcional con la biblioteca local de Android y sincronización
-implementada contra el contrato real (pendiente de la primera prueba con tu cuenta).
+Estado: **1.4.0**, con biblioteca local propia (sin cuenta) y las mismas funciones que Android
+salvo las que dependen del móvil (por ejemplo, el escáner de QR).
 
 ## Requisitos
 
 - JDK 17 (el mismo que usa la app Android).
-- Gradle no hace falta instalarlo: hay wrapper 8.10.2.
+- Gradle no hace falta instalarlo: hay wrapper en la raíz del repo.
+
+El escritorio es el módulo `:desktop` del build de la raíz, junto a `:app` y `:shared`. No
+hay un build aparte: el mismo Kotlin y la misma pila de Compose que Android.
 
 ## Ejecutar
 
 ```bash
-cd desktop
 export JAVA_HOME="C:/Users/bat/.gradle/jdks/eclipse_adoptium-17-amd64-windows.2"
-./gradlew run
+./gradlew :desktop:run
 ```
 
 PowerShell:
 
 ```powershell
-cd desktop
 $env:JAVA_HOME="C:\Users\bat\.gradle\jdks\eclipse_adoptium-17-amd64-windows.2"
-.\gradlew.bat run
+.\gradlew.bat :desktop:run
 ```
 
 ## Verificar que el audio funciona en este equipo
 
 ```bash
-./gradlew run --args="--self-test"
+./gradlew :desktop:run --args="--self-test"
 ```
 
 Escribe un WAV real, lo escanea y lo reproduce, e imprime la posición alcanzada. Es la
@@ -41,7 +42,7 @@ comprobación honesta del motor de audio, porque las pruebas unitarias no abren 
 ## Revisar la interfaz sin abrirla
 
 ```bash
-./gradlew run --args="--screenshots capturas"
+./gradlew :desktop:run --args="--screenshots capturas"
 ```
 
 Renderiza cada pantalla a PNG en la carpeta indicada (útil para revisar el diseño o
@@ -50,14 +51,15 @@ compararlo con Android).
 ## Pruebas
 
 ```bash
-./gradlew test        # 51 pruebas
+./gradlew :desktop:test   # pruebas del escritorio
+./gradlew :shared:jvmTest # pruebas del modulo comun
 ```
 
 ## Compilación de Windows
 
 ```bash
-./gradlew createDistributable   # imagen con JRE propio
-./gradlew packageMsi            # instalador MSI (requiere WiX Toolset)
+./gradlew :desktop:createDistributable   # imagen con JRE propio
+./gradlew :desktop:packageMsi            # instalador MSI (requiere WiX Toolset)
 ```
 
 Resultado: `build/compose/binaries/main/app/Cypher/Cypher.exe`.

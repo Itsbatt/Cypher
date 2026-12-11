@@ -125,26 +125,20 @@ fun ListenNowScreen(
                     }
                 }
 
-                Box(
+                com.cypher.music.ui.components.ProfileAvatar(
+                    avatarUri = user?.avatarUri,
+                    backgroundColor = if (user != null) Color(user.avatarColor) else IosDarkPill,
+                    size = 42.dp,
+                    iconSize = 24.dp,
+                    contentDescription = "Ajustes y Perfil",
                     modifier = Modifier
-                        .size(42.dp)
                         .shadow(elevation = 4.dp, shape = CircleShape)
-                        .clip(CircleShape)
-                        .background(if (user != null) Color(user.avatarColor) else IosDarkPill)
                         .border(1.dp, IosDarkBorder, CircleShape)
                         .clickable {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onOpenSettings()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Person,
-                        contentDescription = "Ajustes y Perfil",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                        }
+                )
             }
         }
 

@@ -95,7 +95,11 @@ data class DailyStat(
 )
 
 @Serializable
-data class Profile(val displayName: String = "Cypher", val avatarColor: Long = 0)
+data class Profile(
+    val displayName: String = "Cypher",
+    val avatarColor: Long = 0,
+    val avatarPath: String? = null
+)
 
 /**
  * An accent is always opaque. A stored value without alpha (0x009D7BB0) would draw

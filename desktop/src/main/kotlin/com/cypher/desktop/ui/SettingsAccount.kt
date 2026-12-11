@@ -473,10 +473,9 @@ fun SettingsView(ui: UiState, accent: Color, state: AppState) {
                 "Estas pantallas ya no están en el rail. Siguen aquí, a un clic.",
                 color = CypherColors.TextTertiary, fontSize = 11.sp
             )
+            Spacer(Modifier.height(4.dp))
             Spacer(Modifier.height(10.dp))
             SettingsLink("Biblioteca local", "Archivos de este equipo (modo local)", accent) { state.select(Screen.LIBRARY) }
-            SettingsLink("Estadísticas", "Qué escuchaste y cuándo", accent) { state.select(Screen.STATS) }
-            SettingsLink("Wrapped", "Tu resumen del año", accent) { state.select(Screen.WRAPPED) }
             SettingsLink("Descargas", "Lo que ya está en este equipo", accent) { state.select(Screen.DOWNLOADS) }
             SettingsLink("YouTube Music", "Buscar, importar y descargar", accent) { state.select(Screen.ONLINE) }
             SettingsLink("Importar", "Carpetas, ZIP y listas", accent) { state.select(Screen.IMPORT) }

@@ -1,8 +1,15 @@
 package com.cypher.desktop
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.cypher.desktop.app.AppState
 import com.cypher.desktop.app.Screen
 import com.cypher.desktop.core.DailyStat
@@ -12,6 +19,8 @@ import com.cypher.desktop.core.Track
 import com.cypher.desktop.ui.CypherApp
 import com.cypher.desktop.ui.CypherColors
 import com.cypher.desktop.ui.CypherTheme
+import com.cypher.desktop.ui.TrackView
+import com.cypher.desktop.ui.TrayMenuCard
 import java.awt.Color as AwtColor
 import java.awt.GradientPaint
 import java.awt.RenderingHints
@@ -122,12 +131,56 @@ object ScreenshotTool {
         state.setBackgroundOpacity(0.95f)
         shotWindow(outputDir, "10-imagen-personalizada", state)
 
+        shotTrayMenu(outputDir, state, CypherColors.Lavender, "15-menu-bandeja")
+        // Same menu with a dark accent, which is what made the icons disappear.
+        shotTrayMenu(outputDir, state, Color(0xFF6E5F6E), "16-menu-bandeja-acento-oscuro")
+
         state.select(Screen.HOME)
         state.setBackgroundMode("ORIGINAL")
         state.player.preview(state.state.value.data.tracks.first { it.title == "Sincera Te" }, positionMs = 74_000)
         shotWindow(outputDir, "11-ventana-estrecha", state, width = 1120, height = 760)
         shotWindow(outputDir, "12-ventana-ancha", state, width = 1920, height = 1080)
         return 0
+    }
+
+    /** The tray menu: the same card the window opens on right click. */
+    private fun shotTrayMenu(dir: File, state: AppState, accent: Color, name: String) {
+        val track = state.state.value.data.tracks.firstOrNull { it.title == "Sincera Te" }
+        val view = track?.let {
+            TrackView(it.id, it.title, it.artist, it.album, it.durationMs, it.artwork)
+        }
+        state.player.preview(track ?: return, positionMs = 74_000)
+        val scene = ImageComposeScene(width = 300, height = 272, density = Density(1f)) {
+            CypherTheme(accent = accent) {
+                // The real window is transparent; the capture uses the desktop colour so the
+                // rounded corners and the border are visible.
+                Box(Modifier.fillMaxSize().background(Color(0xFF1A141A)).padding(8.dp)) {
+                    TrayMenuCard(
+                        track = view,
+                        playing = true,
+                        accent = accent,
+                        onPlayPause = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onShow = {},
+                        onSettings = {},
+                        onExit = {}
+                    )
+                }
+            }
+        }
+        try {
+            repeat(4) {
+                scene.render()
+                Thread.sleep(150)
+            }
+            val bytes = scene.render().encodeToData()?.bytes ?: return
+            val file = File(dir, "$name.png")
+            file.writeBytes(bytes)
+            println("captura: ${file.absolutePath}")
+        } finally {
+            scene.close()
+        }
     }
 
     private fun seeded(): AppState {

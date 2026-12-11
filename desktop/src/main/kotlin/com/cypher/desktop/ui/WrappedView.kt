@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cypher.desktop.app.AppState
 import com.cypher.desktop.app.UiState
+import com.cypher.desktop.core.WrappedAvailability
 import com.cypher.desktop.core.WrappedBuilder
 import com.cypher.desktop.core.WrappedSummary
 import java.time.LocalDate
@@ -46,10 +47,22 @@ import java.util.Locale
 
 @Composable
 fun WrappedView(ui: UiState, accent: Color, state: AppState) {
-    val years = remember(ui.data.stats) {
-        WrappedBuilder.availableYears(ui.data.stats).ifEmpty { listOf(LocalDate.now().year) }
+    val activeWindowYear = WrappedAvailability.activeYear()
+    if (activeWindowYear == null) {
+        EmptyState(
+            Icons.Rounded.AutoAwesome,
+            "Cypher Wrapped aún no está disponible",
+            "Tu resumen del año se activa del primer miércoles de diciembre al primer miércoles de enero.",
+            accent
+        )
+        return
     }
-    var year by remember { mutableIntStateOf(years.first()) }
+    val years = remember(ui.data.stats, activeWindowYear) {
+        WrappedBuilder.availableYears(ui.data.stats).ifEmpty { listOf(activeWindowYear) }
+    }
+    var year by remember(activeWindowYear) {
+        mutableIntStateOf(if (activeWindowYear in years) activeWindowYear else years.first())
+    }
     val summary = remember(year, ui.data.stats) { WrappedBuilder.build(ui.data, year) }
 
     if (!summary.hasData) {

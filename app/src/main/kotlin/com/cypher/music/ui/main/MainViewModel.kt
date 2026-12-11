@@ -538,6 +538,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         userProfileStore.updateDisplayName(name)
     }
 
+    fun updateProfile(name: String, avatarUri: android.net.Uri?, clearAvatar: Boolean) {
+        userProfileStore.updateDisplayName(name)
+        when {
+            clearAvatar -> viewModelScope.launch(Dispatchers.IO) { userProfileStore.clearAvatar() }
+            avatarUri != null -> viewModelScope.launch(Dispatchers.IO) { userProfileStore.saveAvatarFromUri(avatarUri) }
+        }
+    }
+
+    fun updateAvatar(avatarUri: android.net.Uri?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            userProfileStore.saveAvatarFromUri(avatarUri)
+        }
+    }
+
     fun setSettingsOpen(open: Boolean) {
         _isSettingsOpen.value = open
     }
@@ -726,7 +740,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
         if (connectManager.isRemoteActive.value) {
-            connectManager.setRemoteActive(false)
+            // El mando está en el PC: la canción sale por el PC, no por el teléfono, y el
+            // modo remoto sigue activo. Antes esto se apagaba y sonaba aquí.
+            if (connectManager.isConnected.value) {
+                val start = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                connectManager.playListOnPc(queue.ifEmpty { listOf(track) }, start)
+            }
+            playlistRepository.recordRecentlyPlayed(
+                RecentlyPlayedItem(
+                    id = "track_${track.id}",
+                    type = RecentlyPlayedType.TRACK,
+                    title = track.title,
+                    subtitle = track.artist,
+                    artworkUrl = track.artworkUrl,
+                    streamUrl = track.streamUrl,
+                    sourceType = track.sourceType
+                )
+            )
+            return
         }
         playerManager.playTrack(track, queue)
         playlistRepository.recordRecentlyPlayed(
@@ -821,11 +852,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleShuffle() {
-        playerManager.toggleShuffle()
+        if (connectManager.isRemoteActive.value) connectManager.toggleRemoteShuffle()
+        else playerManager.toggleShuffle()
     }
 
     fun toggleRepeat() {
-        playerManager.toggleRepeat()
+        if (connectManager.isRemoteActive.value) connectManager.cycleRemoteRepeat()
+        else playerManager.toggleRepeat()
     }
 
     fun enqueueNext(track: Track): Boolean = playerManager.enqueueNext(track)
@@ -833,18 +866,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addToQueue(track: Track): Boolean = playerManager.addToQueue(track)
 
     fun removeFromQueue(index: Int) {
-        playerManager.removeFromQueue(index)
+        if (connectManager.isRemoteActive.value && connectManager.isConnected.value) {
+            connectManager.removeQueueItem(index)
+        } else {
+            playerManager.removeFromQueue(index)
+        }
     }
 
     fun jumpToQueueIndex(index: Int) {
-        playerManager.jumpToQueueIndex(index)
+        if (connectManager.isRemoteActive.value && connectManager.isConnected.value) {
+            connectManager.playQueueIndex(index)
+        } else {
+            playerManager.jumpToQueueIndex(index)
+        }
     }
 
     fun moveQueueItem(from: Int, to: Int) {
-        playerManager.moveQueueItem(from, to)
+        if (connectManager.isRemoteActive.value && connectManager.isConnected.value) {
+            connectManager.moveRemoteQueueItem(from, to)
+        } else {
+            playerManager.moveQueueItem(from, to)
+        }
     }
 
-    fun clearQueue() = playerManager.clearQueue()
+    fun clearQueue() {
+        if (connectManager.isRemoteActive.value && connectManager.isConnected.value) connectManager.clearRemoteQueue()
+        else playerManager.clearQueue()
+    }
 
     fun retryDownload(track: Track) = MediaCacheManager.retryDownload(getApplication(), track)
 

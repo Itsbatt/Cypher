@@ -674,6 +674,10 @@ fun MainScreen(
                 onUpdatePrefs = { viewModel.updateThemePreferences(it) },
                 onResetDefaults = { viewModel.resetThemePreferences() },
                 onUpdateUsername = { viewModel.updateUsername(it) },
+                onUpdateProfile = { name, avatarUri, clearAvatar ->
+                    viewModel.updateProfile(name, avatarUri, clearAvatar)
+                },
+                onUpdateAvatar = { viewModel.updateAvatar(it) },
                 onOpenYouTubeLogin = { viewModel.openYouTubeLoginDialog() },
                 onSyncYouTube = { viewModel.syncYouTubeMusic() },
                 onUnlinkYouTube = { viewModel.unlinkYouTubeAccount() },
@@ -886,13 +890,16 @@ fun MainScreen(
             )
         }
 
-        // First-launch onboarding: asks for the local name once, then never again.
+        // First-launch onboarding: asks for the local name (and optional photo) once, then never again.
         if (currentUser?.displayName.isNullOrBlank()) {
             UsernameDialog(
                 currentName = "",
+                currentAvatarUri = currentUser?.avatarUri,
                 themeColors = themeColors,
                 isOnboarding = true,
-                onConfirm = { viewModel.updateUsername(it) },
+                onConfirm = { name, avatarUri, clearAvatar ->
+                    viewModel.updateProfile(name, avatarUri, clearAvatar)
+                },
                 onDismiss = {}
             )
         }

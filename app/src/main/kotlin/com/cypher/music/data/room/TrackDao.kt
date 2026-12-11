@@ -43,4 +43,14 @@ interface TrackDao {
 
     @Query("SELECT * FROM tracks WHERE title LIKE '%' || :query || '%' OR artist LIKE '%' || :query || '%' OR album LIKE '%' || :query || '%'")
     fun searchTracks(query: String): List<TrackEntity>
+
+    /** Solo el id y los nombres: sirve para emparejar las escuchas de otro equipo. */
+    @Query("SELECT id, title, artist FROM tracks")
+    fun getIdAndNames(): List<TrackNameTuple>
 }
+
+data class TrackNameTuple(
+    val id: String,
+    val title: String,
+    val artist: String
+)

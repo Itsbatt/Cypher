@@ -10,8 +10,8 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
- * Schedules the annual Cypher Wrapped notification on 31 December at 20:00 in
- * the device time zone.
+ * Schedules the annual Cypher Wrapped notification on the first Wednesday of
+ * December at 10:00 in the device time zone (matching when Wrapped goes live).
  *
  * The trigger time is a pure function so it can be unit tested with a fixed clock.
  * The alarm is deliberately inexact (but idle-safe): a yearly notification does
@@ -21,7 +21,7 @@ import java.time.ZonedDateTime
 object WrappedScheduler {
     /** Recap year used by legacy deep links that do not carry an explicit year. */
     const val YEAR = 2026
-    const val EVENT_HOUR = 20
+    const val EVENT_HOUR = 10
     const val ACTION_OPEN_WRAPPED = "com.cypher.music.action.OPEN_WRAPPED"
     const val ACTION_WRAPPED_ALARM = "com.cypher.music.action.WRAPPED_ALARM"
     const val EXTRA_YEAR = "wrapped_year"
@@ -37,7 +37,7 @@ object WrappedScheduler {
     }
 
     fun eventTime(year: Int, zone: ZoneId = ZoneId.systemDefault()): ZonedDateTime =
-        ZonedDateTime.of(year, 12, 31, EVENT_HOUR, 0, 0, 0, zone)
+        WrappedAvailability.startsOn(year).atTime(EVENT_HOUR, 0).atZone(zone)
 
     /** Pure planning function: no Android APIs, deterministic for tests. */
     fun plan(now: ZonedDateTime, recapYear: Int): AlarmPlan {
@@ -46,7 +46,7 @@ object WrappedScheduler {
         return AlarmPlan(trigger)
     }
 
-    /** 31 December of the current year; January already points at the new year. */
+    /** First Wednesday of December of the current year; January already points at the new year. */
     fun nextEventYear(today: LocalDate): Int = today.year
 
     fun schedule(context: Context) {

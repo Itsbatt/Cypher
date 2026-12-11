@@ -52,14 +52,17 @@ jobs:
       - name: Unit tests
         run: ./gradlew :desktop:test --no-daemon --console=plain
 
+      # Las tareas de empaquetado descomprimen CEF con utilidades del propio guion de Gradle,
+      # que la cache de configuracion no puede guardar: con ella activa el build falla al
+      # terminar. Se desactiva solo en estos pasos; las pruebas siguen usando la cache.
       - name: Build app image (portable)
-        run: ./gradlew :desktop:createDistributable --no-daemon --console=plain
+        run: ./gradlew :desktop:createDistributable --no-daemon --no-configuration-cache --console=plain
 
       - name: Build MSI installer
-        run: ./gradlew :desktop:packageMsi --no-daemon --console=plain
+        run: ./gradlew :desktop:packageMsi --no-daemon --no-configuration-cache --console=plain
 
       - name: Zip portable build
-        run: ./gradlew :desktop:packagePortable --no-daemon --console=plain
+        run: ./gradlew :desktop:packagePortable --no-daemon --no-configuration-cache --console=plain
 
       - name: Upload portable
         uses: actions/upload-artifact@v4

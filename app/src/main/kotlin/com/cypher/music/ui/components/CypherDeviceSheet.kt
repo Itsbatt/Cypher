@@ -58,6 +58,7 @@ import com.cypher.music.ui.theme.CypherLavender
 @Composable
 fun CypherDeviceSheet(
     onDismiss: () -> Unit,
+    onOpenRemoteControls: () -> Unit = {},
     accentColor: Color = Color(0xFFFA243C)
 ) {
     val context = LocalContext.current
@@ -278,6 +279,27 @@ fun CypherDeviceSheet(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Mando completo: cola, listas y progreso del PC en una sola hoja.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CypherLavender.copy(alpha = 0.16f))
+                        .border(1.dp, CypherLavender.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
+                        .clickable { onOpenRemoteControls() }
+                        .padding(vertical = 11.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Abrir controles del PC",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
 
                 Spacer(Modifier.height(8.dp))

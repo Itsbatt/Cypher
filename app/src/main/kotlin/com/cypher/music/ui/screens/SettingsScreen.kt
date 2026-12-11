@@ -421,7 +421,7 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -443,16 +443,20 @@ fun SettingsScreen(
                         Text(
                             text = "Cambiar nombre",
                             color = themeColors.accent,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
                     Text(
                         text = if (user?.avatarUri.isNullOrBlank()) "Añadir foto" else "Cambiar foto",
                         color = themeColors.accent,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
@@ -471,6 +475,8 @@ fun SettingsScreen(
                             text = "Quitar",
                             color = themeColors.textSecondary,
                             fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {

@@ -98,6 +98,9 @@ fun CypherRemoteSheet(
 
     var ipInput by remember(savedPcIp) { mutableStateOf(savedPcIp ?: "192.168.1.") }
     var isConnectingManual by remember { mutableStateOf(false) }
+    // Mientras el dedo arrastra la barra se enseña esa posición; al soltar se pide al PC.
+    val progress by connectManager.remoteProgress.collectAsState()
+    var dragProgress by remember { mutableStateOf<Float?>(null) }
 
     val trackTitle = remoteState.currentTrack?.title ?: "Sin reproducción"
     val trackArtist = remoteState.currentTrack?.artist?.takeIf { it.isNotBlank() } ?: "Cypher PC"
@@ -133,7 +136,11 @@ fun CypherRemoteSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (!isConnected) {
+            // Con un PC ya conocido se mantiene el mando en pantalla aunque una petición
+            // tarde: antes la hoja volvía al formulario de conexión y parecía que la
+            // conexión se había caído del todo.
+            val showRemotePanel = isConnected || savedPcIp != null
+            if (!showRemotePanel) {
                 Text(
                     "Introduce la dirección IP de tu ordenador (la que muestra Cypher PC en Ajustes o en el código QR):",
                     color = Color.White.copy(alpha = 0.7f),
@@ -220,6 +227,15 @@ fun CypherRemoteSheet(
                     )
                 }
             } else {
+                if (!isConnected) {
+                    Text(
+                        "Sin respuesta del PC. Reintentando…",
+                        color = Color(0xFFE0B05A),
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+                }
                 // Connected Remote Control Panel
                 Box(
                     modifier = Modifier
@@ -246,7 +262,25 @@ fun CypherRemoteSheet(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(trackArtist, color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Barra de progreso del PC: se puede buscar una posición desde el mando.
+                Slider(
+                    value = dragProgress ?: progress,
+                    onValueChange = { dragProgress = it },
+                    onValueChangeFinished = {
+                        dragProgress?.let { connectManager.seek(it) }
+                        dragProgress = null
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = accentColor,
+                        activeTrackColor = accentColor,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // Playback Buttons
                 Row(

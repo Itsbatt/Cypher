@@ -217,7 +217,13 @@ fun CypherContextMenu(
                         if (onStartRadio != null) {
                             onStartRadio(track)
                         } else {
-                            com.cypher.music.playback.MusicPlayerManager.activeInstance?.startRadio(track)
+                            // Con el mando activo la radio suena en el PC, como todo lo demás.
+                            val connect = com.cypher.music.playback.CypherConnectManager.getInstance(context)
+                            if (connect.isRemoteActive.value) {
+                                connect.startRadioOnPc(track)
+                            } else {
+                                com.cypher.music.playback.MusicPlayerManager.activeInstance?.startRadio(track)
+                            }
                         }
                     }
                 )

@@ -17,6 +17,10 @@ kotlin {
     }
 
     jvm()
+    // La misma versión que :app y :desktop. Sin esto, el target JVM de :shared usa el JDK
+    // del daemon de Gradle (más nuevo) y el PC falla al cargar estas clases con
+    // UnsupportedClassVersionError: letras y estadísticas dejaban de funcionar.
+    jvmToolchain(17)
 
     sourceSets {
         commonMain.dependencies {

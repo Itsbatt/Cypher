@@ -181,20 +181,30 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Con el modo remoto activo, los botones del sistema (notificación, auriculares,
+        // coche) hablan con el PC. Antes movían el reproductor del teléfono: pulsar
+        // «siguiente» hacía sonar aquí una canción que debía salir por el ordenador.
+        val connect = com.cypher.music.playback.CypherConnectManager.getInstance(this)
+        val remote = connect.isRemoteActive.value && connect.isConnected.value
+        val local = MusicPlayerManager.activeInstance
         when (intent?.action) {
-            ACTION_TOGGLE -> MusicPlayerManager.activeInstance?.togglePlayPause()
+            ACTION_TOGGLE -> if (remote) connect.togglePlayPause() else local?.togglePlayPause()
             ACTION_PLAY -> {
-                if (MusicPlayerManager.activeInstance?.state?.value?.isPlaying == false) {
-                    MusicPlayerManager.activeInstance?.togglePlayPause()
+                if (remote) {
+                    connect.playIfPaused()
+                } else if (local?.state?.value?.isPlaying == false) {
+                    local.togglePlayPause()
                 }
             }
             ACTION_PAUSE -> {
-                if (MusicPlayerManager.activeInstance?.state?.value?.isPlaying == true) {
-                    MusicPlayerManager.activeInstance?.togglePlayPause()
+                if (remote) {
+                    connect.pauseIfPlaying()
+                } else if (local?.state?.value?.isPlaying == true) {
+                    local.togglePlayPause()
                 }
             }
-            ACTION_NEXT -> MusicPlayerManager.activeInstance?.playNext()
-            ACTION_PREV -> MusicPlayerManager.activeInstance?.playPrevious()
+            ACTION_NEXT -> if (remote) connect.playNext() else local?.playNext()
+            ACTION_PREV -> if (remote) connect.playPrevious() else local?.playPrevious()
         }
 
         // Attach MediaSession to MediaSessionService

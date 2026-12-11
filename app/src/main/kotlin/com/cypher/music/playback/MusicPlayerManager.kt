@@ -40,6 +40,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -298,6 +299,30 @@ class MusicPlayerManager(private val context: Context) {
             val track = _state.value.currentTrack ?: return false
             return track.sourceType == AudioSourceType.LOCAL || isPlayingOffline || streamingViaExo
         }
+
+    /** Sesión multimedia apuntando al PC mientras el mando está activo. */
+    private val remoteMediaPlayer: RemoteMediaPlayer by lazy {
+        RemoteMediaPlayer(scope, CypherConnectManager.getInstance(context))
+    }
+    private var sessionOnRemotePlayer = false
+
+    private fun switchSessionToRemote(useRemote: Boolean) {
+        if (useRemote == sessionOnRemotePlayer) {
+            if (useRemote) ensurePlaybackService()
+            return
+        }
+        runCatching {
+            mediaLibrarySession.setPlayer(if (useRemote) remoteMediaPlayer else forwardingPlayer)
+            sessionOnRemotePlayer = useRemote
+            Log.i(
+                "MusicPlayerManager",
+                if (useRemote) "Sesión multimedia apuntando al PC" else "Sesión multimedia apuntando al teléfono"
+            )
+        }.onFailure {
+            Log.w("MusicPlayerManager", "No se pudo cambiar el reproductor de la sesión: ${it.message}")
+        }
+        if (useRemote && sessionOnRemotePlayer) ensurePlaybackService()
+    }
 
     // 3. Android System MediaSession Player Forwarder
     private val forwardingPlayer = object : ForwardingPlayer(exoPlayer) {
@@ -984,6 +1009,18 @@ class MusicPlayerManager(private val context: Context) {
             .build()
         activeMediaSession = mediaLibrarySession
         activeMediaLibrarySession = mediaLibrarySession
+
+        // Con el mando activo la sesión del teléfono debe enseñar lo que suena en el PC:
+        // así la notificación, la pantalla de bloqueo y los botones de los auriculares
+        // tienen la canción correcta y sus botones se convierten en órdenes para el PC.
+        scope.launch(Dispatchers.Main) {
+            kotlinx.coroutines.flow.combine(
+                CypherConnectManager.getInstance(context).isRemoteActive,
+                CypherConnectManager.getInstance(context).isConnected
+            ) { remote, connected -> remote && connected }
+                .distinctUntilChanged()
+                .collect { useRemote -> switchSessionToRemote(useRemote) }
+        }
 
         scope.launch(Dispatchers.Main) {
             try {

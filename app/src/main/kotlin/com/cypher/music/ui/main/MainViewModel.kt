@@ -92,6 +92,12 @@ import java.time.ZoneId
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
+    private companion object {
+        /** Rango abierto: Ajustes enseña el total histórico, igual que el resumen anual. */
+        const val ALL_TIME_START = "0000-01-01"
+        const val ALL_TIME_END = "9999-12-31"
+    }
+
     private val youTubeRepository = YouTubeRepository()
     private val spotifyImporter = SpotifyImporter(youTubeRepository)
 
@@ -160,12 +166,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val connectManager = com.cypher.music.playback.CypherConnectManager.getInstance(application)
     val isRemoteActive: StateFlow<Boolean> = connectManager.isRemoteActive
 
+    // Con el mando activo se muestra siempre lo del PC, aunque no suene nada. Antes se
+    // seguía enseñando la última canción del teléfono mientras la barra de progreso ya
+    // venía del PC: la pantalla mezclaba dos reproductores.
     val playerState: StateFlow<PlayerState> = combine(
         playerManager.state,
         connectManager.isRemoteActive,
         connectManager.remotePlayerState
     ) { localState, isRemote, remoteState ->
-        if (isRemote && remoteState.currentTrack != null) remoteState else localState
+        if (isRemote) remoteState else localState
     }.stateIn(viewModelScope, SharingStarted.Eagerly, playerManager.state.value)
 
     val playbackProgress: StateFlow<Float> = combine(
@@ -410,11 +419,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshListeningStats() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val dao = playlistRepository.roomDb.playbackAnalyticsDao()
-                val totalMs = dao.getTotalListeningMs()
-                val totalPlays = dao.getTotalPlays()
-                val topArtists = dao.getTopArtists(10).map { it.toStat() }
-                val topTracks = dao.getTopTracks(10).map { it.toStat() }
+                // Ajustes y Wrapped deben enseñar las mismas horas y reproducciones. Antes
+                // Ajustes leía la tabla de analíticas (solo lo escuchado en el teléfono) y
+                // Wrapped el resumen diario (que ya incluye lo sincronizado del PC): los dos
+                // números no coincidían. Ahora los dos leen el mismo resumen diario.
+                val dao = playlistRepository.roomDb.playbackDailyDao()
+                val totalMs = dao.getTotalListeningMs(ALL_TIME_START, ALL_TIME_END)
+                val totalPlays = dao.getTotalPlays(ALL_TIME_START, ALL_TIME_END)
+                val topArtists = dao.getTopArtists(ALL_TIME_START, ALL_TIME_END, 10).map {
+                    com.cypher.music.data.TopArtistStat(
+                        artist = it.artist ?: "Desconocido",
+                        totalTimeMs = it.totalTimeMs,
+                        playCount = it.playCount
+                    )
+                }
+                val topTracks = dao.getTopTracks(ALL_TIME_START, ALL_TIME_END, 10).map {
+                    com.cypher.music.data.TopTrackStat(
+                        trackId = it.trackId ?: "",
+                        title = it.title ?: "",
+                        artist = it.artist ?: "",
+                        artworkUrl = it.artworkUrl,
+                        totalTimeMs = it.totalTimeMs,
+                        playCount = it.playCount
+                    )
+                }
                 _userListeningStats.value = UserListeningStats(totalMs, totalPlays, topArtists, topTracks)
             } catch (e: Exception) {
                 // Ignore
@@ -821,7 +849,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePlayPause() {
         if (connectManager.isRemoteActive.value) {
-            connectManager.togglePlayPause()
+            // Se pide el estado que falta, no un «alterna»: si la pantalla se quedó con
+            // un dato viejo, el botón de play podía pausar la música del PC.
+            if (connectManager.remotePlayerState.value.isPlaying) connectManager.pauseIfPlaying()
+            else connectManager.playIfPaused()
         } else {
             playerManager.togglePlayPause()
         }
@@ -861,9 +892,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         else playerManager.toggleRepeat()
     }
 
-    fun enqueueNext(track: Track): Boolean = playerManager.enqueueNext(track)
+    fun enqueueNext(track: Track): Boolean {
+        if (connectManager.isRemoteActive.value) {
+            // El mando está en el PC: la canción se encola allí, no en el teléfono.
+            if (connectManager.isConnected.value) connectManager.enqueueNextOnPc(track)
+            return true
+        }
+        return playerManager.enqueueNext(track)
+    }
 
-    fun addToQueue(track: Track): Boolean = playerManager.addToQueue(track)
+    fun addToQueue(track: Track): Boolean {
+        if (connectManager.isRemoteActive.value) {
+            if (connectManager.isConnected.value) connectManager.addToPcQueue(track)
+            return true
+        }
+        return playerManager.addToQueue(track)
+    }
 
     fun removeFromQueue(index: Int) {
         if (connectManager.isRemoteActive.value && connectManager.isConnected.value) {

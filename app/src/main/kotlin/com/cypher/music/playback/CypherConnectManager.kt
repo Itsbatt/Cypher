@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -49,6 +51,25 @@ class CypherConnectManager private constructor(private val context: Context) {
      */
     @Volatile
     private var wantConnected: Boolean = false
+
+    /**
+     * Todas las órdenes pasan por esta cola, una detrás de otra.
+     *
+     * Antes cada toque abría su propia conexión: dos toques en «siguiente» podían llegar
+     * al PC en orden contrario, y arrastrar el volumen abría decenas de peticiones que
+     * dejaban al PC sin hilos para contestar al estado. Eso era lo que se veía como
+     * «se desconecta solo».
+     */
+    private val actionQueue = Channel<String>(Channel.UNLIMITED)
+    private var actionWorker: Job? = null
+
+    /** El volumen se manda cuando el dedo para, no en cada píxel del deslizador. */
+    private val volumeLock = Any()
+    private var pendingVolume: Float? = null
+    private var volumeJob: Job? = null
+
+    /** Solo una pregunta de estado a la vez: dos respuestas cruzadas mostraban datos viejos. */
+    private val statusLock = Mutex()
 
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
@@ -101,9 +122,12 @@ class CypherConnectManager private constructor(private val context: Context) {
     val remotePlaylists: StateFlow<List<RemotePlaylist>> = _remotePlaylists.asStateFlow()
 
     init {
+        startActionWorker()
         val lastIp = prefs.getString("last_pc_ip", null)
         if (!lastIp.isNullOrBlank() && lastIp.count { it == '.' } == 3) {
-            connect(lastIp, silent = true)
+            // Se recupera el mando solo si el usuario lo tenía activado al cerrar. Antes
+            // se activaba siempre: al abrir la app, la música empezaba en el PC sin pedirlo.
+            connect(lastIp, silent = true, activateRemote = prefs.getBoolean("remote_active", false))
         }
     }
 
@@ -176,6 +200,9 @@ class CypherConnectManager private constructor(private val context: Context) {
                     _isConnected.value = true
                     if (activateRemote) {
                         _isRemoteActive.value = true
+                        prefs.edit().putBoolean("remote_active", true).apply()
+                        // Si el teléfono estaba sonando, se calla: ahora el mando es el PC.
+                        runCatching { MusicPlayerManager.activeInstance?.pause() }
                     }
                     prefs.edit().putString("last_pc_ip", ip).putInt("last_pc_port", remotePort).apply()
                     startPolling(ip)
@@ -197,18 +224,37 @@ class CypherConnectManager private constructor(private val context: Context) {
         wantConnected = false
         pollJob?.cancel()
         _isRemoteActive.value = false
+        prefs.edit().putBoolean("remote_active", false).apply()
         _isConnected.value = false
+        // Sin IP no queda un PC «fantasma» al que seguir mandando órdenes.
+        _pcIp.value = null
         _remotePlayerState.value = PlayerState()
+        _remotePositionMs.value = 0L
+        _remoteProgress.value = 0f
         _remoteQueue.value = emptyList()
         _remoteQueueIndex.value = -1
         _remotePlaylists.value = emptyList()
+        _remoteShuffle.value = false
+        _remoteRepeat.value = "OFF"
+        synchronized(volumeLock) {
+            pendingVolume = null
+            volumeJob?.cancel()
+            volumeJob = null
+        }
     }
 
     fun setRemoteActive(active: Boolean) {
+        val wasActive = _isRemoteActive.value
         _isRemoteActive.value = active
-        // El sonido sale por el PC: lo que sonara en el teléfono se calla, si no se oyen
-        // dos canciones a la vez.
-        if (active) runCatching { MusicPlayerManager.activeInstance?.pause() }
+        prefs.edit().putBoolean("remote_active", active).apply()
+        if (active) {
+            // El sonido sale por el PC: lo que sonara en el teléfono se calla, si no se
+            // oyen dos canciones a la vez.
+            runCatching { MusicPlayerManager.activeInstance?.pause() }
+        } else if (wasActive && _remotePlayerState.value.isPlaying) {
+            // Al volver al teléfono el PC no debe seguir sonando: se oirían las dos.
+            sendAction("pause")
+        }
         if (pollJob?.isActive != true) {
             // Si ya había un PC, se retoma la conexión sola; si no, no hay nada que hacer.
             _pcIp.value?.let { ip ->
@@ -218,32 +264,48 @@ class CypherConnectManager private constructor(private val context: Context) {
         }
     }
 
+    /** Las órdenes se encolan: llegan al PC en el orden en que se tocaron. */
     fun sendAction(action: String, value: String? = null, extra: Map<String, Any?> = emptyMap()) {
-        val ip = _pcIp.value ?: return
-        scope.launch {
-            runCatching {
-                val conn = URL("http://$ip:$remotePort/api/action").openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.connectTimeout = 3000
-                conn.readTimeout = 4000
-                // Sin reutilizar la conexión: un socket viejo del pool daba fallos sueltos.
-                conn.setRequestProperty("Connection", "close")
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json")
-                val json = JSONObject().apply {
-                    put("action", action)
-                    if (value != null) put("value", value)
-                    for ((k, v) in extra) {
-                        if (v != null) put(k, v)
-                    }
-                }
-                conn.outputStream.use { it.write(json.toString().toByteArray(Charsets.UTF_8)) }
-                val ok = conn.responseCode == 200
-                conn.disconnect()
-                if (!ok) android.util.Log.w("CypherConnect", "El PC rechazó la acción $action")
+        if (_pcIp.value == null) return
+        val payload = JSONObject().apply {
+            put("action", action)
+            if (value != null) put("value", value)
+            for ((k, v) in extra) {
+                if (v != null) put(k, v)
             }
-            delay(200)
-            pollStatusOnce(ip)
+        }.toString()
+        actionQueue.trySend(payload)
+    }
+
+    private fun startActionWorker() {
+        if (actionWorker?.isActive == true) return
+        actionWorker = scope.launch {
+            for (payload in actionQueue) {
+                val ip = _pcIp.value ?: continue
+                val name = runCatching { JSONObject(payload).optString("action") }.getOrDefault("")
+                runCatching { postAction(ip, payload, name) }
+                // Una respiración entre órdenes: el PC reacciona en orden y no se satura.
+                delay(120)
+                pollStatusOnce(ip)
+            }
+        }
+    }
+
+    private fun postAction(ip: String, payload: String, name: String) {
+        val conn = URL("http://$ip:$remotePort/api/action").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 3000
+            conn.readTimeout = 5000
+            // Sin reutilizar la conexión: un socket viejo del pool daba fallos sueltos.
+            conn.setRequestProperty("Connection", "close")
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val ok = conn.responseCode == 200
+            if (!ok) android.util.Log.w("CypherConnect", "El PC rechazó la acción $name")
+        } finally {
+            conn.disconnect()
         }
     }
 
@@ -252,6 +314,51 @@ class CypherConnectManager private constructor(private val context: Context) {
     fun removeQueueItem(index: Int) = sendAction("queue_remove", index.toString())
     fun clearRemoteQueue() = sendAction("queue_clear")
     fun addToRemoteQueue(trackId: String) = sendAction("queue_add", trackId)
+
+    /** Añade al final de la cola del PC una canción tocada en el teléfono. */
+    fun addToPcQueue(track: Track) = queueOnPc(track, next = false)
+
+    /** La pone justo después de la que suena en el PC. */
+    fun enqueueNextOnPc(track: Track) = queueOnPc(track, next = true)
+
+    private fun queueOnPc(track: Track, next: Boolean) {
+        val videoId = ConnectPayload.videoIdFor(track)
+        val query = ConnectPayload.queryFor(track)
+        if (videoId.isBlank() && query.isBlank()) return
+        sendAction(
+            "queue_add_track", null,
+            mapOf(
+                "videoId" to videoId.takeIf { it.isNotBlank() },
+                "query" to query.takeIf { it.isNotBlank() },
+                "title" to track.title,
+                "artist" to track.artist,
+                "durationMs" to track.durationMs,
+                "artwork" to track.displayArtworkUrl,
+                "next" to next.toString()
+            )
+        )
+    }
+
+    /** La radio de una canción se genera y suena en el PC, nunca en el teléfono. */
+    fun startRadioOnPc(track: Track) {
+        sendAction(
+            "radio", null,
+            mapOf(
+                "videoId" to ConnectPayload.videoIdFor(track).takeIf { it.isNotBlank() },
+                "title" to track.title,
+                "artist" to track.artist
+            )
+        )
+    }
+
+    /** Para los botones del sistema: no invierten el estado, piden el que falta. */
+    fun playIfPaused() {
+        if (!_remotePlayerState.value.isPlaying) sendAction("play")
+    }
+
+    fun pauseIfPlaying() {
+        if (_remotePlayerState.value.isPlaying) sendAction("pause")
+    }
     fun playPlaylistOnPc(playlistId: String) = sendAction("play_playlist", playlistId)
     fun toggleRemoteShuffle() = sendAction("shuffle")
     fun cycleRemoteRepeat() = sendAction("repeat")
@@ -284,8 +391,22 @@ class CypherConnectManager private constructor(private val context: Context) {
     fun playPrevious() = sendAction("previous")
     fun seek(fraction: Float) = sendAction("seek", fraction.toString())
     fun setVolume(volume: Float) {
-        _remoteVolume.value = volume
-        sendAction("volume", volume.toString())
+        val level = volume.coerceIn(0f, 1f)
+        _remoteVolume.value = level
+        // Se manda una sola orden con el último valor cuando el dedo se detiene.
+        synchronized(volumeLock) {
+            pendingVolume = level
+            volumeJob?.cancel()
+            volumeJob = scope.launch {
+                delay(140)
+                val latest = synchronized(volumeLock) {
+                    val value = pendingVolume
+                    pendingVolume = null
+                    value
+                }
+                if (latest != null) sendAction("volume", latest.toString())
+            }
+        }
     }
 
     /**
@@ -309,8 +430,8 @@ class CypherConnectManager private constructor(private val context: Context) {
         val posMs = localState.currentPositionMs
         val durMs = localState.durationMs.coerceAtLeast(track.durationMs)
         scope.launch {
-            val resolvedVid = if (track.sourceType == AudioSourceType.YOUTUBE) {
-                extractCleanVideoId(track.streamUrl.ifBlank { track.id })
+            val resolvedVid = if (ConnectPayload.videoIdFor(track).isNotBlank()) {
+                ConnectPayload.videoIdFor(track)
             } else {
                 runCatching {
                     youTubeRepository.searchTracks("${track.artist} ${track.title}")
@@ -326,27 +447,37 @@ class CypherConnectManager private constructor(private val context: Context) {
                 return@launch
             }
 
-            val ok = runCatching {
-                val conn = URL("http://$ip:$remotePort/api/action").openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.connectTimeout = 2500
-                conn.readTimeout = 2500
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json")
-                val payload = JSONObject().apply {
-                    put("action", "play_track")
-                    put("value", resolvedVid)
-                    put("videoId", resolvedVid)
-                    put("title", track.title)
-                    put("artist", track.artist)
-                    put("album", track.album)
-                    put("durationMs", durMs)
-                    if (!track.displayArtworkUrl.isNullOrBlank()) put("artwork", track.displayArtworkUrl)
-                    put("positionMs", posMs)
-                }
-                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                conn.responseCode == 200
-            }.getOrDefault(false)
+            // El PC puede tardar en resolver el audio: un solo intento con 2,5 s se
+            // quedaba corto y el botón parecía no hacer nada. Se reintenta y se registra.
+            var ok = false
+            for (attempt in 1..3) {
+                ok = runCatching {
+                    val conn = URL("http://$ip:$remotePort/api/action").openConnection() as HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = 3000
+                    conn.readTimeout = 4000
+                    conn.setRequestProperty("Connection", "close")
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    val payload = JSONObject().apply {
+                        put("action", "play_track")
+                        put("value", resolvedVid)
+                        put("videoId", resolvedVid)
+                        put("title", track.title)
+                        put("artist", track.artist)
+                        put("album", track.album)
+                        put("durationMs", durMs)
+                        if (!track.displayArtworkUrl.isNullOrBlank()) put("artwork", track.displayArtworkUrl)
+                        put("positionMs", posMs)
+                    }
+                    conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                    conn.responseCode == 200
+                }.getOrDefault(false)
+                if (ok) break
+                android.util.Log.w("CypherConnect", "El PC no aceptó la transferencia (intento $attempt)")
+                delay(500)
+            }
+            if (ok) android.util.Log.i("CypherConnect", "Transferencia al PC aceptada: ${track.title}")
 
             withContext(Dispatchers.Main) {
                 if (ok) {
@@ -380,16 +511,27 @@ class CypherConnectManager private constructor(private val context: Context) {
             val directVid = remoteTrack.streamUrl.takeIf { it.isNotBlank() && !it.startsWith("remote:") }
                 ?.removePrefix("yt_")?.removePrefix("yt:")?.trim()
 
-            val playableTrack = if (!directVid.isNullOrBlank()) {
+            // Un id de vídeo no es una URL reproducible: el teléfono intentaba abrir el
+            // vídeo tal cual y YouTube contestaba 403. Se pide una URL de audio nueva.
+            val videoId = if (!directVid.isNullOrBlank()) extractCleanVideoId(directVid) else ""
+            val freshStream = if (videoId.isNotBlank()) {
+                runCatching { youTubeRepository.getStreamUrl(videoId) }.getOrNull()
+            } else null
+
+            val playableTrack = if (videoId.isNotBlank() && !freshStream.isNullOrBlank()) {
                 remoteTrack.copy(
-                    id = "yt_$directVid",
-                    streamUrl = directVid,
+                    id = "yt_$videoId",
+                    streamUrl = freshStream,
+                    durationMs = remoteDur.coerceAtLeast(remoteTrack.durationMs),
                     sourceType = AudioSourceType.YOUTUBE
                 )
             } else {
                 runCatching {
                     youTubeRepository.searchTracks("${remoteTrack.title} ${remoteTrack.artist}").firstOrNull()
                 }.getOrNull()
+            }
+            if (playableTrack == null) {
+                android.util.Log.w("CypherConnect", "No se pudo preparar «${remoteTrack.title}» para el teléfono")
             }
 
             if (playableTrack == null) {
@@ -573,10 +715,7 @@ class CypherConnectManager private constructor(private val context: Context) {
 
     // ---- mandar al PC lo que el usuario toca en el teléfono
 
-    private fun videoIdFor(track: Track): String =
-        if (track.sourceType == AudioSourceType.YOUTUBE) {
-            extractCleanVideoId(track.streamUrl.ifBlank { track.id })
-        } else ""
+    private fun videoIdFor(track: Track): String = ConnectPayload.videoIdFor(track)
 
     /** Pone en el PC la canción tocada en el móvil, en lugar de sonar aquí. */
     fun playOnPc(track: Track) {
@@ -603,21 +742,22 @@ class CypherConnectManager private constructor(private val context: Context) {
     fun playListOnPc(tracks: List<Track>, startIndex: Int = 0, name: String? = null) {
         if (tracks.isEmpty()) return
         val items = org.json.JSONArray()
+        // Todas las canciones ocupan su sitio: las de YouTube con su vídeo y los archivos
+        // locales con el texto que el PC buscará. Antes se descartaban las locales y el
+        // PC arrancaba otra canción de la pedida.
         tracks.forEach { track ->
             val videoId = videoIdFor(track)
-            if (videoId.isBlank()) return@forEach
+            val query = ConnectPayload.queryFor(track)
+            if (videoId.isBlank() && query.isBlank()) return@forEach
             items.put(JSONObject().apply {
-                put("videoId", videoId)
+                if (videoId.isNotBlank()) put("videoId", videoId) else put("query", query)
                 put("title", track.title)
                 put("artist", track.artist)
                 put("durationMs", track.durationMs)
                 track.displayArtworkUrl?.takeIf { it.isNotBlank() }?.let { put("artwork", it) }
             })
         }
-        if (items.length() == 0) {
-            playOnPc(tracks[startIndex.coerceIn(0, tracks.lastIndex)])
-            return
-        }
+        if (items.length() == 0) return
         sendAction(
             "play_tracks", null,
             mapOf(
@@ -645,21 +785,6 @@ class CypherConnectManager private constructor(private val context: Context) {
         val positionMs = handoffJson.optLong("positionMs", 0L)
 
         scope.launch {
-            runCatching {
-                val conn = URL("http://$ip:$remotePort/api/action").openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.connectTimeout = 1500
-                conn.readTimeout = 1500
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json")
-                val ack = JSONObject().apply {
-                    put("action", "ack_handoff")
-                    put("value", handoffId.toString())
-                }
-                conn.outputStream.use { it.write(ack.toString().toByteArray(Charsets.UTF_8)) }
-                conn.responseCode
-            }
-
             val manager = MusicPlayerManager.activeInstance ?: return@launch
             val cleanVid = videoId?.let { extractCleanVideoId(it) }?.takeIf { it.isNotBlank() }
             val playableTrack = if (cleanVid != null) {
@@ -679,6 +804,26 @@ class CypherConnectManager private constructor(private val context: Context) {
                 }.getOrNull()
             } ?: return@launch
 
+            // Se confirma al PC solo cuando la canción ya se puede reproducir aquí. Antes
+            // se confirmaba primero: si fallaba la búsqueda, el PC daba el envío por hecho
+            // y la canción se perdía.
+            runCatching {
+                val conn = URL("http://$ip:$remotePort/api/action").openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 1500
+                conn.readTimeout = 2000
+                conn.setRequestProperty("Connection", "close")
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                val ack = JSONObject().apply {
+                    put("action", "ack_handoff")
+                    put("value", handoffId.toString())
+                }
+                conn.outputStream.use { it.write(ack.toString().toByteArray(Charsets.UTF_8)) }
+                conn.responseCode
+                conn.disconnect()
+            }
+
             withContext(Dispatchers.Main) {
                 setRemoteActive(false)
                 // La canción ya se ve en el reproductor; un aviso encima sobraba.
@@ -687,81 +832,44 @@ class CypherConnectManager private constructor(private val context: Context) {
         }
     }
 
-    private suspend fun pollStatusOnce(ip: String): Boolean {
-        return withContext(Dispatchers.IO) {
+    private suspend fun pollStatusOnce(ip: String): Boolean = withContext(Dispatchers.IO) {
+        // Si ya hay una pregunta en vuelo se espera a esa: antes el bucle y cada orden
+        // abrían su propia conexión y las respuestas se pisaban.
+        if (!statusLock.tryLock()) return@withContext true
+        try {
             runCatching {
                 val conn = URL("http://$ip:$remotePort/api/status").openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.connectTimeout = 3000
-                conn.readTimeout = 3000
+                // Más margen que el sondeo: el PC puede tardar en contestar mientras
+                // prepara el audio. Una respuesta lenta no es una desconexión.
+                conn.readTimeout = 5000
                 conn.setRequestProperty("Connection", "close")
                 if (conn.responseCode == 200) {
                     val text = conn.inputStream.bufferedReader().use { it.readText() }
                     val json = JSONObject(text)
-                    val title = json.optString("title", "Sin reproducción")
-                    val artist = json.optString("artist", "Cypher PC")
-                    val album = json.optString("album", "Cypher")
-                    val artwork = json.optString("artwork").takeIf { it.isNotBlank() }
-                    val videoId = json.optString("videoId").takeIf { it.isNotBlank() }
-                    val playing = json.optBoolean("playing", false)
-                    val pos = json.optLong("positionMs", 0L)
-                    val dur = json.optLong("durationMs", 0L)
-                    val vol = json.optDouble("volume", 0.8).toFloat()
-
-                    val track = if (title.isNotBlank() && title != "Sin reproducción") {
-                        Track(
-                            id = if (videoId != null) "yt_$videoId" else "remote:$title:$artist",
-                            title = title,
-                            artist = artist,
-                            album = album,
-                            durationMs = dur,
-                            artworkUrl = artwork,
-                            streamUrl = videoId ?: "",
-                            sourceType = AudioSourceType.YOUTUBE
-                        )
-                    } else null
-
-                    val newState = PlayerState(
-                        currentTrack = track,
-                        isPlaying = playing,
-                        currentPositionMs = pos,
-                        durationMs = dur
-                    )
-                    val prog = if (dur > 0) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
-
-                    val queueArray = json.optJSONArray("queue")
-                    val queue = ArrayList<RemoteQueueItem>(queueArray?.length() ?: 0)
-                    if (queueArray != null) {
-                        for (index in 0 until queueArray.length()) {
-                            val item = queueArray.optJSONObject(index) ?: continue
-                            queue.add(
-                                RemoteQueueItem(
-                                    id = item.optString("id"),
-                                    title = item.optString("title", "Pista desconocida"),
-                                    artist = item.optString("artist"),
-                                    artwork = item.optString("artwork").takeIf { it.isNotBlank() },
-                                    durationMs = item.optLong("durationMs", 0L)
-                                )
-                            )
-                        }
+                    // El estado remoto lleva la cola y las opciones del PC: sin ellas la
+                    // pantalla abría la cola del teléfono y enseñaba su aleatorio.
+                    val parsed = RemoteStatusParser.parse(json)
+                    val queue = parsed.state.queue.map {
+                        RemoteQueueItem(it.id, it.title, it.artist, it.artworkUrl, it.durationMs)
                     }
-                    val queueIndex = json.optInt("queueIndex", -1)
-                    val shuffle = json.optBoolean("shuffle", false)
-                    val repeat = json.optString("repeat", "OFF")
 
                     json.optJSONObject("handoff")?.let { handoffObj ->
                         handleIncomingPcHandoff(ip, handoffObj)
                     }
 
                     withContext(Dispatchers.Main) {
-                        _remotePlayerState.value = newState
-                        _remoteProgress.value = prog
-                        _remotePositionMs.value = pos
-                        _remoteVolume.value = vol
+                        _remotePlayerState.value = parsed.state
+                        _remoteProgress.value = parsed.state.progress
+                        _remotePositionMs.value = parsed.state.currentPositionMs
+                        // Mientras el dedo mueve el volumen no se pisa con el valor
+                        // viejo del PC: el deslizador volvía solo a la posición anterior.
+                        if (pendingVolume == null) _remoteVolume.value = parsed.volume
                         _remoteQueue.value = queue
-                        _remoteQueueIndex.value = queueIndex
-                        _remoteShuffle.value = shuffle
-                        _remoteRepeat.value = repeat
+                        _remoteQueueIndex.value = parsed.state.queueIndex
+                        _remoteShuffle.value = parsed.state.isShuffle
+                        _remoteRepeat.value = parsed.repeat
                     }
                     conn.disconnect()
                     true
@@ -770,6 +878,8 @@ class CypherConnectManager private constructor(private val context: Context) {
                     false
                 }
             }.getOrDefault(false)
+        } finally {
+            statusLock.unlock()
         }
     }
 

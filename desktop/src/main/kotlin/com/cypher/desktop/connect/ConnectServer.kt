@@ -1,7 +1,6 @@
 package com.cypher.desktop.connect
 
 import com.cypher.desktop.app.AppState
-import com.cypher.desktop.core.MusicHit
 import com.cypher.desktop.core.Track
 import com.cypher.shared.stats.ListeningRow
 import com.sun.net.httpserver.HttpExchange
@@ -46,6 +45,67 @@ data class RemoteQueueItem(
 @Serializable
 data class RemotePlaylist(val id: String, val name: String, val count: Int)
 
+/** Lo que el PC debe hacer con una orden de reproducción. */
+enum class PlaybackIntent { PLAY, PAUSE, TOGGLE }
+
+/**
+ * `play` pide sonar y `pause` pide callar; ninguno de los dos invierte el estado.
+ *
+ * Antes los dos acababan en `togglePlayback()`, así que pedir «play» mientras sonaba una
+ * canción la pausaba. Al leerlo como intención, la prueba puede fijar esa regla.
+ */
+fun playbackIntent(action: String): PlaybackIntent? = when (action) {
+    "play" -> PlaybackIntent.PLAY
+    "pause" -> PlaybackIntent.PAUSE
+    "toggle" -> PlaybackIntent.TOGGLE
+    else -> null
+}
+
+/**
+ * Una canción que llega del mando del móvil.
+ *
+ * Puede traer el vídeo de YouTube, o solo texto: un archivo local del teléfono no tiene
+ * vídeo, así que el PC tiene que buscar su equivalente en YouTube Music.
+ */
+data class RemoteTrackRequest(
+    val videoId: String = "",
+    val query: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val durationMs: Long = 0L,
+    val artwork: String? = null
+) {
+    val isResolved: Boolean get() = videoId.isNotBlank()
+}
+
+/**
+ * Lee las filas de `play_tracks` conservando el orden y el número de cada canción.
+ *
+ * Antes se descartaban las filas sin vídeo, y entonces `startIndex` apuntaba a otra
+ * canción: el móvil pedía una y el PC reproducía la siguiente. Ahora cada fila ocupa su
+ * sitio; las que no traen vídeo se resuelven después por título y artista.
+ */
+fun parseRemoteTracks(array: JsonArray?): List<RemoteTrackRequest> {
+    if (array == null) return emptyList()
+    return array.mapNotNull { row ->
+        val obj = row as? JsonObject ?: return@mapNotNull null
+        val videoId = obj["videoId"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val artist = obj["artist"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val explicitQuery = obj["query"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val query = explicitQuery.ifBlank { listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ") }
+        if (videoId.isBlank() && query.isBlank()) return@mapNotNull null
+        RemoteTrackRequest(
+            videoId = videoId,
+            query = query,
+            title = title.ifBlank { "Cypher Remote" },
+            artist = artist.ifBlank { "YouTube Music" },
+            durationMs = obj["durationMs"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
+            artwork = obj["artwork"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+        )
+    }
+}
+
 @Serializable
 data class ConnectStatus(
     val connected: Boolean = true,
@@ -77,6 +137,7 @@ class ConnectServer(
 
     private val scope = CoroutineScope(Dispatchers.Default)
     private var server: HttpServer? = null
+    private var executor: java.util.concurrent.ExecutorService? = null
     val token: String = UUID.randomUUID().toString().take(8)
 
     private val json = Json {
@@ -103,11 +164,15 @@ class ConnectServer(
             s.createContext("/") { handleWebRemote(it) }
             // Sin esto el servidor atiende una petición cada vez. El móvil pregunta cada
             // segundo y cualquier petición lenta lo dejaba sin respuesta: se desconectaba.
-            s.executor = java.util.concurrent.Executors.newFixedThreadPool(4) { runnable ->
+            // Ocho hilos: el móvil pregunta el estado mientras manda una orden, y con menos
+            // hilos una petición lenta dejaba a las demás esperando.
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(8) { runnable ->
                 Thread(runnable, "cypher-connect").apply { isDaemon = true }
             }
+            s.executor = pool
             s.start()
             server = s
+            executor = pool
         }.onFailure {
             System.err.println("Cypher ConnectServer failed to bind to port $port: ${it.message}")
         }
@@ -116,6 +181,9 @@ class ConnectServer(
     fun stop() {
         server?.stop(0)
         server = null
+        // Sin esto cada reinicio dejaba ocho hilos vivos para siempre.
+        executor?.shutdownNow()
+        executor = null
     }
 
     override fun close() = stop()
@@ -214,9 +282,12 @@ class ConnectServer(
             val value = element?.get("value")?.jsonPrimitive?.content
 
             when (action) {
-                "play" -> appState.togglePlayback()
-                "pause" -> appState.togglePlayback()
-                "toggle" -> appState.togglePlayback()
+                "play", "pause", "toggle" -> when (playbackIntent(action)) {
+                    PlaybackIntent.PLAY -> appState.setPlaying(true)
+                    PlaybackIntent.PAUSE -> appState.setPlaying(false)
+                    PlaybackIntent.TOGGLE -> appState.togglePlayback()
+                    null -> accepted = false
+                }
                 "next" -> appState.playNext()
                 "previous" -> appState.playPrevious()
                 "volume" -> {
@@ -245,25 +316,13 @@ class ConnectServer(
                 }
                 // Una playlist o la cola del móvil, en el mismo orden.
                 "play_tracks" -> {
-                    val array = element?.get("tracks") as? JsonArray
-                    val hits = array?.mapNotNull { row ->
-                        val obj = row as? JsonObject ?: return@mapNotNull null
-                        val vid = obj["videoId"]?.jsonPrimitive?.content?.trim().orEmpty()
-                        if (vid.isBlank()) return@mapNotNull null
-                        MusicHit(
-                            videoId = vid,
-                            title = obj["title"]?.jsonPrimitive?.content ?: "Cypher Remote",
-                            artist = obj["artist"]?.jsonPrimitive?.content ?: "YouTube Music",
-                            durationMs = obj["durationMs"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
-                            thumbnail = obj["artwork"]?.jsonPrimitive?.content
-                        )
-                    }.orEmpty()
-                    if (hits.isEmpty()) {
+                    val requests = parseRemoteTracks(element?.get("tracks") as? JsonArray)
+                    if (requests.isEmpty()) {
                         accepted = false
                     } else {
                         val start = element?.get("startIndex")?.jsonPrimitive?.content?.toIntOrNull() ?: 0
                         val name = element?.get("name")?.jsonPrimitive?.content
-                        appState.playRemoteList(hits, start, name ?: "Cypher móvil")
+                        appState.playRemoteRequests(requests, start, name ?: "Cypher móvil")
                     }
                 }
                 "play_query" -> {
@@ -297,7 +356,32 @@ class ConnectServer(
                     else if (usingOnlineQueue()) appState.removeOnlineFromQueue(index)
                     else appState.removeFromQueue(index)
                 }
-                "queue_add" -> value?.takeIf { it.isNotBlank() }?.let { appState.addToQueue(it) }
+                "queue_add" -> {
+                    val id = value?.trim().orEmpty()
+                    val ui = appState.state.value
+                    val known = ui.data.track(id) != null || ui.data.remoteTrack(id) != null
+                    if (id.isBlank() || !known) accepted = false else appState.addToQueue(id)
+                }
+                // Una canción que solo existe en el móvil: el PC la añade por su vídeo.
+                "queue_add_track" -> {
+                    val videoId = (element?.get("videoId")?.jsonPrimitive?.content ?: value)?.trim().orEmpty()
+                    val title = element?.get("title")?.jsonPrimitive?.content ?: "Cypher Remote"
+                    val artist = element?.get("artist")?.jsonPrimitive?.content ?: "YouTube Music"
+                    val dur = element?.get("durationMs")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                    val artwork = element?.get("artwork")?.jsonPrimitive?.content
+                    val next = element?.get("next")?.jsonPrimitive?.content == "true"
+                    val query = element?.get("query")?.jsonPrimitive?.content?.trim().orEmpty()
+                    if (videoId.isBlank() && query.isBlank()) accepted = false
+                    else if (!appState.addRemoteToQueue(videoId, title, artist, dur, artwork, next, query)) accepted = false
+                }
+                // Radio de una canción del móvil: se genera y suena aquí.
+                "radio" -> {
+                    val videoId = element?.get("videoId")?.jsonPrimitive?.content?.trim().orEmpty()
+                    val title = element?.get("title")?.jsonPrimitive?.content ?: ""
+                    val artist = element?.get("artist")?.jsonPrimitive?.content ?: ""
+                    if (videoId.isBlank() && title.isBlank()) accepted = false
+                    else appState.playRemoteRadio(videoId, title, artist)
+                }
                 "queue_clear" -> if (usingOnlineQueue()) appState.clearOnlineQueue() else appState.clearQueue()
                 "play_playlist" -> value?.takeIf { it.isNotBlank() }?.let { id ->
                     val shuffled = element?.get("shuffled")?.jsonPrimitive?.content == "true"

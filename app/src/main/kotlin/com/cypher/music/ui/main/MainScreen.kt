@@ -116,6 +116,7 @@ fun MainScreen(
     val playerState by viewModel.playerState.collectAsState()
     val isRemoteActive by viewModel.isRemoteActive.collectAsState()
     var showDeviceSheet by remember { mutableStateOf(false) }
+    var showRemoteSheet by remember { mutableStateOf(false) }
     val isNowPlayingExpanded by viewModel.isNowPlayingExpanded.collectAsState()
     val isSettingsOpen by viewModel.isSettingsOpen.collectAsState()
     val reducedMotion by viewModel.reducedMotion.collectAsState()
@@ -922,7 +923,20 @@ fun MainScreen(
         if (showDeviceSheet) {
             CypherDeviceSheet(
                 onDismiss = { showDeviceSheet = false },
+                onOpenRemoteControls = {
+                    showDeviceSheet = false
+                    showRemoteSheet = true
+                },
                 accentColor = themeColors.accent
+            )
+        }
+
+        // Mando completo del PC: progreso, volumen, cola y listas del PC. Estaba
+        // escrito pero no se abría desde ninguna pantalla.
+        if (showRemoteSheet) {
+            com.cypher.music.ui.components.CypherRemoteSheet(
+                accentColor = themeColors.accent,
+                onDismiss = { showRemoteSheet = false }
             )
         }
     }

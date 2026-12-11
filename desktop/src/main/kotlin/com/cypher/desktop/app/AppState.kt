@@ -1058,6 +1058,160 @@ class AppState {
         playOnlineList(hits, startIndex, listName)
     }
 
+    /**
+     * Reproduce una lista del móvil que puede traer canciones sin vídeo de YouTube
+     * (archivos locales del teléfono). Primero se arranca lo que ya tiene vídeo; si hay
+     * huecos, el PC busca cada uno por título y artista y mantiene el orden original.
+     */
+    fun playRemoteRequests(
+        requests: List<com.cypher.desktop.connect.RemoteTrackRequest>,
+        startIndex: Int = 0,
+        listName: String? = "Cypher móvil"
+    ) {
+        if (requests.isEmpty()) return
+        val playable = requests.mapNotNull { it.toHitOrNull() }
+        if (playable.size == requests.size) {
+            playOnlineList(playable, startIndex, listName)
+            return
+        }
+        val label = listName ?: "la lista"
+        _state.update { it.copy(onlineBusy = true, onlineStatus = "Buscando en YouTube Music «$label»…") }
+        scope.launch {
+            val hits = ArrayList<MusicHit>(requests.size)
+            var playIndex = 0
+            var missing = 0
+            withContext(Dispatchers.IO) {
+                val configured = snapshot().preferences.ytDlpPath
+                for ((position, request) in requests.withIndex()) {
+                    val hit = request.toHitOrNull() ?: runCatching {
+                        YouTubeMusic.search(request.query, limit = 1, configured = configured).firstOrNull()
+                    }.getOrNull()?.let { found ->
+                        MusicHit(
+                            videoId = found.videoId,
+                            title = request.title.ifBlank { found.title },
+                            artist = request.artist.ifBlank { found.artist },
+                            durationMs = request.durationMs.takeIf { it > 0 } ?: found.durationMs,
+                            thumbnail = request.artwork ?: found.thumbnail
+                        )
+                    }
+                    if (hit == null) {
+                        missing++
+                        continue
+                    }
+                    if (position == startIndex) playIndex = hits.size
+                    hits.add(hit)
+                }
+            }
+            if (hits.isEmpty()) {
+                _state.update {
+                    it.copy(
+                        onlineBusy = false,
+                        onlineStatus = "No se encontró ninguna canción de «$label» en YouTube Music."
+                    )
+                }
+                return@launch
+            }
+            _state.update { it.copy(onlineBusy = false) }
+            playOnlineList(hits, playIndex, listName)
+            if (missing > 0) {
+                _state.update {
+                    it.copy(notice = "$missing canciones de «$label» no están en YouTube Music")
+                }
+            }
+        }
+    }
+
+    private fun com.cypher.desktop.connect.RemoteTrackRequest.toHitOrNull(): MusicHit? {
+        if (videoId.isBlank()) return null
+        return MusicHit(
+            videoId = videoId,
+            title = title,
+            artist = artist,
+            durationMs = durationMs,
+            thumbnail = artwork
+        )
+    }
+
+    /**
+     * Añade al final (o justo después) una canción que llega del móvil, sin cortar lo que
+     * suena. Devuelve false cuando el PC no puede mezclarla con su cola actual.
+     */
+    fun addRemoteToQueue(
+        videoId: String,
+        title: String,
+        artist: String,
+        durationMs: Long = 0L,
+        artwork: String? = null,
+        next: Boolean = false,
+        query: String = ""
+    ): Boolean {
+        val id = videoId.trim()
+        // Un archivo local del teléfono no trae vídeo: el PC busca su equivalente.
+        if (id.isEmpty()) {
+            val text = query.trim().ifBlank {
+                listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
+            }
+            if (text.isBlank()) return false
+            scope.launch {
+                val found = withContext(Dispatchers.IO) {
+                    runCatching {
+                        YouTubeMusic.search(text, limit = 1, configured = snapshot().preferences.ytDlpPath)
+                            .firstOrNull()
+                    }.getOrNull()
+                }
+                if (found == null) {
+                    _state.update { it.copy(notice = "No se encontró «$text» en YouTube Music.") }
+                } else {
+                    addRemoteToQueue(found.videoId, found.title, found.artist, found.durationMs, found.thumbnail, next)
+                }
+            }
+            return true
+        }
+        val hit = MusicHit(videoId = id, title = title, artist = artist, durationMs = durationMs, thumbnail = artwork)
+        val ui = _state.value
+        if (ui.onlineQueue.isNotEmpty()) {
+            if (ui.onlineQueue.any { it.videoId == id }) return true
+            val list = ui.onlineQueue.toMutableList()
+            val at = if (next) (ui.onlineIndex + 1).coerceIn(0, list.size) else list.size
+            list.add(at, hit)
+            val index = when {
+                next && at <= ui.onlineIndex -> ui.onlineIndex + 1
+                else -> ui.onlineIndex
+            }
+            _state.update {
+                it.copy(
+                    onlineQueue = list,
+                    onlineIndex = index,
+                    notice = if (next) "Se reproducirá a continuación" else "Añadida a la cola"
+                )
+            }
+            return true
+        }
+        // Suena un archivo de la biblioteca local: su cola usa ids de la biblioteca y no
+        // admite vídeos de YouTube. Se convierte la canción en la cola viva sin cortarla.
+        val playing = playback.value.track
+        if (ui.queue.isEmpty() && playing != null && (playing.id.startsWith("yt:") || playing.id.startsWith("yt_"))) {
+            val current = MusicHit(
+                videoId = playing.id.removePrefix("yt:").removePrefix("yt_"),
+                title = playing.title,
+                artist = playing.artist,
+                durationMs = playing.durationMs,
+                thumbnail = playing.artwork
+            )
+            // Solo hay una canción en la cola viva: al añadir otra, "al final" y "a
+            // continuación" son el mismo sitio.
+            _state.update {
+                it.copy(queue = emptyList(), queueIndex = -1, onlineQueue = listOf(current, hit), onlineIndex = 0,
+                    notice = "Añadida a la cola")
+            }
+            return true
+        }
+        _state.update {
+            it.copy(notice = "El PC está reproduciendo tu biblioteca local; envía la canción para sonar en el PC.")
+        }
+        return false
+    }
+
     /** Busca en YouTube lo que suena en el móvil y lo pone aquí. Sirve para archivos locales. */
     fun playRemoteQuery(query: String) {
         val text = query.trim()
@@ -1074,6 +1228,40 @@ class AppState {
             }
             _state.update { it.copy(onlineBusy = false) }
             playOnlineList(listOf(hit), 0, "Cypher móvil")
+        }
+    }
+
+    /**
+     * Radio a partir de la canción que el usuario tocó en el móvil. Se genera y suena en
+     * el PC: en modo remoto el teléfono no debe reproducir nada por su cuenta.
+     */
+    fun playRemoteRadio(videoId: String, title: String, artist: String) {
+        val text = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
+        val label = title.ifBlank { text }
+        _state.update { it.copy(onlineBusy = true, onlineStatus = "Preparando la radio de «$label»…") }
+        scope.launch {
+            val configured = snapshot().preferences.ytDlpPath
+            val seed = videoId.takeIf { it.isNotBlank() } ?: withContext(Dispatchers.IO) {
+                runCatching { YouTubeMusic.search(text, limit = 1, configured = configured).firstOrNull() }.getOrNull()
+            }?.videoId
+            if (seed.isNullOrBlank()) {
+                _state.update {
+                    it.copy(onlineBusy = false, onlineStatus = "No se encontró «$label» en YouTube Music.")
+                }
+                return@launch
+            }
+            val hits = withContext(Dispatchers.IO) {
+                runCatching { YouTubeMusic.radio(seed, limit = 25, configured = configured) }
+                    .getOrDefault(emptyList())
+            }
+            if (hits.isEmpty()) {
+                _state.update {
+                    it.copy(onlineBusy = false, onlineStatus = "No hay radio para «$label» en YouTube Music.")
+                }
+                return@launch
+            }
+            _state.update { it.copy(onlineBusy = false) }
+            playOnlineList(hits, 0, "Radio · $label")
         }
     }
 
@@ -1700,6 +1888,15 @@ class AppState {
         }
     }
 
+    /**
+     * Deja la reproducción en el estado pedido en vez de invertirla. El mando usa "play"
+     * y "pause", que antes se enviaban como "toggle": pedir play pausaba la canción.
+     */
+    fun setPlaying(playing: Boolean) {
+        if (playback.value.playing == playing) return
+        togglePlayback()
+    }
+
     fun togglePlayback() {
         val embed = _state.value.embed
         if (embed != null) {
@@ -2157,20 +2354,27 @@ class AppState {
     fun exportListeningRows(): List<KnownRow> =
         snapshot().stats
             .filterNot { it.trackId.startsWith(SYNC_STAT_PREFIX) }
-            .map { stat ->
+            // La misma canción puede estar dos veces en la biblioteca local (dos archivos
+            // con igual título y artista). Al móvil tiene que llegar una sola fila por
+            // canción y día: dos filas con la misma clave se restaban entre sí y las horas
+            // del Wrapped salían mal.
+            .groupBy { stat -> stat.day + "|" + StatsSync.trackKey(stat.trackId, stat.title, stat.artist) }
+            .map { (_, rows) ->
+                val first = rows.first()
                 KnownRow(
                     device = "pc",
-                    day = stat.day,
-                    trackKey = StatsSync.trackKey(stat.trackId, stat.title, stat.artist),
-                    title = stat.title,
-                    artist = stat.artist,
-                    album = stat.album,
-                    artworkUrl = stat.artworkUrl,
-                    listenDurationMs = stat.listenDurationMs,
-                    playCount = stat.playCount,
-                    lastListenedAt = stat.lastListenedAt
+                    day = first.day,
+                    trackKey = StatsSync.trackKey(first.trackId, first.title, first.artist),
+                    title = first.title,
+                    artist = first.artist,
+                    album = first.album,
+                    artworkUrl = first.artworkUrl ?: rows.firstNotNullOfOrNull { it.artworkUrl },
+                    listenDurationMs = rows.sumOf { it.listenDurationMs },
+                    playCount = rows.sumOf { it.playCount },
+                    lastListenedAt = rows.maxOf { it.lastListenedAt }
                 )
             }
+            .sortedBy { it.day }
 
     private fun registerPlay(track: Track) {
         val now = System.currentTimeMillis()

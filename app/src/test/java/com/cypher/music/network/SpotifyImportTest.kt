@@ -94,6 +94,103 @@ class SpotifyImportTest {
         assertTrue(SpotifyImporter.score(reference, decorated) >= 0.45)
     }
 
+    @Test
+    fun `reads a long embed and flags the 50 song cut`() {
+        val items = (1..50).joinToString(",") {
+            """{"title":"Cancion $it","subtitle":"Artista $it","duration":180000}"""
+        }
+        val html = """
+            <script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{
+              "name":"Lista larga","trackCount":180,"trackList":[$items]
+            }}}}}}</script>
+        """.trimIndent()
+
+        val playlist = SpotifyImportService.parseEmbed(html, "id")!!
+
+        // Spotify publishes only the first 50 songs; the screen has to say so.
+        assertEquals(50, playlist.tracks.size)
+        assertTrue(playlist.truncated)
+        assertEquals("Cancion 50", playlist.tracks.last().title)
+    }
+
+    @Test
+    fun `a short playlist is not flagged as truncated`() {
+        val html = """
+            <script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{
+              "name":"Corta","trackList":[
+                {"title":"Una","subtitle":"A","duration":1000},
+                {"title":"Dos","subtitle":"B","duration":2000}
+              ]
+            }}}}}}</script>
+        """.trimIndent()
+
+        val playlist = SpotifyImportService.parseEmbed(html, "id")!!
+
+        assertEquals(2, playlist.tracks.size)
+        assertTrue(!playlist.truncated)
+    }
+
+    @Test
+    fun `reads the newer embed shape with tracks items`() {
+        val html = """
+            <script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{
+              "name":"Nueva forma",
+              "tracks":{"items":[
+                {"name":"Uno","artists":[{"name":"A"},{"name":"B"}],"duration_ms":123000,"id":"abc"}
+              ]}
+            }}}}}}</script>
+        """.trimIndent()
+
+        val playlist = SpotifyImportService.parseEmbed(html, "id")!!
+
+        assertEquals(1, playlist.tracks.size)
+        assertEquals("Uno", playlist.tracks[0].title)
+        assertEquals("A, B", playlist.tracks[0].artist)
+        assertEquals(123000L, playlist.tracks[0].durationMs)
+        assertEquals("spotify:track:abc", playlist.tracks[0].spotifyUri)
+    }
+
+    @Test
+    fun `matches remaster and feat decorations instead of missing them`() {
+        val remaster = SpotifyTrackRef("Blinding Lights - Remastered 2011", "The Weeknd", 198_000, null)
+        val feat = SpotifyTrackRef("Levitating (feat. DaBaby)", "Dua Lipa", 198_000, null)
+
+        assertTrue(SpotifyImporter.score(remaster, track("yt_1", "Blinding Lights", "The Weeknd")) >= 0.45)
+        assertTrue(SpotifyImporter.score(feat, track("yt_2", "Levitating", "Dua Lipa")) >= 0.45)
+        assertTrue(
+            "the decorated title must also be searched without its decorations",
+            SpotifyImporter.queriesFor(remaster.title, remaster.artist)
+                .any { it.equals("blinding lights The Weeknd", ignoreCase = true) }
+        )
+    }
+
+    @Test
+    fun `a big playlist scores every song above the threshold`() {
+        val found = (1..150).count { index ->
+            val reference = SpotifyTrackRef(
+                "Cancion $index (feat. Alguien)",
+                "Artista ${index % 10}",
+                180_000,
+                null
+            )
+            val candidate = track("yt_$index", "Cancion $index - Remastered 2011", "Artista ${index % 10}")
+            SpotifyImporter.score(reference, candidate) >= 0.45
+        }
+
+        assertEquals(150, found)
+    }
+
+    @Test
+    fun `a live take is still kept apart`() {
+        val live = SpotifyTrackRef("Yellow (Live)", "Coldplay", 200_000, null)
+        val studio = track("yt_y", "Yellow", "Coldplay")
+        // The words match, so the score alone cannot tell them apart; the variant check
+        // is what stops a live recording from replacing the studio one.
+        assertTrue(SpotifyImporter.normalize(live.title) == SpotifyImporter.normalize(studio.title))
+        assertTrue(SpotifyImporter.variantMismatch(live.title, studio.title))
+        assertTrue(!SpotifyImporter.variantMismatch("Yellow", "Yellow (Official Video)"))
+    }
+
     private fun track(id: String, title: String, artist: String) = Track(
         id = id,
         title = title,

@@ -1344,7 +1344,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (resolution.tracks.isEmpty()) {
                     _spotifyImport.value = _spotifyImport.value.copy(
                         isBusy = false,
-                        error = "No se encontró ninguna canción de esta playlist en YouTube."
+                        error = if (fetched.truncated) {
+                            "Spotify solo publicó ${fetched.tracks.size} canciones de esta lista y ninguna se encontró en YouTube. " +
+                                "Para importar la lista completa, exporta su CSV o JSON y usa la importación por archivo."
+                        } else {
+                            "No se encontró ninguna canción de esta playlist en YouTube."
+                        }
                     )
                 } else {
                     _spotifyImport.value = _spotifyImport.value.copy(
@@ -1357,6 +1362,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 append("; ${resolution.missed} no están en YouTube")
                             }
                             append(".")
+                            if (fetched.truncated) {
+                                append(" Spotify solo muestra las primeras ${fetched.tracks.size} canciones: ")
+                                append("para la lista completa usa el archivo CSV o JSON.")
+                            }
                         }
                     )
                 }

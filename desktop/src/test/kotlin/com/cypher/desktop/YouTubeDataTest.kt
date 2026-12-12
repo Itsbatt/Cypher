@@ -74,7 +74,8 @@ class YouTubeDataTest {
                 """{"items":[{"id":"PL1","snippet":{"title":"Uno"}}],"nextPageToken":"P1"}"""
             }
         }
-        val lists = YouTubeData.allPlaylists("token")
+        // The liked-songs lookup has its own coverage; this test counts playlist pages only.
+        val lists = YouTubeData.allPlaylists("token", includeLiked = false)
         assertEquals(listOf("PL1", "PL2", "PL3"), lists.map { it.id })
         assertEquals(3, calls)
     }

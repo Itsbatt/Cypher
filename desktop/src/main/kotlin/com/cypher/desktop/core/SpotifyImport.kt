@@ -358,18 +358,41 @@ object SpotifyMatcher {
     private val bracket = Regex("\\([^)]*\\)|\\[[^]]*]")
     private val noise = Regex("\\s+")
 
-    /** Lowercase, no accents, no "(feat. …)" / "(Remastered 2011)" brackets, no punctuation. */
+    /** "Song - Remastered 2011", "Song - Live at Wembley", "Song - Radio Edit"… */
+    private val trailingDecoration = Regex(
+        "(?i)\\s*[-–—]\\s*(remaster(ed|izado)?.*|live.*|radio edit.*|album version.*|single version.*|" +
+            "deluxe.*|bonus track.*|mono.*|stereo.*|remix.*|feat\\..*|ft\\..*|with .*|from .*)$"
+    )
+
+    /** Words that name a different release, not the song: they never help a match. */
+    private val decorations = Regex(
+        "(?i)\\b(remaster(ed|izado)?|deluxe|edition|edicion|expanded|anniversary|bonus|explicit|" +
+            "mono|stereo|radio edit|album version|single version|feat|ft|featuring|prod|" +
+            "official|video|oficial|audio|lyrics?|letra|visualizer|extended|live|acoustic|" +
+            "demo|instrumental|sped up|slowed|reverb)\\b"
+    )
+
+    /**
+     * Lowercase, no accents, no "(feat. …)" / "(Remastered 2011)" brackets, no
+     * " - Remastered 2011" suffix and no punctuation. Both sides of a match use it,
+     * so "Song (feat. X) - Remastered" and "Song" are the same title.
+     */
     fun normalize(raw: String): String {
         val withoutMarks = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "")
         return withoutMarks.lowercase()
             .replace(bracket, " ")
-            .replace(Regex("\\bfeat\\b.*$"), " ")
-            .replace(Regex("\\bft\\b.*$"), " ")
+            .replace(trailingDecoration, " ")
+            // "Song feat. X" without brackets: the credit names a guest, not the song.
+            .replace(Regex("\\b(feat|ft|featuring)\\b.*$"), " ")
+            .replace(decorations, " ")
             .replace(Regex("[^a-z0-9]+"), " ")
             .trim()
             .replace(noise, " ")
     }
+
+    fun words(raw: String): Set<String> =
+        normalize(raw).split(' ').filter { it.isNotBlank() }.toSet()
 
     fun isrcKey(raw: String?): String? = raw?.trim()?.uppercase()?.takeIf { it.length >= 8 }
 
@@ -386,12 +409,13 @@ object SpotifyMatcher {
 
     /**
      * True when one title says live/remix/acoustic and the other does not. Those are
-     * different recordings and must not be silently swapped.
+     * different recordings and must not be silently swapped. The raw text is used on
+     * purpose: [normalize] removes those words so titles can still be compared.
      */
     fun variantMismatch(first: String, second: String): Boolean {
         val markers = listOf("live", "remix", "acoustic", "instrumental", "cover", "sped up", "slowed")
-        val a = normalize(first)
-        val b = normalize(second)
+        val a = first.lowercase()
+        val b = second.lowercase()
         return markers.any { marker -> a.contains(marker) != b.contains(marker) }
     }
 
@@ -410,19 +434,39 @@ object SpotifyMatcher {
         }
         val wanted = normalize(row.title)
         if (wanted.isBlank()) return null
+        val wantedWords = words(row.title)
         val artist = normalize(row.artist)
+        val artistWords = words(row.artist)
         var best: Pair<Candidate, MatchQuality>? = null
         pool.forEach { candidate ->
             val title = normalize(candidate.title)
-            if (title != wanted) return@forEach
+            if (title.isBlank()) return@forEach
+            val titleWords = words(candidate.title)
+            val sameTitle = title == wanted
+            // A longer result ("Song - Official Video", handled above) or a shorter one
+            // ("Song") still names the same track when one side holds the other's words.
+            val contained = !sameTitle && wantedWords.size >= 2 &&
+                (wantedWords.all { it in titleWords } ||
+                    (titleWords.size >= 2 && titleWords.all { it in wantedWords }))
+            if (!sameTitle && !contained) return@forEach
             if (variantMismatch(row.title, candidate.title)) return@forEach
+
             val candidateArtist = normalize(candidate.artist)
+            val candidateArtistWords = words(candidate.artist)
+            val artistExact = artist.isNotBlank() && candidateArtist == artist
+            val artistLoose = artist.isNotBlank() && (
+                candidateArtist.contains(artist) || artist.contains(candidateArtist) ||
+                    artistWords.any { it.length > 1 && it in candidateArtistWords }
+                )
+            val durationOk = durationClose(row.durationMs, candidate.durationMs)
             val quality = when {
-                artist.isNotBlank() && candidateArtist == artist && durationClose(row.durationMs, candidate.durationMs) ->
-                    MatchQuality.HIGH
-                artist.isNotBlank() && (candidateArtist.contains(artist) || artist.contains(candidateArtist)) &&
-                    durationClose(row.durationMs, candidate.durationMs) -> MatchQuality.MEDIUM
-                artist.isBlank() && durationClose(row.durationMs, candidate.durationMs) -> MatchQuality.LOW
+                sameTitle && artistExact && durationOk -> MatchQuality.HIGH
+                sameTitle && artistLoose && durationOk -> MatchQuality.MEDIUM
+                sameTitle && artist.isBlank() && durationOk -> MatchQuality.MEDIUM
+                sameTitle -> MatchQuality.LOW
+                artistLoose -> MatchQuality.LOW
+                // A doubled title with no artist overlap is still worth showing: the user
+                // reviews the preview before anything is written to the library.
                 else -> MatchQuality.LOW
             }
             val current = best

@@ -16,6 +16,7 @@ import com.cypher.desktop.core.SpotifyImportApply
 import com.cypher.desktop.core.SpotifyMatcher
 import com.cypher.desktop.core.SpotifyRow
 import com.cypher.desktop.core.SpotifyZip
+import com.cypher.desktop.core.YouTubeApiException
 import com.cypher.desktop.core.YouTubeData
 import com.cypher.desktop.core.YouTubeImport
 import com.cypher.desktop.core.YouTubePlaylistSummary
@@ -2512,23 +2513,76 @@ class AppState {
         }
     }
 
+    /**
+     * A token that can still be used: the one-hour grant is renewed silently, so a long
+     * sync (a 200-song playlist over several pages) does not die halfway.
+     */
+    private fun youtubeToken(): String? {
+        val current = youtubeTokens ?: return null
+        if (System.currentTimeMillis() < current.expiresAt - 60_000L) return current.accessToken
+        val renewed = YouTubeOAuth().refresh(current)
+        if (renewed != null) {
+            youtubeTokens = renewed
+            return renewed.accessToken
+        }
+        youtubeTokens = null
+        return null
+    }
+
+    /** A dead session reads as disconnected, never as an account with no playlists. */
+    private fun handleYouTubeSessionLost(message: String) {
+        youtubeTokens = null
+        _state.update {
+            it.copy(
+                youtubeConnected = false,
+                youtubeEmail = null,
+                youtubeConnecting = false,
+                youtubeLibraryBusy = false,
+                importBusy = false,
+                youtubeLibrary = emptyList(),
+                importStatus = message
+            )
+        }
+        notify(message)
+    }
+
     fun loadYouTubeLibrary() {
         if (_state.value.importBusy) return
-        val token = youtubeTokens?.accessToken.orEmpty()
-        if (token.isBlank()) {
+        val token = youtubeToken()
+        if (token.isNullOrBlank()) {
+            _state.update { it.copy(youtubeConnected = false, youtubeEmail = null) }
             notify("Conecta tu cuenta de Google para ver tus playlists de YouTube Music.")
             return
         }
-        _state.update { it.copy(youtubeLibraryBusy = true, importStatus = "Cargando tus playlists de YouTube…") }
+        _state.update {
+            it.copy(
+                youtubeLibraryBusy = true,
+                // A refresh replaces the account's list; it never mixes it with the old one.
+                youtubeLibrary = emptyList(),
+                youtubePlan = null,
+                onlineHits = emptyList(),
+                onlineListName = null,
+                importStatus = "Cargando tus playlists de YouTube…"
+            )
+        }
         scope.launch {
-            val result = runCatching { YouTubeData.allPlaylists(token) }
+            val result = runCatching {
+                YouTubeData.allPlaylists(token) { loaded ->
+                    _state.update { it.copy(importStatus = "Cargando tus playlists de YouTube… $loaded") }
+                }
+            }
             val lists = result.getOrNull()
             if (lists == null) {
-                _state.update {
-                    it.copy(
-                        youtubeLibraryBusy = false,
-                        importStatus = "No se pudieron cargar tus playlists: ${result.exceptionOrNull()?.message ?: "error desconocido"}"
-                    )
+                val error = result.exceptionOrNull()
+                if (error is YouTubeApiException && error.status == 401) {
+                    handleYouTubeSessionLost("La sesión de Google caducó. Vuelve a conectar la cuenta.")
+                } else {
+                    _state.update {
+                        it.copy(
+                            youtubeLibraryBusy = false,
+                            importStatus = "No se pudieron cargar tus playlists: ${error?.message ?: "error desconocido"}"
+                        )
+                    }
                 }
                 return@launch
             }
@@ -2547,22 +2601,38 @@ class AppState {
     /** Reads one account playlist and shows it in the import preview. */
     fun previewYouTubeAccountPlaylist(summary: YouTubePlaylistSummary) {
         if (_state.value.importBusy) return
-        val token = youtubeTokens?.accessToken.orEmpty()
-        if (token.isBlank()) {
+        val token = youtubeToken()
+        if (token.isNullOrBlank()) {
             notify("Conecta tu cuenta de Google para importar esta playlist.")
             return
         }
         _state.update {
-            it.copy(importBusy = true, importStatus = "Leyendo «${summary.title}»…")
+            it.copy(
+                importBusy = true,
+                youtubePlan = null,
+                onlineHits = emptyList(),
+                importStatus = "Leyendo «${summary.title}»…"
+            )
         }
         scope.launch {
-            val result = runCatching { YouTubeData.allItems(token, summary.id) }
+            val result = runCatching {
+                YouTubeData.allItems(token, summary.id) { loaded ->
+                    _state.update {
+                        it.copy(importStatus = "Leyendo «${summary.title}»… $loaded canciones")
+                    }
+                }
+            }
             val hits = result.getOrNull()
             if (hits == null) {
+                val error = result.exceptionOrNull()
+                if (error is YouTubeApiException && error.status == 401) {
+                    handleYouTubeSessionLost("La sesión de Google caducó. Vuelve a conectar la cuenta.")
+                    return@launch
+                }
                 _state.update {
                     it.copy(
                         importBusy = false,
-                        importStatus = "No se pudo leer «${summary.title}»: ${result.exceptionOrNull()?.message ?: "error desconocido"}"
+                        importStatus = "No se pudo leer «${summary.title}»: ${error?.message ?: "error desconocido"}"
                     )
                 }
                 return@launch

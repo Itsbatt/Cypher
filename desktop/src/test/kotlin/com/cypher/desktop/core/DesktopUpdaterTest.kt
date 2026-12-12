@@ -27,6 +27,16 @@ class DesktopUpdaterTest {
     }
 
     @Test
+    fun `the 1_5_5 to 1_6_0 jump is detected`() {
+        assertTrue(DesktopUpdater.isNewerVersion("1.5.5", "1.6.0"))
+        assertFalse(DesktopUpdater.isNewerVersion("1.6.0", "1.5.5"))
+        assertFalse(DesktopUpdater.isNewerVersion("1.6.0", "1.6.0"))
+        // An installed 1.5.5 must see this build as the update, and this build must not.
+        assertTrue(DesktopUpdater.isNewerVersion("1.5.5", DesktopUpdater.CURRENT_VERSION))
+        assertFalse(DesktopUpdater.isNewerVersion(DesktopUpdater.CURRENT_VERSION, "1.6.0"))
+    }
+
+    @Test
     fun `portable mode inhibits auto update`() {
         val originalProp = System.getProperty("cypher.portable")
         try {

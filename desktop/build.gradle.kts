@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "com.cypher"
-    version = "1.5.5"
+    version = "1.6.0"
 
 kotlin {
     jvmToolchain(17)
@@ -135,7 +135,7 @@ compose.desktop {
             // of heap; the rest is native (Skia, JavaFX media).
             jvmArgs += listOf("-Xmx768m", "-XX:MaxMetaspaceSize=192m", "-XX:+UseG1GC")
             packageName = "CypherMusic"
-            packageVersion = "1.5.5"
+            packageVersion = "1.6.0"
             description = "Cypher Music Desktop"
             vendor = "itsbatt"
             windows {

@@ -15,8 +15,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -132,12 +138,18 @@ private const val AGSL_LIQUID_GLASS = """
  * Full AGSL Liquid Glass Ambient Background.
  * Renders on Android 13+ (API 33+) via native RuntimeShader.
  * Seamlessly falls back to an animated multi-layer radial gradient on API < 33.
+ *
+ * The shader repaints every frame while it runs, which is a 60 Hz wake-up even when the
+ * song is paused. [animate] lets the caller stop the drift in that case: the same
+ * palette is then drawn once, with no shader and no frames. A backgrounded app gets the
+ * frozen picture too, so a paused Now Playing screen costs nothing.
  */
 @Composable
 fun LiquidGlassBackground(
     config: LiquidGlassConfig,
     dynamicColors: AmbientArtworkColors,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animate: Boolean = true
 ) {
     if (!config.isEnabled || config.overallOpacity <= 0.01f) {
         Box(
@@ -165,9 +177,11 @@ fun LiquidGlassBackground(
         }
     }
 
-    // Reduced motion (adjustment in Settings or the system accessibility setting):
-    // no AGSL shader and no drifting animation, just the palette frozen in place.
-    if (LocalReducedMotion.current) {
+    // Reduced motion (adjustment in Settings or the system accessibility setting),
+    // paused playback or a backgrounded window: no AGSL shader and no drifting
+    // animation, just the palette frozen in place. This is the battery saver for the
+    // 60 fps `setRequestedFrameRate` loop.
+    if (LocalReducedMotion.current || !animate || !isWindowResumed()) {
         StaticLiquidGlassRenderer(
             col1 = col1,
             col2 = col2,
@@ -214,6 +228,25 @@ fun LiquidGlassBackground(
             modifier = modifier
         )
     }
+}
+
+/**
+ * True while the window is in front. A paused app must not ask the GPU for frames.
+ */
+@Composable
+private fun isWindowResumed(): Boolean {
+    val owner = LocalLifecycleOwner.current
+    var resumed by remember(owner) {
+        mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            resumed = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    return resumed
 }
 
 /**

@@ -12,7 +12,9 @@ data class SpotifyTrackRef(
     val title: String,
     val artist: String,
     val durationMs: Long,
-    val spotifyUri: String?
+    val spotifyUri: String?,
+    /** False when Spotify itself says the song cannot be played in this country. */
+    val isPlayable: Boolean = true
 )
 
 data class SpotifyPlaylistSummary(
@@ -28,7 +30,12 @@ data class SpotifyPlaylistRef(
     val name: String,
     val owner: String? = null,
     val coverUrl: String? = null,
-    val tracks: List<SpotifyTrackRef> = emptyList()
+    val tracks: List<SpotifyTrackRef> = emptyList(),
+    /**
+     * True when Spotify published only its first 50 songs. The public page carries no
+     * more, so the screen must say so instead of pretending the list is complete.
+     */
+    val truncated: Boolean = false
 )
 
 /**
@@ -109,6 +116,12 @@ object SpotifyImportService {
         }
     }
 
+    /**
+     * Songs the public embed page ships at most. A longer playlist is cut here by
+     * Spotify, not by Cypher: the CSV/JSON export is the only complete source.
+     */
+    const val EMBED_TRACK_LIMIT = 50
+
     /** Pure parser so the embed payload can be unit-tested without network access. */
     internal fun parseEmbed(html: String, fallbackId: String): SpotifyPlaylistRef? {
         val markerIndex = html.indexOf("id=\"__NEXT_DATA__\"")
@@ -124,23 +137,38 @@ object SpotifyImportService {
                 ?.optJSONObject("data")
                 ?.optJSONObject("entity") ?: return null
 
-            val trackList = entity.optJSONArray("trackList") ?: return null
+            // The embed page has shipped `trackList` for years; a newer shape wraps the
+            // same songs in `tracks.items`. Both are read so a layout change does not
+            // turn into an import that finds zero songs.
+            val trackList = entity.optJSONArray("trackList")
+                ?: entity.optJSONObject("tracks")?.optJSONArray("items")
+                ?: entity.optJSONArray("tracks")
+                ?: entity.optJSONArray("items")
+                ?: return null
             val tracks = buildList {
                 for (i in 0 until trackList.length()) {
                     val item = trackList.optJSONObject(i) ?: continue
                     val title = item.optString("title").trim()
+                        .ifBlank { item.optString("name").trim() }
                     if (title.isEmpty()) continue
                     add(
                         SpotifyTrackRef(
                             title = title,
-                            artist = item.optString("subtitle").trim()
-                                .ifEmpty { "Artista desconocido" },
-                            durationMs = item.optLong("duration", 0L),
+                            artist = artistsOf(item),
+                            durationMs = item.optLong("duration", 0L)
+                                .takeIf { it > 0 } ?: item.optLong("duration_ms", 0L),
                             spotifyUri = item.optString("uri").takeIf { it.isNotBlank() }
+                                ?: item.optString("id").takeIf { it.isNotBlank() }?.let { "spotify:track:$it" },
+                            isPlayable = !item.has("isPlayable") || item.optBoolean("isPlayable", true)
                         )
                     )
                 }
             }
+
+            val declared = entity.optInt("trackCount", 0).takeIf { it > 0 }
+                ?: entity.optInt("totalCount", 0)
+            val truncated = declared > tracks.size ||
+                (declared == 0 && trackList.length() >= EMBED_TRACK_LIMIT)
 
             val sources = entity.optJSONObject("coverArt")?.optJSONArray("sources")
             SpotifyPlaylistRef(
@@ -150,11 +178,41 @@ object SpotifyImportService {
                 owner = entity.optString("subtitle").trim()
                     .takeIf { it.isNotBlank() && !it.equals("Spotify", ignoreCase = true) },
                 coverUrl = sources?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() },
-                tracks = tracks
+                tracks = tracks,
+                truncated = truncated
             )
         } catch (e: Exception) {
             Log.w(TAG, "parseEmbed failed: ${e.message}")
             null
         }
+    }
+
+    /** "subtitle", a `subtitle.runs` list or an `artists` array: the same name in three shapes. */
+    private fun artistsOf(item: JSONObject): String {
+        val subtitle = item.optString("subtitle").trim()
+        if (subtitle.isNotEmpty()) return subtitle
+
+        item.optJSONObject("subtitle")?.optJSONArray("runs")?.let { runs ->
+            val names = buildList {
+                for (i in 0 until runs.length()) {
+                    runs.optJSONObject(i)?.optString("text")?.trim()
+                        ?.takeIf { it.isNotEmpty() }?.let(::add)
+                }
+            }
+            if (names.isNotEmpty()) return names.joinToString(", ")
+        }
+
+        item.optJSONArray("artists")?.let { artists ->
+            val names = buildList {
+                for (i in 0 until artists.length()) {
+                    val entry = artists.optJSONObject(i)
+                    (entry?.optString("name") ?: artists.optString(i)).trim()
+                        .takeIf { it.isNotEmpty() }?.let(::add)
+                }
+            }
+            if (names.isNotEmpty()) return names.joinToString(", ")
+        }
+
+        return "Artista desconocido"
     }
 }

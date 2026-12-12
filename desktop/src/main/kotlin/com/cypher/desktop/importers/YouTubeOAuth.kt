@@ -47,6 +47,11 @@ class YouTubeOAuth(
         val expiresAt: Long,
         val email: String? = null,
         val subject: String? = null,
+        /**
+         * Grant used to renew [accessToken] without another click. It also stays in
+         * memory: closing Cypher asks for consent again, exactly like the access token.
+         */
+        val refreshToken: String? = null,
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -84,6 +89,9 @@ class YouTubeOAuth(
                 "redirect_uri" to redirect,
                 "response_type" to "code",
                 "scope" to SCOPE,
+                // Offline access is what makes a long sync survive the one-hour token:
+                // Google returns a refresh token that renews the session silently.
+                "access_type" to "offline",
                 "include_granted_scopes" to "true",
                 "code_challenge" to challenge,
                 "code_challenge_method" to "S256",
@@ -100,8 +108,48 @@ class YouTubeOAuth(
         }
     }
 
+    /**
+     * Renews an expired session without opening the browser. Returns null when Google
+     * gives no new token, so the caller can fall back to asking for consent.
+     */
+    internal fun refresh(tokens: Tokens): Tokens? {
+        val refreshToken = tokens.refreshToken?.takeIf { it.isNotBlank() } ?: return null
+        val form = buildList {
+            add("client_id" to clientId)
+            add("refresh_token" to refreshToken)
+            add("grant_type" to "refresh_token")
+            secret?.let { add("client_secret" to it) }
+        }.joinToString("&") { "${it.first}=${URLEncoder.encode(it.second, "UTF-8")}" }
+
+        return runCatching {
+            val request = HttpRequest.newBuilder()
+                .uri(URI.create(tokenEndpoint))
+                .timeout(Duration.ofSeconds(30))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form))
+                .build()
+            val response = HttpClient.newHttpClient()
+                .send(request, HttpResponse.BodyHandlers.ofString())
+            if (response.statusCode() !in 200..299) return null
+            val body = json.parseToJsonElement(response.body()).jsonObject
+            val accessToken = body["access_token"]?.jsonPrimitive?.content ?: return null
+            val expiresIn = body["expires_in"]?.jsonPrimitive?.content?.toLongOrNull() ?: 3600L
+            tokens.copy(
+                accessToken = accessToken,
+                expiresAt = System.currentTimeMillis() + expiresIn * 1000L,
+                // Google may or may not rotate the grant; keep the one we have.
+                refreshToken = body["refresh_token"]?.jsonPrimitive?.content ?: refreshToken
+            )
+        }.getOrNull()
+    }
+
     /** Exchanges the authorization code. Visible to tests via the stub endpoint. */
-    internal fun exchangeCode(code: String, verifier: String, redirect: String): Tokens {
+    internal fun exchangeCode(
+        code: String,
+        verifier: String,
+        redirect: String,
+        previousRefresh: String? = null
+    ): Tokens {
         val form = buildList {
             add("client_id" to clientId)
             add("code" to code)
@@ -132,6 +180,7 @@ class YouTubeOAuth(
             expiresAt = System.currentTimeMillis() + expiresIn * 1000L,
             email = claims["email"],
             subject = claims["sub"],
+            refreshToken = body["refresh_token"]?.jsonPrimitive?.content ?: previousRefresh
         )
     }
 

@@ -257,7 +257,9 @@ fun CypherNowPlayingModal(
             val effectiveOpacity = if (themePrefs.ambientGlowEnabled) liquidGlassConfig.overallOpacity else 0f
             LiquidGlassBackground(
                 config = liquidGlassConfig.copy(overallOpacity = effectiveOpacity),
-                dynamicColors = ambientColors
+                dynamicColors = ambientColors,
+                // A paused song freezes the shader: no 60 Hz repaint while nothing plays.
+                animate = playerState.isPlaying
             )
 
             val downloadProgressMap by MediaCacheManager.downloadProgressMap.collectAsState()
@@ -631,7 +633,8 @@ fun CypherNowPlayingModal(
                                         accentColor = accentColor,
                                         liquidGlassConfig = liquidGlassConfig,
                                         ambientColors = ambientColors,
-                                        showBackground = false
+                                        showBackground = false,
+                                        animate = playerState.isPlaying
                                     )
                                 }
                             } else {
@@ -799,7 +802,8 @@ fun CypherNowPlayingModal(
                                         accentColor = accentColor,
                                         liquidGlassConfig = liquidGlassConfig,
                                         ambientColors = ambientColors,
-                                        showBackground = false
+                                        showBackground = false,
+                                        animate = playerState.isPlaying
                                     )
                                 } else {
                                     heroArtwork(Modifier.fillMaxWidth(0.92f).aspectRatio(1f))

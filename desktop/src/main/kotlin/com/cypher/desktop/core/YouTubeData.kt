@@ -20,7 +20,9 @@ data class YouTubePlaylistSummary(
     val description: String = "",
     val cover: String? = null,
     val itemCount: Int = 0,
-    val channel: String = ""
+    val channel: String = "",
+    /** True for the account's "liked music" list, which has no own metadata. */
+    val isLiked: Boolean = false
 )
 
 data class YouTubePage<T>(val items: List<T> = emptyList(), val nextPageToken: String? = null)
@@ -37,11 +39,19 @@ class YouTubeApiException(
  * This is the Desktop counterpart of Android's InnerTube call: the same Google account,
  * the same playlists, but through a documented endpoint and an OAuth bearer token. It
  * never reads cookies, never stores the token on disk and never uses an API key.
+ *
+ * Pagination is walked to the end of every list (bounded only against a broken token)
+ * and every page reports progress, so a 200-song playlist shows movement instead of a
+ * frozen window. Transient 5xx answers are retried once; a 401 is reported as a dead
+ * session so the caller can ask for consent again instead of showing an empty library.
  */
 object YouTubeData {
 
     private const val BASE = "https://www.googleapis.com/youtube/v3"
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** Title used for the account's liked songs, the same one Android shows. */
+    const val LIKED_TITLE = "Canciones que te gustan"
 
     /** Injected in tests so no network is needed. */
     internal var transport: (url: String, token: String) -> String = ::httpGet
@@ -51,7 +61,7 @@ object YouTubeData {
             append("$BASE/playlists?part=snippet,contentDetails&mine=true&maxResults=50")
             if (!pageToken.isNullOrBlank()) append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"))
         }
-        return parsePlaylists(transport(url, accessToken))
+        return parsePlaylists(fetch(url, accessToken))
     }
 
     fun itemsPage(accessToken: String, playlistId: String, pageToken: String? = null): YouTubePage<MusicHit> {
@@ -60,35 +70,91 @@ object YouTubeData {
             append(URLEncoder.encode(playlistId, "UTF-8"))
             if (!pageToken.isNullOrBlank()) append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"))
         }
-        return parseItems(transport(url, accessToken))
+        return parseItems(fetch(url, accessToken))
     }
 
-    /** Every playlist of the account, bounded so a broken page token cannot loop. */
-    fun allPlaylists(accessToken: String, maxPages: Int = 20): List<YouTubePlaylistSummary> {
+    /** The id of the account's liked-music playlist, as `channels?part=contentDetails` reports it. */
+    fun likedPlaylistId(accessToken: String): String? =
+        parseLikedId(fetch("$BASE/channels?part=contentDetails&mine=true", accessToken))
+
+    /**
+     * Every playlist of the account, plus the liked songs list when Google exposes it.
+     *
+     * [onPage] receives the playlists loaded so far, so the screen can count while it
+     * waits. The liked list is never allowed to break the sync: if Google refuses it,
+     * the rest of the library still loads.
+     */
+    fun allPlaylists(
+        accessToken: String,
+        maxPages: Int = 40,
+        includeLiked: Boolean = true,
+        onPage: (loaded: Int) -> Unit = {}
+    ): List<YouTubePlaylistSummary> {
         val result = mutableListOf<YouTubePlaylistSummary>()
         var token: String? = null
         var pages = 0
+        val seenTokens = HashSet<String>()
         do {
             val page = playlistsPage(accessToken, token)
             result += page.items
-            token = page.nextPageToken
+            onPage(result.size)
+            token = nextToken(page.nextPageToken, seenTokens)
             pages++
-        } while (!token.isNullOrBlank() && pages < maxPages)
-        return result.distinctBy { it.id }
+        } while (token != null && pages < maxPages)
+
+        val playlists = result.distinctBy { it.id }.toMutableList()
+        if (includeLiked) {
+            val liked = runCatching { likedPlaylistId(accessToken) }.getOrNull()
+            if (liked != null && playlists.none { it.id == liked }) {
+                playlists.add(
+                    0,
+                    YouTubePlaylistSummary(
+                        id = liked,
+                        title = LIKED_TITLE,
+                        description = "Tus canciones con «Me gusta» en YouTube Music",
+                        isLiked = true
+                    )
+                )
+            }
+        }
+        return playlists
     }
 
-    /** Every song of one playlist, in the order YouTube returns it. */
-    fun allItems(accessToken: String, playlistId: String, maxPages: Int = 40): List<MusicHit> {
+    /**
+     * Every song of one playlist, in the order YouTube returns it.
+     *
+     * A song that YouTube no longer serves is kept with `available = false` instead of
+     * being dropped: the playlist then shows its real size and the user sees what is
+     * missing instead of a shorter list that looks complete.
+     */
+    fun allItems(
+        accessToken: String,
+        playlistId: String,
+        maxPages: Int = 80,
+        onPage: (loaded: Int) -> Unit = {}
+    ): List<MusicHit> {
         val result = mutableListOf<MusicHit>()
         var token: String? = null
         var pages = 0
+        val seenTokens = HashSet<String>()
         do {
             val page = itemsPage(accessToken, playlistId, token)
             result += page.items
-            token = page.nextPageToken
+            onPage(result.size)
+            token = nextToken(page.nextPageToken, seenTokens)
             pages++
-        } while (!token.isNullOrBlank() && pages < maxPages)
-        return result.distinctBy { it.videoId }.filter { it.videoId.isNotBlank() }
+        } while (token != null && pages < maxPages)
+        return result
+            .filter { it.videoId.isNotBlank() }
+            .distinctBy { it.videoId }
+    }
+
+    fun parseLikedId(raw: String): String? {
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val first = (root["items"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return null
+        val related = (first["contentDetails"] as? JsonObject)
+            ?.get("relatedPlaylists") as? JsonObject ?: return null
+        return text(related, "likes")?.takeIf { it.isNotBlank() }
     }
 
     fun parsePlaylists(raw: String): YouTubePage<YouTubePlaylistSummary> {
@@ -110,7 +176,7 @@ object YouTubeData {
                 channel = text(snippet, "channelTitle").orEmpty()
             )
         }
-        return YouTubePage(items, nextToken(root))
+        return YouTubePage(items, text(root, "nextPageToken")?.takeIf { it.isNotBlank() })
     }
 
     fun parseItems(raw: String): YouTubePage<MusicHit> {
@@ -123,14 +189,26 @@ object YouTubeData {
                 ?: (entry["contentDetails"] as? JsonObject)?.let { text(it, "videoId") }
                 ?: return@mapNotNull null
             if (videoId.length != 11) return@mapNotNull null
-            val title = text(snippet, "title")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val rawTitle = text(snippet, "title")?.trim().orEmpty()
+            val removed = rawTitle.equals("Deleted video", ignoreCase = true) ||
+                rawTitle.equals("Private video", ignoreCase = true) ||
+                rawTitle.equals("Video unavailable", ignoreCase = true)
+            val title = rawTitle.ifBlank { "Canción no disponible" }
             val artist = listOf("videoOwnerChannelTitle", "channelTitle")
                 .mapNotNull { text(snippet, it)?.takeIf { value -> value.isNotBlank() } }
                 .firstOrNull().orEmpty()
                 .removeSuffix(" - Topic")
-            MusicHit(videoId, title, artist, 0, thumbnail(snippet))
+                .takeUnless { removed }.orEmpty()
+            MusicHit(
+                videoId = videoId,
+                title = title,
+                artist = artist,
+                durationMs = 0,
+                thumbnail = thumbnail(snippet) ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                available = !removed
+            )
         }
-        return YouTubePage(items, nextToken(root))
+        return YouTubePage(items, text(root, "nextPageToken")?.takeIf { it.isNotBlank() })
     }
 
     /** Turns an API page into the same list the link reader produces. */
@@ -143,7 +221,26 @@ object YouTubeData {
             sourceKey = "yt:${summary.id}"
         )
 
-    private fun nextToken(root: JsonObject): String? = text(root, "nextPageToken")?.takeIf { it.isNotBlank() }
+    /** Ends the walk when the API repeats a token; a duplicate would loop forever. */
+    private fun nextToken(raw: String?, seen: MutableSet<String>): String? {
+        val token = raw?.takeIf { it.isNotBlank() } ?: return null
+        return if (seen.add(token)) token else null
+    }
+
+    /** One retry on a 5xx; anything else (401, 403, quota) reaches the caller at once. */
+    private fun fetch(url: String, token: String): String {
+        var lastFailure: YouTubeApiException? = null
+        for (attempt in 0 until 2) {
+            try {
+                return transport(url, token)
+            } catch (error: YouTubeApiException) {
+                lastFailure = error
+                if (error.status !in 500..599) throw error
+                Thread.sleep(300L * (attempt + 1))
+            }
+        }
+        throw lastFailure ?: YouTubeApiException(0, null, "YouTube Data no respondió.")
+    }
 
     private fun text(entry: JsonObject, key: String): String? =
         (entry[key] as? JsonPrimitive)?.contentOrNull

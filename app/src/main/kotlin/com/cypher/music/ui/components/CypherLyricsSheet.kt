@@ -95,6 +95,8 @@ fun CypherLyricsSheet(
     liquidGlassConfig: LiquidGlassConfig = LiquidGlassConfig(),
     ambientColors: AmbientArtworkColors = AmbientArtworkColors(accentColor, accentColor, accentColor),
     showBackground: Boolean = false,
+    /** False while the song is paused: the lyric shimmer stops asking for frames. */
+    animate: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -210,7 +212,8 @@ fun CypherLyricsSheet(
         if (showBackground) {
             LiquidGlassBackground(
                 config = liquidGlassConfig,
-                dynamicColors = ambientColors
+                dynamicColors = ambientColors,
+                animate = animate
             )
         }
 
@@ -351,7 +354,7 @@ fun CypherLyricsSheet(
                     }
                     val softTint = liftPastel(activeTone)
                     val softSecondTint = liftPastel(secondTone)
-                    val shaderPhase = if (lyricsSettings.shaderMode != LyricShaderMode.NONE) {
+                    val shaderPhase = if (lyricsSettings.shaderMode != LyricShaderMode.NONE && animate) {
                         val transition = rememberInfiniteTransition(label = "lyricsShader")
                         transition.animateFloat(
                             initialValue = 0f,

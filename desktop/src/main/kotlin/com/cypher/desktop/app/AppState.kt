@@ -2474,6 +2474,11 @@ class AppState {
                     }
                 )
             }
+            // Same behaviour as Android: the CSV preview fills its own gaps, instead of
+            // waiting for a second click that most people never find.
+            if (plan.unmatched > 0 && YouTubeMusic.binary(snapshot().preferences.ytDlpPath) != null) {
+                resolveSpotifyWithYouTube()
+            }
         }
     }
 
@@ -2666,6 +2671,33 @@ class AppState {
     fun stopImportResolve() = _state.update { it.copy(importBusy = false) }
 
     /**
+     * One YouTube search per row, with the same scoring as the Android importer: several
+     * results per query, a shorter query when the first finds nothing, and no live/remix
+     * swap. Returns null instead of a dubious song.
+     */
+    private suspend fun bestHitFor(
+        row: SpotifyRow,
+        used: Set<String>,
+        configured: String?
+    ): Pair<MusicHit, MatchQuality>? {
+        for (query in SpotifyMatcher.queries(row.title, row.artist)) {
+            val hits = runCatching {
+                YouTubeMusic.search(query, limit = 8, configured = configured)
+            }.getOrNull().orEmpty()
+            val usable = hits.filter { it.videoId.length == 11 && it.videoId !in used }
+            if (usable.isEmpty()) continue
+            val byId = usable.associateBy { "yt_${it.videoId}" }
+            val pool = usable.map { hit ->
+                SpotifyMatcher.Candidate("yt_${hit.videoId}", hit.title, hit.artist, hit.durationMs)
+            }
+            val picked = SpotifyMatcher.pick(row, pool) ?: continue
+            val hit = byId[picked.first.id] ?: continue
+            return hit to picked.second
+        }
+        return null
+    }
+
+    /**
      * Resolves the rows that were not in the library by searching YouTube Music for
      * "title artist". Only a plausible result is kept: a live/remix mismatch is never
      * accepted, and everything stays in the preview until the user confirms.
@@ -2686,6 +2718,7 @@ class AppState {
         _state.update {
             it.copy(importBusy = true, importStatus = "Buscando 0/${pending.size} en YouTube Music…")
         }
+        val ytDlp = snapshot().preferences.ytDlpPath
         resolveJob = scope.launch {
             var current = plan
             var done = 0
@@ -2693,42 +2726,32 @@ class AppState {
             val usedVideos = mutableMapOf<String, String>()
             for (entry in pending) {
                 if (!_state.value.importBusy || _state.value.spotifyPlan == null) break
-                val query = listOf(entry.row.title, entry.row.artist).filter { it.isNotBlank() }.joinToString(" ")
-                val hit = runCatching {
-                    YouTubeMusic.search(query, limit = 1, configured = snapshot().preferences.ytDlpPath).firstOrNull()
-                }.getOrNull()
+                val chosen = bestHitFor(entry.row, usedVideos.keys.toSet(), ytDlp)
                 done++
-                if (hit != null && hit.videoId.length == 11 &&
-                    !SpotifyMatcher.variantMismatch(entry.row.title, hit.title)
-                ) {
-                    val wanted = SpotifyMatcher.normalize(entry.row.title)
-                    val foundTitle = SpotifyMatcher.normalize(hit.title)
-                    val plausible = wanted == foundTitle || foundTitle.contains(wanted) || wanted.contains(foundTitle)
-                    if (plausible && usedVideos[hit.videoId] == null) {
-                        usedVideos[hit.videoId] = entry.key
-                        val id = "yt_${hit.videoId}"
-                        val quality = if (wanted == foundTitle) MatchQuality.MEDIUM else MatchQuality.LOW
-                        val remote = RemoteTrack(
-                            id = id,
-                            videoId = hit.videoId,
-                            title = hit.title,
-                            artist = hit.artist.ifBlank { entry.row.artist },
-                            album = "Cypher",
-                            durationMs = hit.durationMs,
-                            artworkUrl = hit.thumbnail,
-                            source = "YOUTUBE",
-                            available = true,
-                            isrc = entry.row.isrc,
-                            confidence = quality.name,
-                            matchedTrackId = id,
-                            updatedAt = System.currentTimeMillis()
-                        )
-                        current = current.repoint(
-                            entry.key, id, quality, remote,
-                            if (quality == MatchQuality.MEDIUM) "Coincidencia en YouTube Music" else "Resultado de YouTube para revisar"
-                        )
-                        found++
-                    }
+                if (chosen != null) {
+                    val (hit, quality) = chosen
+                    usedVideos[hit.videoId] = entry.key
+                    val id = "yt_${hit.videoId}"
+                    val remote = RemoteTrack(
+                        id = id,
+                        videoId = hit.videoId,
+                        title = hit.title,
+                        artist = hit.artist.ifBlank { entry.row.artist },
+                        album = "Cypher",
+                        durationMs = hit.durationMs,
+                        artworkUrl = hit.thumbnail,
+                        source = "YOUTUBE",
+                        available = true,
+                        isrc = entry.row.isrc,
+                        confidence = quality.name,
+                        matchedTrackId = id,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    current = current.repoint(
+                        entry.key, id, quality, remote,
+                        if (quality == MatchQuality.MEDIUM) "Coincidencia en YouTube Music" else "Resultado de YouTube para revisar"
+                    )
+                    found++
                 }
                 _state.update {
                     it.copy(importStatus = "Buscando $done/${pending.size} en YouTube Music · $found encontradas")

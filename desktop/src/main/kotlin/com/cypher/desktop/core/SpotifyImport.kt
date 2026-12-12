@@ -458,21 +458,114 @@ object SpotifyMatcher {
                 candidateArtist.contains(artist) || artist.contains(candidateArtist) ||
                     artistWords.any { it.length > 1 && it in candidateArtistWords }
                 )
+            // Sharing words is not enough: "Intro" or "Interlude" used to match a random
+            // library song and hide the row from the YouTube search. The artist must agree.
+            if (!sameTitle && !artistLoose) return@forEach
             val durationOk = durationClose(row.durationMs, candidate.durationMs)
             val quality = when {
                 sameTitle && artistExact && durationOk -> MatchQuality.HIGH
                 sameTitle && artistLoose && durationOk -> MatchQuality.MEDIUM
                 sameTitle && artist.isBlank() && durationOk -> MatchQuality.MEDIUM
-                sameTitle -> MatchQuality.LOW
-                artistLoose -> MatchQuality.LOW
-                // A doubled title with no artist overlap is still worth showing: the user
-                // reviews the preview before anything is written to the library.
                 else -> MatchQuality.LOW
             }
             val current = best
             if (current == null || quality.ordinal < current.second.ordinal) best = candidate to quality
         }
         return best
+    }
+
+    /** Lowest score accepted for a result found by text search. */
+    const val MIN_SCORE = 0.45
+
+    /**
+     * Queries tried for one song, longest first. Spotify titles carry decorations that
+     * YouTube does not, and the full artist list ("A, B & C") is too narrow, so the
+     * later queries are short on purpose.
+     */
+    fun queries(title: String, artist: String): List<String> {
+        val cleanTitle = normalize(title).ifBlank { title.trim() }
+        val firstArtist = artist.substringBefore(',')
+            .substringBefore(" & ")
+            .substringBefore(" feat")
+            .trim()
+        return listOf(
+            "$title $firstArtist",
+            "$cleanTitle $firstArtist",
+            "$cleanTitle $artist",
+            cleanTitle
+        ).map { it.replace(noise, " ").trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    /**
+     * How well one candidate names the Spotify row: title words (weighted), artist words
+     * and duration. Same shape as the Android importer, so both platforms agree.
+     */
+    fun score(row: SpotifyRow, candidate: Candidate): Double {
+        val wantedTitle = words(row.title)
+        if (wantedTitle.isEmpty()) return 0.0
+        val foundTitle = words(candidate.title)
+        if (foundTitle.isEmpty()) return 0.0
+
+        val overlap = wantedTitle.count { it in foundTitle }.toDouble() / wantedTitle.size
+        val reverse = foundTitle.count { it in wantedTitle }.toDouble() / foundTitle.size
+        val exact = if (normalize(row.title) == normalize(candidate.title)) 1.0 else 0.0
+        val titleScore = (overlap * 0.60 + reverse * 0.20 + exact * 0.20).coerceIn(0.0, 1.0)
+
+        val wantedArtist = words(row.artist)
+        val foundArtist = words(candidate.artist)
+        val artistScore = if (wantedArtist.isEmpty()) 0.5
+        else wantedArtist.count { it in foundArtist }.toDouble() / wantedArtist.size
+
+        val durationScore = if (row.durationMs > 0 && candidate.durationMs > 0) {
+            (1.0 - abs(row.durationMs - candidate.durationMs) / 30_000.0).coerceIn(0.0, 1.0)
+        } else 0.5
+
+        return titleScore * 0.55 + artistScore * 0.30 + durationScore * 0.15
+    }
+
+    /** Same artist, allowing channels such as "MileyCyrusVEVO" or "Dua Lipa - Topic". */
+    private fun artistAgrees(rowArtist: String, foundArtist: String): Boolean {
+        val wanted = normalize(rowArtist)
+        val found = normalize(foundArtist).removeSuffix("vevo").removeSuffix("topic").trim()
+        if (wanted.isBlank() || found.isBlank()) return false
+        if (found.contains(wanted) || wanted.contains(found)) return true
+        if (found.replace(" ", "").contains(wanted.replace(" ", ""))) return true
+        val wantedWords = words(rowArtist)
+        val foundWords = words(foundArtist)
+        if (wantedWords.isEmpty()) return false
+        return wantedWords.count { it in foundWords }.toDouble() / wantedWords.size >= 0.5
+    }
+
+    /**
+     * Best result of a YouTube search for one row. A live/remix take is never accepted and
+     * a weak text score is refused, so the preview shows nothing instead of a wrong song.
+     */
+    fun pick(row: SpotifyRow, hits: List<Candidate>): Pair<Candidate, MatchQuality>? {
+        val viable = hits.filter { !variantMismatch(row.title, it.title) }
+        if (viable.isEmpty()) return null
+        val best = viable.maxByOrNull { score(row, it) } ?: return null
+        val value = score(row, best)
+        if (value < MIN_SCORE) return null
+        val wanted = normalize(row.title)
+        val wantedWords = words(row.title)
+        val artistWords = words(best.artist)
+        val foundWords = words(best.title)
+        // YouTube writes "The Weeknd - Blinding Lights" or "Blinding Lights (Official
+        // Video)": the extra words are the artist's name, so it is still the same song.
+        val extras = foundWords - wantedWords
+        val sameTitle = normalize(best.title) == wanted || (
+            wantedWords.isNotEmpty() &&
+                wantedWords.all { it in foundWords } &&
+                (extras.size <= 2 || extras.all { it in artistWords })
+            )
+        val quality = if (sameTitle && artistAgrees(row.artist, best.artist)) {
+            MatchQuality.MEDIUM
+        } else {
+            MatchQuality.LOW
+        }
+        return best to quality
     }
 
     /**

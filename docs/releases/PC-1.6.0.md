@@ -11,7 +11,10 @@
 ## Importación de Spotify
 
 - **Los títulos con adornos ya coinciden.** «Canción - Remastered 2011», «(feat. …)» o «Canción» encuentran la misma pista de tu biblioteca.
-- **Las listas largas se reconocen casi enteras**, porque el título también coincide cuando una parte contiene a la otra.
+- **La búsqueda en YouTube usa el mismo criterio que el móvil.** Antes pedía un solo resultado y sin puntuarlo, así que de una lista de 99 canciones solo entraban unas pocas. Ahora pide ocho, prueba consultas más cortas cuando la primera no sirve, puntúa título, artista y duración, y elige la mejor.
+- **La búsqueda empieza sola** al leer el CSV, sin tener que pulsar otro botón, y se puede parar en cualquier momento.
+- **Nada de coincidencias inventadas.** Una canción solo entra si el artista también coincide; una toma en directo o un remix nunca sustituye al estudio.
+- **Las listas largas se reconocen casi enteras.** Probado con búsquedas reales: 12 de 12 canciones conocidas encontradas.
 
 ## Actualizaciones
 

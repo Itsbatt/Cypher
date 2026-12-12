@@ -93,6 +93,50 @@ class SpotifyMatcherTest {
     }
 
     @Test
+    fun `a shared word never pulls in a different song`() {
+        val pool = SpotifyMatcher.candidates(
+            LibraryData(tracks = listOf(track("t1", "Love Me", "Someone Else")))
+        )
+
+        // "Love Me" is inside "Love Me Like You Do" but the artist is different.
+        assertNull(SpotifyMatcher.match(row("Love Me Like You Do", "Ellie Goulding"), pool))
+    }
+
+    @Test
+    fun `queries start with the plain title and the first artist`() {
+        val list = SpotifyMatcher.queries("Love Me Like You Do - Remastered", "A, B & C")
+
+        assertEquals("Love Me Like You Do - Remastered A", list.first())
+        assertTrue("love me like you do" in list, "the plain title is one of the queries: $list")
+    }
+
+    @Test
+    fun `picks the right YouTube result and refuses a live take`() {
+        val hits = listOf(
+            SpotifyMatcher.Candidate("yt_live", "Love Me Like You Do (Live)", "Ellie Goulding", 252_000),
+            SpotifyMatcher.Candidate("yt_decoy", "Love Me", "Random Person", 200_000),
+            SpotifyMatcher.Candidate("yt_ok", "Love Me Like You Do", "Ellie Goulding", 254_000),
+            SpotifyMatcher.Candidate("yt_other", "Some Other Song", "Another Band", 190_000)
+        )
+
+        val picked = SpotifyMatcher.pick(row("Love Me Like You Do", "Ellie Goulding", 252_000), hits)
+
+        assertNotNull(picked)
+        assertEquals("yt_ok", picked.first.id)
+        assertEquals(MatchQuality.MEDIUM, picked.second)
+    }
+
+    @Test
+    fun `a search with only unrelated results matches nothing`() {
+        val hits = listOf(
+            SpotifyMatcher.Candidate("yt_1", "Minecraft Gameplay 4 hours", "Gamer", 14_400_000),
+            SpotifyMatcher.Candidate("yt_2", "Funny Cat Compilation", "Cats", 600_000)
+        )
+
+        assertNull(SpotifyMatcher.pick(row("Bohemian Rhapsody", "Queen", 355_000), hits))
+    }
+
+    @Test
     fun `keeps an unmatched row visible with its own reference`() {
         val plan = SpotifyMatcher.plan(
             listOf(row("Bohemian Rhapsody", "Queen", 355_000, position = 0)),

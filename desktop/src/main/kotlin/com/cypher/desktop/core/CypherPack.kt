@@ -3,16 +3,16 @@ package com.cypher.desktop.core
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
-import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -145,11 +145,7 @@ object CypherPack {
 
             zip.getInputStream(libEntry).use { input ->
                 val raw = input.bufferedReader(Charsets.UTF_8).readText()
-                incomingData = runCatching {
-                    json.decodeFromString<LibraryData>(raw)
-                }.getOrElse {
-                    parseAndroidBackup(raw, current)
-                }
+                incomingData = readLibrary(raw, current)
             }
 
             zip.getEntry("cypher-lyrics.json")?.let { lyricsEntry ->
@@ -186,16 +182,44 @@ object CypherPack {
             val existingTrackIds = current.tracks.map { it.id }.toSet()
             val newTracks = incoming.tracks.filter { it.id !in existingTrackIds }
 
-            val existingPlIds = current.playlists.map { it.id }.toSet()
-            val newPlaylists = incoming.playlists.filter { it.id !in existingPlIds }
+            // Playlists are merged, never replaced: a playlist that already exists on this
+            // PC gets the songs that were missing, so re-importing fills an empty one.
+            val mergedPlaylists = current.playlists.toMutableList()
+            incoming.playlists.forEach { incomingPlaylist ->
+                val byId = mergedPlaylists.indexOfFirst { it.id == incomingPlaylist.id }
+                val index = if (byId >= 0) {
+                    byId
+                } else {
+                    mergedPlaylists.indexOfFirst {
+                        it.name.equals(incomingPlaylist.name, ignoreCase = true)
+                    }
+                }
+                if (index >= 0) {
+                    val existing = mergedPlaylists[index]
+                    mergedPlaylists[index] = existing.copy(
+                        trackIds = (existing.trackIds + incomingPlaylist.trackIds).distinct(),
+                        description = existing.description.ifBlank { incomingPlaylist.description },
+                        artwork = existing.artwork ?: incomingPlaylist.artwork,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                } else {
+                    mergedPlaylists += incomingPlaylist
+                }
+            }
 
             val combinedFavorites = (current.favorites + incoming.favorites).distinct()
-            val combinedRemote = (current.remoteTracks + incoming.remoteTracks).distinctBy { it.id }
+            // The same song can arrive with `yt:` or `yt_`; keep one copy only.
+            val seenVideoIds = HashSet<String>()
+            val combinedRemote = (current.remoteTracks + incoming.remoteTracks)
+                .distinctBy { it.id }
+                .filter { track ->
+                    track.videoId.isBlank() || seenVideoIds.add(track.videoId)
+                }
             val combinedLyrics = (current.lyrics + incoming.lyrics).distinctBy { it.trackId }
 
             current.copy(
                 tracks = current.tracks + newTracks,
-                playlists = current.playlists + newPlaylists,
+                playlists = mergedPlaylists,
                 favorites = combinedFavorites,
                 remoteTracks = combinedRemote,
                 lyrics = combinedLyrics,
@@ -209,57 +233,183 @@ object CypherPack {
         }
     }
 
-    private fun normalizeAndroidTrack(
-        tObj: kotlinx.serialization.json.JsonObject,
-        parsedTracks: MutableList<Track>,
-        parsedRemoteTracks: MutableList<RemoteTrack>
-    ): String? {
-        val rawId = tObj["id"]?.jsonPrimitive?.content ?: return null
-        val sourceType = tObj["sourceType"]?.jsonPrimitive?.content ?: ""
-        val streamUrl = tObj["streamUrl"]?.jsonPrimitive?.content ?: ""
-        val title = tObj["title"]?.jsonPrimitive?.content ?: "Desconocido"
-        val artist = tObj["artist"]?.jsonPrimitive?.content ?: "Desconocido"
-        val album = tObj["album"]?.jsonPrimitive?.content ?: ""
-        val durationMs = tObj["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L
-        val artwork = tObj["artworkUrl"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+    /**
+     * Reads `library.json` from either device.
+     *
+     * Android writes the songs inside each playlist (`tracks`) and the desktop writes
+     * references (`trackIds`). Kotlin can decode the Android document into [LibraryData]
+     * without errors because every field has a default, so the songs of each playlist would
+     * silently become an empty list. That is why the document is inspected first.
+     */
+    private fun readLibrary(raw: String, current: LibraryData): LibraryData {
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+        val playlistArray = root?.get("playlists")?.let { runCatching { it.jsonArray }.getOrNull() }
+        val androidStyle = root != null && (
+            root["appName"] != null ||
+                playlistArray?.any { element ->
+                    (element as? JsonObject)?.get("tracks") != null
+                } == true
+            )
+        if (androidStyle) return parseAndroidBackup(raw, current)
+        return runCatching { json.decodeFromString<LibraryData>(raw) }
+            .getOrElse { parseAndroidBackup(raw, current) }
+    }
 
-        val isYt = rawId.startsWith("yt_") || rawId.startsWith("yt:") ||
-            sourceType.equals("YOUTUBE", ignoreCase = true)
-        if (isYt) {
-            val cleanVid = when {
+    /** A song read from an Android package, before it lands in the library. */
+    private data class IncomingSong(
+        val id: String,
+        val local: Track? = null,
+        val remote: RemoteTrack? = null
+    )
+
+    private fun parseAndroidBackup(raw: String, current: LibraryData): LibraryData {
+        val root = json.parseToJsonElement(raw).jsonObject
+        val playlistsJson = root["playlists"]?.jsonArray ?: emptyList()
+        val favoritesJson = root["favorites"]?.jsonArray ?: emptyList()
+
+        val songs = LinkedHashMap<String, IncomingSong>()
+        // Id written in the file -> id used by this PC (`yt_<video>` becomes `yt:<video>`).
+        val aliases = HashMap<String, String>()
+
+        fun songFrom(obj: JsonObject): IncomingSong? {
+            val rawId = obj.text("id") ?: return null
+            val title = obj.text("title") ?: "Desconocido"
+            val artist = obj.text("artist") ?: "Desconocido"
+            val album = obj.text("album").orEmpty()
+            val durationMs = obj.text("durationMs")?.toLongOrNull() ?: 0L
+            val artwork = obj.text("artworkUrl") ?: obj.text("artwork")
+            val streamUrl = obj.text("streamUrl").orEmpty()
+            val sourceType = obj.text("sourceType").orEmpty()
+            val declaredVideoId = obj.text("videoId").orEmpty()
+
+            val isYouTube = declaredVideoId.isNotEmpty() ||
+                rawId.startsWith("yt_") || rawId.startsWith("yt:") ||
+                sourceType.equals("YOUTUBE", ignoreCase = true)
+
+            if (!isYouTube) {
+                aliases[rawId] = rawId
+                val song = IncomingSong(
+                    id = rawId,
+                    local = Track(
+                        id = rawId,
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        durationMs = durationMs,
+                        artwork = artwork,
+                        path = streamUrl
+                    )
+                )
+                if (!songs.containsKey(rawId)) songs[rawId] = song
+                return songs[rawId]
+            }
+
+            val videoId = when {
+                declaredVideoId.isNotEmpty() -> declaredVideoId
                 rawId.startsWith("yt_") -> rawId.removePrefix("yt_")
                 rawId.startsWith("yt:") -> rawId.removePrefix("yt:")
-                streamUrl.isNotBlank() -> streamUrl.substringAfterLast("v=").substringAfterLast("/").substringBefore("?").substringBefore("&")
-                else -> rawId
+                else -> streamUrl
+                    .substringAfterLast("v=", "")
+                    .substringAfterLast("/")
+                    .substringBefore("?")
+                    .substringBefore("&")
             }.trim()
-            val desktopId = "yt:$cleanVid"
-            parsedRemoteTracks.add(
-                RemoteTrack(
+            // Without a video id the song cannot be played on this PC.
+            if (videoId.isEmpty()) return null
+
+            val desktopId = existingYouTubeId(current, videoId) ?: "yt:$videoId"
+            aliases[rawId] = desktopId
+            aliases[videoId] = desktopId
+            if (!songs.containsKey(desktopId)) {
+                songs[desktopId] = IncomingSong(
                     id = desktopId,
-                    title = title,
-                    artist = artist,
-                    album = album,
-                    durationMs = durationMs,
-                    artworkUrl = artwork,
-                    videoId = cleanVid
+                    remote = RemoteTrack(
+                        id = desktopId,
+                        videoId = videoId,
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        durationMs = durationMs,
+                        artworkUrl = artwork,
+                        source = "YOUTUBE"
+                    )
                 )
-            )
-            return desktopId
+            }
+            return songs[desktopId]
         }
 
-        parsedTracks.add(
-            Track(
-                id = rawId,
-                title = title,
-                artist = artist,
-                album = album,
-                durationMs = durationMs,
-                artwork = artwork,
-                path = streamUrl
+        val parsedPlaylists = mutableListOf<Playlist>()
+        for (pElem in playlistsJson) {
+            val pObj = pElem as? JsonObject ?: continue
+            val name = pObj.text("name") ?: "Playlist"
+            val ids = LinkedHashSet<String>()
+
+            pObj["tracks"]?.jsonArray?.forEach { element ->
+                val song = (element as? JsonObject)?.let(::songFrom)
+                if (song != null) ids += song.id
+            }
+            pObj["trackIds"]?.jsonArray?.forEach { element ->
+                val reference = (element as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (reference.isNotEmpty()) ids += aliases[reference] ?: resolveReference(reference, current)
+            }
+
+            parsedPlaylists += Playlist(
+                id = pObj.text("id") ?: java.util.UUID.randomUUID().toString(),
+                name = name,
+                description = pObj.text("description").orEmpty(),
+                trackIds = ids.toList(),
+                createdAt = pObj.text("createdAt")?.toLongOrNull() ?: 0L,
+                updatedAt = pObj.text("updatedAt")?.toLongOrNull() ?: 0L,
+                artwork = pObj.text("coverUri") ?: pObj.text("artwork")
             )
+        }
+
+        val parsedFavorites = LinkedHashSet<String>()
+        favoritesJson.forEach { element ->
+            when (element) {
+                is JsonObject -> element.let(::songFrom)?.let { parsedFavorites += it.id }
+                is JsonPrimitive -> {
+                    val reference = element.contentOrNull?.trim().orEmpty()
+                    if (reference.isNotEmpty()) {
+                        parsedFavorites += aliases[reference] ?: resolveReference(reference, current)
+                    }
+                }
+                else -> Unit
+            }
+        }
+
+        return LibraryData(
+            tracks = songs.values.mapNotNull { it.local }.distinctBy { it.id },
+            remoteTracks = songs.values.mapNotNull { it.remote }.distinctBy { it.id },
+            playlists = parsedPlaylists,
+            favorites = parsedFavorites.toList(),
+            preferences = current.preferences
         )
-        return rawId
     }
+
+    /** Id this library already uses for the same video, if it has one. */
+    private fun existingYouTubeId(current: LibraryData, videoId: String): String? {
+        val underscore = "yt_$videoId"
+        val colon = "yt:$videoId"
+        current.tracks.firstOrNull { it.id == underscore || it.id == colon }?.let { return it.id }
+        current.remoteTracks.firstOrNull {
+            it.id == underscore || it.id == colon || it.videoId == videoId
+        }?.let { return it.id }
+        return null
+    }
+
+    /** `yt:<id>` and `yt_<id>` both point at the same song; use this library's shape. */
+    private fun resolveReference(reference: String, current: LibraryData): String {
+        val videoId = when {
+            reference.startsWith("yt:") -> reference.removePrefix("yt:")
+            reference.startsWith("yt_") -> reference.removePrefix("yt_")
+            else -> return reference
+        }
+        return existingYouTubeId(current, videoId) ?: reference
+    }
+
+    private fun JsonObject.text(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun parseAndroidLyrics(raw: String): List<LyricDoc> {
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
@@ -282,53 +432,5 @@ object CypherPack {
             }
         }
         return result
-    }
-
-    private fun parseAndroidBackup(raw: String, current: LibraryData): LibraryData {
-        val root = json.parseToJsonElement(raw).jsonObject
-        val playlistsJson = root["playlists"]?.jsonArray ?: emptyList()
-        val favoritesJson = root["favorites"]?.jsonArray ?: emptyList()
-
-        val parsedPlaylists = mutableListOf<Playlist>()
-        val parsedTracks = mutableListOf<Track>()
-        val parsedRemoteTracks = mutableListOf<RemoteTrack>()
-
-        for (pElem in playlistsJson) {
-            val pObj = pElem.jsonObject
-            val id = pObj["id"]?.jsonPrimitive?.content ?: java.util.UUID.randomUUID().toString()
-            val name = pObj["name"]?.jsonPrimitive?.content ?: "Playlist"
-            val desc = pObj["description"]?.jsonPrimitive?.content
-            val coverUri = pObj["coverUri"]?.jsonPrimitive?.content
-            val trackIds = mutableListOf<String>()
-
-            pObj["tracks"]?.jsonArray?.forEach { tElem ->
-                val tid = normalizeAndroidTrack(tElem.jsonObject, parsedTracks, parsedRemoteTracks)
-                if (tid != null) trackIds.add(tid)
-            }
-
-            parsedPlaylists.add(
-                Playlist(
-                    id = id,
-                    name = name,
-                    description = desc ?: "",
-                    artwork = coverUri,
-                    trackIds = trackIds
-                )
-            )
-        }
-
-        val parsedFavorites = mutableListOf<String>()
-        for (fElem in favoritesJson) {
-            val fid = normalizeAndroidTrack(fElem.jsonObject, parsedTracks, parsedRemoteTracks) ?: continue
-            parsedFavorites.add(fid)
-        }
-
-        return LibraryData(
-            tracks = parsedTracks.distinctBy { it.id },
-            remoteTracks = parsedRemoteTracks.distinctBy { it.id },
-            playlists = parsedPlaylists,
-            favorites = parsedFavorites.distinct(),
-            preferences = current.preferences
-        )
     }
 }

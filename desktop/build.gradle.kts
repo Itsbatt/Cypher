@@ -75,7 +75,7 @@ val extractCef by tasks.registering {
     description = "Extracts the CEF natives that are packaged with the installer."
     // El build raíz tiene la caché de configuración activada; esta tarea descomprime con
     // `copy { }` del propio script, que Gradle no puede guardar en la caché.
-    notCompatibleWithConfigurationCache("descomprime CEF con FileSystemOperations del script")
+    notCompatibleWithConfigurationCache("Uses Gradle script object references")
     inputs.files(cefNatives)
     outputs.dir(cefBundleDir)
     doLast {
@@ -183,6 +183,9 @@ val portableZip by tasks.registering(Zip::class) {
 }
 
 tasks.register("packagePortable") {
+    // El guion usa `layout.buildDirectory` dentro de doLast. Gradle no puede guardar esa
+    // referencia del guion en la cache de configuracion, asi que esta tarea la desactiva.
+    notCompatibleWithConfigurationCache("Uses Gradle script object references")
     dependsOn(portableZip)
     doLast {
         println("Portable: " + layout.buildDirectory.dir("dist").get().asFile.absolutePath)

@@ -1899,6 +1899,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pObj.put("updatedAt", p.playlist.updatedAt)
                 pObj.put("isPrivate", p.playlist.isPrivate)
                 val tArray = org.json.JSONArray()
+                // Las referencias en el mismo orden que las canciones: el PC las usa para
+                // reconstruir la lista aunque no lea los objetos completos.
+                val idArray = org.json.JSONArray()
                 for (t in p.tracks) {
                     val tObj = org.json.JSONObject()
                     tObj.put("id", t.id)
@@ -1910,8 +1913,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     tObj.put("streamUrl", t.streamUrl)
                     tObj.put("sourceType", t.sourceType)
                     tArray.put(tObj)
+                    idArray.put(t.id)
                 }
                 pObj.put("tracks", tArray)
+                pObj.put("trackIds", idArray)
                 plArray.put(pObj)
             }
             root.put("playlists", plArray)

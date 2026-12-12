@@ -1191,6 +1191,19 @@ private fun CypherScrubber(
 }
 
 /**
+ * Sectores del deslizador. Durante el arrastre solo se envía un valor al sistema al
+ * cambiar de sector; en cada frame no, porque en Bluetooth son cientos de órdenes.
+ */
+private const val VOLUME_DRAG_SECTORS = 5
+
+private fun volumeSectorOf(value: Float): Int =
+    (value.coerceIn(0f, 1f) * VOLUME_DRAG_SECTORS).toInt().coerceIn(0, VOLUME_DRAG_SECTORS - 1)
+
+/** Centro del sector, para que el índice de volumen del sistema caiga dentro de él. */
+private fun volumeSectorCenter(sector: Int): Float =
+    (sector.coerceIn(0, VOLUME_DRAG_SECTORS - 1) + 0.5f) / VOLUME_DRAG_SECTORS
+
+/**
  * Authentic Apple Music iOS Volume Slider.
  * Continuous rounded 7dp capsule track that dynamically expands to 9dp when touched,
  * without thumb handles, gaps or stop-indicators.
@@ -1204,8 +1217,35 @@ private fun CypherVolumeSlider(
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var dragVolume by remember { mutableFloatStateOf(0f) }
+    var lastSentSector by remember { mutableIntStateOf(-1) }
 
     val activeVolume = if (isDragging) dragVolume else volume.coerceIn(0f, 1f)
+
+    // Primer contacto: un solo valor exacto, sea toque o inicio de arrastre.
+    fun startAt(value: Float) {
+        isDragging = true
+        dragVolume = value
+        lastSentSector = volumeSectorOf(value)
+        onVolumeChange(value)
+    }
+
+    // Arrastre: solo se envía al sistema cuando el dedo entra en otro sector.
+    fun dragTo(value: Float) {
+        isDragging = true
+        dragVolume = value
+        val sector = volumeSectorOf(value)
+        if (sector != lastSentSector) {
+            lastSentSector = sector
+            onVolumeChange(volumeSectorCenter(sector))
+        }
+    }
+
+    // Fin del gesto: se aplica el valor exacto donde quedó el dedo.
+    fun finishDrag() {
+        isDragging = false
+        lastSentSector = -1
+        onVolumeChange(dragVolume)
+    }
 
     val trackHeight by animateDpAsState(
         targetValue = if (isDragging) 9.dp else 7.dp,
@@ -1221,16 +1261,9 @@ private fun CypherVolumeSlider(
                 if (!enabled) return@pointerInput
                 detectTapGestures(
                     onPress = { offset ->
-                        isDragging = true
                         val newVol = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        dragVolume = newVol
-                        onVolumeChange(newVol)
-
-                        val success = tryAwaitRelease()
-                        isDragging = false
-                        if (success) {
-                            onVolumeChange(dragVolume)
-                        }
+                        // Toque seco: un solo valor exacto. Si el dedo arrastra, manda el gesto de arrastre.
+                        if (tryAwaitRelease()) onVolumeChange(newVol)
                     }
                 )
             }
@@ -1238,22 +1271,18 @@ private fun CypherVolumeSlider(
                 if (!enabled) return@pointerInput
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
-                        isDragging = true
                         val newVol = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        dragVolume = newVol
-                        onVolumeChange(newVol)
+                        startAt(newVol)
                     },
                     onDragEnd = {
-                        isDragging = false
+                        finishDrag()
                     },
                     onDragCancel = {
-                        isDragging = false
+                        finishDrag()
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        val newVol = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        dragVolume = newVol
-                        onVolumeChange(newVol)
+                        dragTo((change.position.x / size.width.toFloat()).coerceIn(0f, 1f))
                     }
                 )
             },

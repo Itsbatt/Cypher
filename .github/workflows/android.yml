@@ -85,6 +85,10 @@ jobs:
           rm -f *-unsigned.apk
           sha256sum *.apk > SHA256SUMS.txt
           notes="docs/releases/RELEASE_NOTES_${GITHUB_REF_NAME}.md"
+          # El título sale del encabezado de las notas: corto y limpio para el pop-up de
+          # actualización de la app. Nada de versionCode ni de texto que se corte.
+          title=$(sed -n '1s/^#*[[:space:]]*//p' "$notes" | sed -e 's/[[:space:]]*$//')
+          if [ -z "$title" ]; then title="Cypher v${GITHUB_REF_NAME#v}"; fi
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --title "Cypher ${GITHUB_REF_NAME#v}" --notes-file "$notes"
+            gh release create "$GITHUB_REF_NAME" --title "$title" --notes-file "$notes"
           gh release upload "$GITHUB_REF_NAME" *.apk SHA256SUMS.txt --clobber

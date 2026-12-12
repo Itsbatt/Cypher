@@ -41,6 +41,9 @@ class AudioVolumeManager(private val context: Context) {
     fun setVolumeFraction(fraction: Float) {
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val targetVolume = (fraction.coerceIn(0f, 1f) * max).toInt()
+        // Un índice repetido no cambia nada y en Bluetooth satura el canal de eventos.
+        val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (targetVolume == currentVolume) return
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVolume, 0)
         _volumeFraction.value = fraction.coerceIn(0f, 1f)
     }

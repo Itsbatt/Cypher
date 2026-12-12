@@ -4,8 +4,10 @@ import android.util.Log
 import com.cypher.music.network.StreamingTelemetry
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -57,8 +59,11 @@ class YouTubeStreamResolver(
                     addOption("--no-warnings")
                     addOption("--no-update")
                 }
-                val directUrl = YoutubeDL.getInstance().execute(request)
-                    .out.trim().lines().firstOrNull { it.startsWith("http") }
+                // yt-dlp blocks on Thread.join() while the Python subprocess runs: never on Main.
+                val directUrl = withContext(Dispatchers.IO) {
+                    YoutubeDL.getInstance().execute(request)
+                        .out.trim().lines().firstOrNull { it.startsWith("http") }
+                }
                 if (!directUrl.isNullOrBlank()) {
                     StreamingTelemetry.recordSuccess(tier = 2)
                     StreamingTelemetry.recordTrackResolution(cleanVid, tier = 2)
@@ -86,8 +91,10 @@ class YouTubeStreamResolver(
                     addOption("--no-warnings")
                     addOption("--no-update")
                 }
-                val directUrl = YoutubeDL.getInstance().execute(request)
-                    .out.trim().lines().firstOrNull { it.startsWith("http") }
+                val directUrl = withContext(Dispatchers.IO) {
+                    YoutubeDL.getInstance().execute(request)
+                        .out.trim().lines().firstOrNull { it.startsWith("http") }
+                }
                 if (!directUrl.isNullOrBlank()) {
                     StreamingTelemetry.recordSuccess(tier = 3)
                     StreamingTelemetry.recordTrackResolution(cleanVid, tier = 3)

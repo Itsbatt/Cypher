@@ -9,10 +9,10 @@ tratan como prioritarios.
 
 | Plataforma | Versión | Soporte |
 |---|---|---|
-| Android | 1.5.x | ✅ Recibe arreglos de seguridad |
-| Android | 1.4.x y anteriores | ❌ Solo se documentan, no se parchean |
-| Cypher PC (Windows) | 1.1.x | ✅ Recibe arreglos de seguridad |
-| Cypher PC (Windows) | 1.0.x y anteriores | ❌ Solo se documentan, no se parchean |
+| Android | 1.7.x | ✅ Recibe arreglos de seguridad |
+| Android | 1.6.x y anteriores | ❌ Solo se documentan, no se parchean |
+| Cypher PC (Windows) | 1.7.x | ✅ Recibe arreglos de seguridad |
+| Cypher PC (Windows) | 1.6.x y anteriores | ❌ Solo se documentan, no se parchean |
 
 ## Cómo reportar una vulnerabilidad
 
@@ -27,7 +27,7 @@ disponible.
 
 Incluye, cuando puedas:
 
-- Plataforma y versión exacta (`1.5.0`, `versionCode 21`, `PC 1.1.0`).
+- Plataforma y versión exacta (`1.7.1`, `versionCode 35`, `PC 1.7.0`).
 - Si afecta a reproducción local, streaming, descargas, importación (ZIP/CSV/JSON/enlace),
   letras (LRCLIB), actualizaciones o el backend de sincronización archivado.
 - Una prueba de concepto mínima, sin datos personales ni contenido con derechos de autor.

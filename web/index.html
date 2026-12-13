@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cypher — Música sin pérdidas, streaming híbrido y Liquid Glass</title>
+  <meta name="description" content="Cypher es un ecosistema de música abierto de alta fidelidad para Android y Windows, sin cuentas obligatorias ni nube. Audio local sin pérdidas, streaming híbrido, letras sincronizadas y shaders Liquid Glass." />
+  <meta name="theme-color" content="#07070b" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Cypher — Ecosistema de música abierto" />
+  <meta property="og:description" content="Reproducción local sin pérdidas, streaming híbrido, letras sincronizadas y efectos Liquid Glass para Android y Windows." />
+  <meta property="og:image" content="assets/screenshots/desktop-main.webp" />
+
+  <link rel="icon" type="image/png" href="assets/cypher-logo.png" />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Ambient Background Layers -->
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="liquid-backdrop" aria-hidden="true">
+    <div class="liquid-orb liquid-orb--1"></div>
+    <div class="liquid-orb liquid-orb--2"></div>
+    <div class="liquid-orb liquid-orb--3"></div>
+  </div>
+
+  <!-- Scroll Progress Bar (Right Edge) -->
+  <div class="scroll-rail" aria-hidden="true">
+    <div class="scroll-rail__fill" id="scrollProgress"></div>
+  </div>
+
+  <!-- Floating Pill Navbar -->
+  <header class="nav-wrap" id="navbar">
+    <nav class="nav-pill" aria-label="Navegación principal">
+      <a href="#inicio" class="nav-brand">
+        <img src="assets/cypher-logo.png" alt="Logo de Cypher" class="nav-brand__logo" />
+        <span class="nav-brand__name">Cypher</span>
+      </a>
+
+      <div class="nav-links" id="navLinks">
+        <a href="#caracteristicas" class="nav-link">Características</a>
+        <a href="#capturas" class="nav-link">Capturas</a>
+        <a href="#empezar" class="nav-link">Cómo funciona</a>
+        <a href="#faq" class="nav-link">FAQ</a>
+      </div>
+
+      <div class="nav-actions">
+        <a href="https://github.com/Itsbatt/Cypher" target="_blank" rel="noopener noreferrer" class="nav-icon-btn" aria-label="Repositorio en GitHub" title="GitHub">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
+          </svg>
+        </a>
+        <a href="#descargas" class="btn btn--primary btn--sm">Descargar</a>
+        <button class="nav-toggle" id="navToggle" aria-label="Abrir menú" aria-expanded="false">
+          <span></span>
+          <span></span>
+        </button>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <!-- HERO SECTION -->
+    <section class="hero" id="inicio">
+      <div class="container hero__inner">
+        <div class="hero__badge glass-surface reveal">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span id="heroVersionBadge">Android v1.7.1 · Windows v1.7.0 · GPL-3.0</span>
+        </div>
+
+        <h1 class="hero__title reveal">
+          Tu música. <span class="text-gradient">Sin nube.</span><br />
+          Sonido <span class="sticker-pill glass-surface">a tu manera</span>
+        </h1>
+
+        <p class="hero__subtitle reveal">
+          Ecosistema de música abierto de alta fidelidad para <strong>Android</strong> y <strong>Windows</strong>.
+          Audio local sin pérdidas, streaming híbrido, letras sincronizadas y cero cuentas obligatorias.
+        </p>
+
+        <div class="hero__cta reveal">
+          <a href="#descargas" class="btn btn--primary btn--lg">
+            <span>Descargar Cypher</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </a>
+          <a href="https://github.com/Itsbatt/Cypher" target="_blank" rel="noopener noreferrer" class="btn btn--glass glass-surface btn--lg">
+            <span>Ver código fuente</span>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+          </a>
+        </div>
+
+        <!-- Fanned 3-Phone Stage -->
+        <div class="hero-stage reveal" id="heroStage" aria-label="Vista previa de Cypher en Android">
+          <div class="hero-stage__aura" aria-hidden="true"></div>
+          <div class="phone-fan">
+            <figure class="phone-card phone-card--left glass-surface">
+              <img src="assets/screenshots/android-home.webp" alt="Cypher Android — Pantalla de inicio" loading="eager" />
+            </figure>
+            <figure class="phone-card phone-card--center glass-surface">
+              <img src="assets/screenshots/android-player.webp" alt="Cypher Android — Reproductor" loading="eager" />
+            </figure>
+            <figure class="phone-card phone-card--right glass-surface">
+              <img src="assets/screenshots/android-lyrics.webp" alt="Cypher Android — Letras sincronizadas" loading="eager" />
+            </figure>
+          </div>
+          <div class="hero-stage__fade" aria-hidden="true"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STATS STRIP (Crystal style) -->
+    <section class="stats-strip" aria-label="Especificaciones clave">
+      <div class="container">
+        <div class="stats-grid reveal">
+          <div class="stat-tile">
+            <span class="stat-tile__value">FLAC · ALAC</span>
+            <span class="stat-tile__label">Audio local sin pérdidas</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-tile__value">0 Cuentas</span>
+            <span class="stat-tile__label">Sin nube ni telemetría</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-tile__value">AGSL &amp; SkSL</span>
+            <span class="stat-tile__label">Shaders GPU en tiempo real</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-tile__value">GPL-3.0</span>
+            <span class="stat-tile__label">100 % Código abierto</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BENTO FEATURES GRID (Meulify style) -->
+    <section class="section" id="caracteristicas">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">ECOSISTEMA CYPHER</span>
+          <h2 class="section-title">Todo lo que esperas.<br /><span class="text-muted">Sin suscripciones.</span></h2>
+          <p class="section-desc">Diseñado desde cero en Kotlin para ofrecer fluidez nativa en móvil y escritorio, cuidando cada detalle visual y sonoro.</p>
+        </div>
+
+        <div class="bento-grid">
+          <!-- Card 1 (Wide) -->
+          <article class="bento-card bento-card--wide reveal">
+            <div class="bento-card__glow bento-card__glow--purple" aria-hidden="true"></div>
+            <div class="bento-card__top">
+              <span class="bento-tag">Audio &amp; Streaming</span>
+              <span class="bento-arrow" aria-hidden="true">↗</span>
+            </div>
+            <div class="bento-card__body bento-card__body--split">
+              <div>
+                <h3>Streaming híbrido y local sin pérdidas</h3>
+                <p>Reproduce tus archivos <strong>FLAC, WAV, ALAC, MP3 y AAC/Opus</strong> junto con streaming híbrido (InnerTube + fallback por proxies) en una sola biblioteca unificada.</p>
+                <div class="chip-row">
+                  <span class="chip">InnerTube</span>
+                  <span class="chip">FLAC / WAV</span>
+                  <span class="chip">Perfiles de artista</span>
+                </div>
+              </div>
+              <div class="bento-mini-preview">
+                <img src="assets/screenshots/desktop-main.webp" alt="Vista principal de Cypher Desktop" loading="lazy" />
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 2 -->
+          <article class="bento-card reveal">
+            <div class="bento-card__glow bento-card__glow--cyan" aria-hidden="true"></div>
+            <div class="bento-card__top">
+              <span class="bento-tag">Gráficos GPU</span>
+              <span class="bento-arrow" aria-hidden="true">↗</span>
+            </div>
+            <div class="bento-card__body">
+              <h3>Interfaz Liquid Glass</h3>
+              <p>Shaders <strong>AGSL</strong> (Android) y <strong>SkSL</strong> (Windows) adaptados dinámicamente a los colores de cada carátula, con soporte para <em>Reduced Motion</em>.</p>
+              <div class="chip-row">
+                <span class="chip">Color dinámico</span>
+                <span class="chip">Aero Snap</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 3 -->
+          <article class="bento-card reveal">
+            <div class="bento-card__glow bento-card__glow--pink" aria-hidden="true"></div>
+            <div class="bento-card__top">
+              <span class="bento-tag">LRCLIB Studio</span>
+              <span class="bento-arrow" aria-hidden="true">↗</span>
+            </div>
+            <div class="bento-card__body">
+              <h3>Letras en vivo y tarjetas 1080 px</h3>
+              <p>Letras sincronizadas línea a línea con caché local, modo karaoke (<code>F11</code> en PC) y estudio integrado para exportar versos listos para compartir.</p>
+              <div class="chip-row">
+                <span class="chip">LRCLIB</span>
+                <span class="chip">Modo Karaoke</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 4 -->
+          <article class="bento-card reveal">
+            <div class="bento-card__glow bento-card__glow--purple" aria-hidden="true"></div>
+            <div class="bento-card__top">
+              <span class="bento-tag">Privacidad total</span>
+              <span class="bento-arrow" aria-hidden="true">↗</span>
+            </div>
+            <div class="bento-card__body">
+              <h3>Sin cuentas ni nube</h3>
+              <p>Tu biblioteca es tuya. Exporta e importa todo en paquetes <strong>.cypherpack / ZIP</strong> 100 % compatibles entre móvil y PC, importa desde Spotify y revisa tu <strong>Cypher Wrapped</strong> anual.</p>
+            </div>
+          </article>
+
+          <!-- Card 5 -->
+          <article class="bento-card reveal">
+            <div class="bento-card__glow bento-card__glow--cyan" aria-hidden="true"></div>
+            <div class="bento-card__top">
+              <span class="bento-tag">Motor DSP</span>
+              <span class="bento-arrow" aria-hidden="true">↗</span>
+            </div>
+            <div class="bento-card__body">
+              <h3>Ecualizador, LUFS y Android Auto</h3>
+              <p>Normalización a <strong>-14 LUFS</strong>, ecualizador de 5 bandas en Android y 10 en PC, <em>Bass Boost</em>, <em>Crossfade</em> (0–10 s), temporizador y soporte nativo para <strong>Android Auto</strong>.</p>
+            </div>
+          </article>
+
+          <!-- Card 6 (Wide) -->
+          <article class="bento-card bento-card--wide reveal">
+            <div class="bento-card__glow bento-card__glow--pink" aria-hidden="true"></div>
+            <div class="bento-card__top">
+              <span class="bento-tag">Cypher Connect</span>
+              <span class="bento-arrow" aria-hidden="true">↗</span>
+            </div>
+            <div class="bento-card__body bento-card__body--split">
+              <div>
+                <h3>Control remoto LAN y ecosistema Windows</h3>
+                <p>Controla la reproducción de tu PC desde el móvil por Wi-Fi/LAN con <strong>Cypher Connect</strong>. Incluye radio infinita, <em>Discord Rich Presence</em>, bandeja del sistema y actualizaciones automáticas MSI.</p>
+                <div class="chip-row">
+                  <span class="chip">Wi-Fi / LAN</span>
+                  <span class="chip">Discord RPC</span>
+                  <span class="chip">System Tray</span>
+                </div>
+              </div>
+              <div class="bento-mini-preview">
+                <img src="assets/screenshots/desktop-lyrics.webp" alt="Cypher Desktop — Letras sincronizadas" loading="lazy" />
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLATFORM SHOWCASE (Segmented Switcher like Crystal) -->
+    <section class="section" id="capturas">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">INTERFAZ REAL</span>
+          <h2 class="section-title">Nativo en cada pantalla.</h2>
+
+          <!-- Segmented Pill Switcher -->
+          <div class="platform-switch" role="tablist" aria-label="Seleccionar plataforma">
+            <button class="platform-switch__btn is-active" role="tab" aria-selected="true" data-platform="desktop" id="tabDesktop">
+              <span>💻 Windows Desktop</span>
+              <span class="ver-badge" data-version="desktop">v1.7.0</span>
+            </button>
+            <button class="platform-switch__btn" role="tab" aria-selected="false" data-platform="android" id="tabAndroid">
+              <span>📱 Android</span>
+              <span class="ver-badge" data-version="android">v1.7.1</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Desktop Gallery Panel -->
+        <div class="gallery-panel is-active reveal" id="panel-desktop" role="tabpanel" aria-labelledby="tabDesktop">
+          <div class="gallery-grid gallery-grid--desktop">
+            <figure class="shot-card shot-card--featured" data-lightbox="assets/screenshots/desktop-main.webp" data-caption="Cypher Desktop — Vista principal y cola activa">
+              <img src="assets/screenshots/desktop-main.webp" alt="Cypher Desktop vista principal" loading="lazy" />
+              <figcaption>
+                <span>Inicio y reproducción activa</span>
+                <span class="shot-zoom">Ampliar ↗</span>
+              </figcaption>
+            </figure>
+            <figure class="shot-card" data-lightbox="assets/screenshots/desktop-lyrics.webp" data-caption="Cypher Desktop — Letras sincronizadas y modo ampliado">
+              <img src="assets/screenshots/desktop-lyrics.webp" alt="Cypher Desktop letras sincronizadas" loading="lazy" />
+              <figcaption>
+                <span>Letras sincronizadas</span>
+                <span class="shot-zoom">Ampliar ↗</span>
+              </figcaption>
+            </figure>
+            <figure class="shot-card" data-lightbox="assets/screenshots/desktop-library.webp" data-caption="Cypher Desktop — Playlists y biblioteca local">
+              <img src="assets/screenshots/desktop-library.webp" alt="Cypher Desktop playlists y biblioteca" loading="lazy" />
+              <figcaption>
+                <span>Playlists y biblioteca</span>
+                <span class="shot-zoom">Ampliar ↗</span>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <!-- Android Gallery Panel -->
+        <div class="gallery-panel" id="panel-android" role="tabpanel" aria-labelledby="tabAndroid" hidden>
+          <div class="gallery-grid gallery-grid--android">
+            <figure class="shot-card" data-lightbox="assets/screenshots/android-home.webp" data-caption="Cypher Android — Inicio">
+              <img src="assets/screenshots/android-home.webp" alt="Cypher Android Inicio" loading="lazy" />
+              <figcaption><span>Inicio</span></figcaption>
+            </figure>
+            <figure class="shot-card" data-lightbox="assets/screenshots/android-player.webp" data-caption="Cypher Android — Reproductor Liquid Glass">
+              <img src="assets/screenshots/android-player.webp" alt="Cypher Android Reproductor" loading="lazy" />
+              <figcaption><span>Reproductor</span></figcaption>
+            </figure>
+            <figure class="shot-card" data-lightbox="assets/screenshots/android-lyrics.webp" data-caption="Cypher Android — Letras en vivo">
+              <img src="assets/screenshots/android-lyrics.webp" alt="Cypher Android Letras" loading="lazy" />
+              <figcaption><span>Letras</span></figcaption>
+            </figure>
+            <figure class="shot-card" data-lightbox="assets/screenshots/android-library.webp" data-caption="Cypher Android — Biblioteca">
+              <img src="assets/screenshots/android-library.webp" alt="Cypher Android Biblioteca" loading="lazy" />
+              <figcaption><span>Biblioteca</span></figcaption>
+            </figure>
+            <figure class="shot-card" data-lightbox="assets/screenshots/android-search.webp" data-caption="Cypher Android — Búsqueda y artistas">
+              <img src="assets/screenshots/android-search.webp" alt="Cypher Android Buscar" loading="lazy" />
+              <figcaption><span>Buscar</span></figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- NUMBERED EDITORIAL STEPS (Meulify & Luminate style) -->
+    <section class="section" id="empezar">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">RÁPIDO Y PORTÁTIL</span>
+          <h2 class="section-title">Empieza en 30 segundos.</h2>
+        </div>
+
+        <div class="steps-grid">
+          <article class="step-card reveal">
+            <span class="step-card__num">01</span>
+            <h3>Descarga el binario</h3>
+            <p>Elige el APK para Android (10+) o el instalador MSI / versión portable para Windows desde GitHub Releases.</p>
+          </article>
+          <article class="step-card reveal">
+            <span class="step-card__num">02</span>
+            <h3>Trae tu biblioteca</h3>
+            <p>Añade tus carpetas locales FLAC/MP3, importa tus listas de Spotify sin iniciar sesión o restaura un archivo <code>.cypherpack</code>.</p>
+          </article>
+          <article class="step-card reveal">
+            <span class="step-card__num">03</span>
+            <h3>Escucha sin ataduras</h3>
+            <p>Disfruta de shaders Liquid Glass, ecualizador avanzado, letras sincronizadas y control remoto LAN sin anuncios ni cuentas.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- DOWNLOADS SECTION -->
+    <section class="section" id="descargas">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">DESCARGAS OFICIALES</span>
+          <h2 class="section-title">Lleva Cypher contigo.</h2>
+          <p class="section-desc">Todos los binarios se compilan y publican directamente desde GitHub Actions con verificación SHA-256.</p>
+        </div>
+
+        <div class="downloads-grid">
+          <!-- Android Card -->
+          <article class="dl-card reveal">
+            <div class="dl-card__glow dl-card__glow--purple" aria-hidden="true"></div>
+            <div class="dl-card__header">
+              <div>
+                <span class="dl-card__platform">Android 10+ (API 29–36)</span>
+                <h3>Cypher Android</h3>
+              </div>
+              <span class="dl-version" data-version="android">v1.7.1</span>
+            </div>
+            <p class="dl-card__desc">Incluye shaders AGSL Liquid Glass, DSP de 5 bandas, Android Auto, widget y respaldo portátil.</p>
+            <ul class="dl-files" data-release-files="android">
+              <li><code>app-arm64-v8a-release.apk</code> <span>Recomendado</span></li>
+              <li><code>app-universal-release.apk</code> <span>Universal</span></li>
+              <li><code>SHA256SUMS.txt</code> <span>Verificación</span></li>
+            </ul>
+            <div class="dl-card__actions">
+              <a href="https://github.com/Itsbatt/Cypher/releases/tag/v1.7.1" data-release-link="android" target="_blank" rel="noopener noreferrer" class="btn btn--primary btn--full">
+                Descargar Android <span data-version="android">v1.7.1</span> ↗
+              </a>
+            </div>
+          </article>
+
+          <!-- Windows Card -->
+          <article class="dl-card reveal">
+            <div class="dl-card__glow dl-card__glow--cyan" aria-hidden="true"></div>
+            <div class="dl-card__header">
+              <div>
+                <span class="dl-card__platform">Windows 10 / 11 (x64)</span>
+                <h3>Cypher Desktop</h3>
+              </div>
+              <span class="dl-version" data-version="desktop">v1.7.0</span>
+            </div>
+            <p class="dl-card__desc">Instalador MSI con auto-updater o ZIP portable. Incluye SkSL, EQ de 10 bandas, Discord RPC y Cypher Connect.</p>
+            <ul class="dl-files" data-release-files="desktop">
+              <li><code>CypherMusic-1.7.0.msi</code> <span>Instalador</span></li>
+              <li><code>CypherMusic-1.7.0-windows-portable.zip</code> <span>Portable</span></li>
+              <li><code>JDK 17+ / Compose Desktop</code> <span>Nativo</span></li>
+            </ul>
+            <div class="dl-card__actions">
+              <a href="https://github.com/Itsbatt/Cypher/releases/tag/pc-v1.7.0" data-release-link="desktop" target="_blank" rel="noopener noreferrer" class="btn btn--white btn--full">
+                Descargar Windows <span data-version="desktop">v1.7.0</span> ↗
+              </a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ ACCORDION (2-column dark accordion like Crystal) -->
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">PREGUNTAS FRECUENTES</span>
+          <h2 class="section-title">Dudas rápidas.</h2>
+        </div>
+
+        <div class="faq-grid">
+          <details class="faq-item reveal">
+            <summary>¿Necesito crear una cuenta para usar Cypher?</summary>
+            <p>No. Cypher funciona sin registros, sin servidores en la nube y sin telemetría. Todo tu historial, playlists y preferencias se guardan localmente en tu dispositivo.</p>
+          </details>
+
+          <details class="faq-item reveal">
+            <summary>¿Cómo paso mis playlists entre móvil y PC?</summary>
+            <p>Puedes exportar tu biblioteca completa en un archivo portátil <code>.cypherpack</code> o <code>.zip</code> desde ajustes e importarlo en el otro dispositivo de forma instantánea.</p>
+          </details>
+
+          <details class="faq-item reveal">
+            <summary>¿Puedo importar mis listas de Spotify?</summary>
+            <p>Sí, tanto Android como Desktop permiten importar playlists públicas de Spotify sin necesidad de iniciar sesión ni vincular tu cuenta.</p>
+          </details>
+
+          <details class="faq-item reveal">
+            <summary>¿Qué formatos de audio local soporta?</summary>
+            <p>Soporta reproducción local de alta fidelidad en <strong>FLAC, WAV, ALAC, MP3, AAC y Opus</strong>, junto con normalización -14 LUFS y ecualizador multibanda.</p>
+          </details>
+
+          <details class="faq-item reveal">
+            <summary>¿Los efectos Liquid Glass consumen mucha batería?</summary>
+            <p>Los shaders AGSL/SkSL están acelerados por GPU y optimizados para ser ligeros. Además, puedes activar el modo <em>Reduced Motion</em> si prefieres una interfaz estática.</p>
+          </details>
+
+          <details class="faq-item reveal">
+            <summary>¿El código es realmente abierto?</summary>
+            <p>Sí. Cypher está publicado bajo licencia <strong>GNU General Public License v3.0 (GPL-3.0)</strong> en GitHub. Puedes auditar el código, compilarlo tú mismo o contribuir.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- CLOSING CTA BANNER (Luminate style) -->
+    <section class="section closing-section">
+      <div class="container">
+        <div class="closing-card reveal">
+          <div class="closing-card__glow" aria-hidden="true"></div>
+          <span class="section-kicker">OPEN SOURCE · GPL-3.0</span>
+          <h2>Recupera el control de tu música.</h2>
+          <p>Descarga Cypher gratis para Android o Windows, o explora el código fuente en GitHub.</p>
+          <div class="closing-card__actions">
+            <a href="https://github.com/Itsbatt/Cypher/releases" target="_blank" rel="noopener noreferrer" class="btn btn--primary btn--lg">Ir a Releases</a>
+            <a href="https://github.com/Itsbatt/Cypher/blob/main/docs/PROJECT_DOCUMENTATION.md" target="_blank" rel="noopener noreferrer" class="btn btn--glass btn--lg">Leer documentación</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- FOOTER WITH GIANT WATERMARK (Crystal style) -->
+  <footer class="footer">
+    <div class="container footer__grid">
+      <div class="footer__brand">
+        <a href="#inicio" class="nav-brand">
+          <img src="assets/cypher-logo.png" alt="Cypher" class="nav-brand__logo" />
+          <span class="nav-brand__name">Cypher</span>
+        </a>
+        <p>Ecosistema de música abierto de alta fidelidad para Android y Windows. Sin cuentas ni nube.</p>
+      </div>
+
+      <div class="footer__col">
+        <h4>Producto</h4>
+        <a href="#caracteristicas">Características</a>
+        <a href="#capturas">Capturas</a>
+        <a href="#descargas">Descargas</a>
+        <a href="#faq">FAQ</a>
+      </div>
+
+      <div class="footer__col">
+        <h4>Desarrollo</h4>
+        <a href="https://github.com/Itsbatt/Cypher" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/Itsbatt/Cypher/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/Itsbatt/Cypher/blob/main/docs/PROJECT_DOCUMENTATION.md" target="_blank" rel="noopener noreferrer">Documentación</a>
+        <a href="https://github.com/Itsbatt/Cypher/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">Contribuir</a>
+      </div>
+
+      <div class="footer__col">
+        <h4>Legal</h4>
+        <a href="https://github.com/Itsbatt/Cypher/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Licencia GPL-3.0</a>
+        <a href="https://github.com/Itsbatt/Cypher/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Seguridad</a>
+        <a href="https://github.com/Itsbatt" target="_blank" rel="noopener noreferrer">@Itsbatt</a>
+      </div>
+    </div>
+
+    <div class="container footer__bottom">
+      <span>© 2026 Cypher · Proyecto independiente bajo licencia GPL-3.0</span>
+    </div>
+
+    <div class="footer-watermark" aria-hidden="true">Cypher</div>
+  </footer>
+
+  <!-- LIGHTBOX MODAL -->
+  <div class="lightbox" id="lightbox" hidden aria-modal="true" role="dialog" aria-label="Vista ampliada">
+    <button class="lightbox__close" id="lightboxClose" aria-label="Cerrar">✕</button>
+    <img src="" alt="" id="lightboxImg" class="lightbox__img" />
+    <p id="lightboxCaption" class="lightbox__caption"></p>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>

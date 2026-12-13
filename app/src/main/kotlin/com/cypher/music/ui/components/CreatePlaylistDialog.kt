@@ -29,17 +29,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.cypher.music.data.PlaylistSync
 import com.cypher.music.model.Track
 
 @Composable
 fun CreatePlaylistDialog(
     initialTrack: Track? = null,
+    existingPlaylistNames: List<String> = emptyList(),
     accentColor: Color = Color(0xFFFA243C),
     onDismiss: () -> Unit,
     onConfirm: (name: String, description: String, initialTrack: Track?) -> Unit
 ) {
     var name by remember { mutableStateOf(if (initialTrack != null) "Mi lista de ${initialTrack.artist}" else "") }
     var description by remember { mutableStateOf("") }
+    val isDuplicate = name.isNotBlank() && existingPlaylistNames.any { PlaylistSync.namesMatch(it, name) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -77,6 +80,10 @@ fun CreatePlaylistDialog(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Título de la playlist") },
+                    isError = isDuplicate,
+                    supportingText = if (isDuplicate) {
+                        { Text("Ya existe una playlist con ese nombre", color = Color(0xFFFF6B6B), fontSize = 12.sp) }
+                    } else null,
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color.White,
@@ -128,11 +135,11 @@ fun CreatePlaylistDialog(
 
                     Button(
                         onClick = {
-                            if (name.isNotBlank()) {
+                            if (name.isNotBlank() && !isDuplicate) {
                                 onConfirm(name, description, initialTrack)
                             }
                         },
-                        enabled = name.isNotBlank(),
+                        enabled = name.isNotBlank() && !isDuplicate,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = accentColor,
                             contentColor = Color.White

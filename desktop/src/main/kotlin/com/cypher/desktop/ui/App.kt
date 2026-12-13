@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -107,7 +108,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -288,8 +293,8 @@ fun CypherApp(
                         onCloseWindow = onCloseWindow
                     )
                     Row(
-                        // The dock floats over the content, so the content is not cut
-                        // short: pages scroll behind it instead of stopping at a strip.
+                        // The dock floats over the content, so the side panels stay full height
+                        // while scrollable lists pad their bottom above the dock.
                         Modifier.weight(1f).fillMaxWidth()
                             // A press anywhere outside the dropdown dismisses it, the same way
                             // the field's focus loss does.
@@ -508,7 +513,30 @@ private fun CompactRail(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            LazyColumn(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(bottom = 104.dp)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val fadeHeight = 28.dp.toPx().coerceAtMost(size.height)
+                        if (fadeHeight > 0f && size.height > 0f) {
+                            val startY = (size.height - fadeHeight).coerceAtLeast(0f)
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color.Black, Color.Transparent),
+                                    startY = startY,
+                                    endY = size.height
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                    },
+                contentPadding = PaddingValues(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 items(ui.data.playlists, key = { it.id }) { playlist ->
                     RailPlaylistRow(playlist, ui, accent, state)
                 }
@@ -1640,6 +1668,10 @@ private fun FloatingPlayer(
                 // shader still runs at full density, which keeps the paint path alive.
                 .background(CypherColors.Surface, RoundedCornerShape(22.dp))
                 .cypherGlass(accent, cornerRadiusDp = 22f, opacity = 1f, density = 1f, strength = 0f)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
                 .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

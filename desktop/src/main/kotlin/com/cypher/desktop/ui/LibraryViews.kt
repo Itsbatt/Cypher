@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -737,65 +738,117 @@ fun PlaylistsView(ui: UiState, accent: Color, state: AppState) {
     }
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
+    var sharedCode by remember { mutableStateOf("") }
+    var activePanel by remember { mutableStateOf<String?>(null) } // "NEW" | "CODE" | null
+
     Column(Modifier.fillMaxSize()) {
-        Text(
-            if (ui.data.playlists.isEmpty()) "Crea tu primera playlist" else "${ui.data.playlists.size} playlists",
-            color = CypherColors.TextTertiary,
-            fontSize = 11.sp
-        )
-        var sharedCode by remember { mutableStateOf("") }
-        Spacer(Modifier.height(8.dp))
-        SettingsCard {
-            Text(
-                "Añadir desde un código",
-                color = CypherColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Pega el código o el enlace cypher://p2p que te hayan compartido.",
-                color = CypherColors.TextTertiary, fontSize = 10.sp
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                CypherField(
-                    sharedCode, { sharedCode = it },
-                    "cypher://p2p?d=…", accent, Modifier.weight(1f)
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(LocalShellCard.current)
+                .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(20.dp))
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(46.dp).background(accent.copy(alpha = 0.22f), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.PlaylistPlay, null, tint = accent, modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Playlists", color = CypherColors.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (ui.data.playlists.isEmpty()) "Crea tu primera lista o importa una desde código"
+                    else "${ui.data.playlists.size} listas en tu biblioteca",
+                    color = CypherColors.TextSecondary, fontSize = 11.sp
                 )
-                AddButton("Añadir", accent) {
-                    state.importSharedPlaylist(sharedCode)
-                    sharedCode = ""
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (activePanel == "CODE") accent.copy(alpha = 0.20f)
+                            else CypherColors.Pill
+                        )
+                        .border(
+                            1.dp,
+                            if (activePanel == "CODE") accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { activePanel = if (activePanel == "CODE") null else "CODE" }
+                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        "Desde código",
+                        color = if (activePanel == "CODE") accent else CypherColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                AddButton(if (activePanel == "NEW") "Cerrar" else "Nueva playlist", accent) {
+                    activePanel = if (activePanel == "NEW") null else "NEW"
                 }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-        SettingsCard {
-            Text("Nueva playlist", color = CypherColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                CypherField(name, { name = it }, "Nombre", accent, Modifier.width(240.dp))
-                CypherField(description, { description = it }, "Descripción (opcional)", accent, Modifier.weight(1f))
-                AddButton("Crear", accent) {
-                    val id = state.createPlaylist(name, description)
-                    if (id != null) {
-                        name = ""
-                        description = ""
-                        state.openPlaylist(id)
+        if (activePanel == "CODE") {
+            Spacer(Modifier.height(10.dp))
+            SettingsCard {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CypherField(
+                        sharedCode, { sharedCode = it },
+                        "Pega el código o enlace cypher://p2p?d=…", accent, Modifier.weight(1f)
+                    )
+                    AddButton("Añadir", accent) {
+                        if (sharedCode.isNotBlank()) {
+                            state.importSharedPlaylist(sharedCode)
+                            sharedCode = ""
+                            activePanel = null
+                        }
                     }
                 }
             }
+        } else if (activePanel == "NEW") {
+            Spacer(Modifier.height(10.dp))
+            SettingsCard {
+                val isDuplicate = name.isNotBlank() && state.hasPlaylistName(name)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CypherField(name, { name = it }, "Nombre de la playlist", accent, Modifier.width(240.dp))
+                    CypherField(description, { description = it }, "Descripción (opcional)", accent, Modifier.weight(1f))
+                    AddButton("Crear", accent) {
+                        if (!isDuplicate && name.isNotBlank()) {
+                            val id = state.createPlaylist(name, description)
+                            if (id != null) {
+                                name = ""
+                                description = ""
+                                activePanel = null
+                                state.openPlaylist(id)
+                            }
+                        }
+                    }
+                }
+                if (isDuplicate) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Ya existe una playlist con ese nombre", color = Color(0xFFFF6B6B), fontSize = 11.sp)
+                }
+            }
         }
+
         Spacer(Modifier.height(14.dp))
         if (ui.data.playlists.isEmpty()) {
             // No early return: the enclosing Column is still composing, so bailing out
             // here corrupted the composer stack as soon as the first playlist existed.
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                EmptyState(Icons.Rounded.PlaylistPlay, "Sin playlists", "Ponle nombre arriba y crea la primera.", accent)
+                EmptyState(Icons.Rounded.PlaylistPlay, "Sin playlists", "Pulsa «Nueva playlist» arriba para crear la primera.", accent)
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(220.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                columns = GridCells.Adaptive(176.dp),
+                contentPadding = PaddingValues(bottom = 118.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.weight(1f)
             ) {
@@ -811,17 +864,25 @@ fun PlaylistsView(ui: UiState, accent: Color, state: AppState) {
 private fun PlaylistCard(playlist: Playlist, data: LibraryData, accent: Color, onOpen: () -> Unit) {
     val covers = playlist.trackIds.take(4).mapNotNull { viewOf(data, it) }
     val cover = rememberArtwork(playlist.artwork)
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
     Column(
         Modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(LocalShellCard.current)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(18.dp))
-            .clickable(onClick = onOpen)
-            .padding(14.dp)
+            .background(if (hovered) CypherColors.Card else LocalShellCard.current)
+            .border(
+                1.dp,
+                if (hovered) accent.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.06f),
+                RoundedCornerShape(18.dp)
+            )
+            .hoverable(interaction)
+            .clickable(interactionSource = interaction, indication = null, onClick = onOpen)
+            .padding(12.dp)
     ) {
         Box(
-            Modifier.fillMaxWidth().height(120.dp)
-                .background(CypherColors.Card, RoundedCornerShape(14.dp)),
+            Modifier.fillMaxWidth().aspectRatio(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(CypherColors.Card),
             contentAlignment = Alignment.Center
         ) {
             if (cover != null) {
@@ -829,18 +890,34 @@ private fun PlaylistCard(playlist: Playlist, data: LibraryData, accent: Color, o
                     cover,
                     null,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
+                    modifier = Modifier.fillMaxSize()
                 )
             } else if (covers.isEmpty()) {
-                Icon(Icons.Rounded.PlaylistPlay, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(30.dp))
+                Icon(Icons.Rounded.PlaylistPlay, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(36.dp))
+            } else if (covers.size < 4) {
+                Artwork(covers.first(), 160, accent)
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    covers.take(2).forEach { Artwork(it, 52, accent) }
+                Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.weight(1f).fillMaxWidth()) {
+                        Box(Modifier.weight(1f).fillMaxSize()) { Artwork(covers[0], 90, accent) }
+                        Box(Modifier.weight(1f).fillMaxSize()) { Artwork(covers[1], 90, accent) }
+                    }
+                    Row(Modifier.weight(1f).fillMaxWidth()) {
+                        Box(Modifier.weight(1f).fillMaxSize()) { Artwork(covers[2], 90, accent) }
+                        Box(Modifier.weight(1f).fillMaxSize()) { Artwork(covers[3], 90, accent) }
+                    }
                 }
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(playlist.name, color = CypherColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            playlist.name,
+            color = CypherColors.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         Text("${playlist.trackIds.size} pistas", color = CypherColors.TextTertiary, fontSize = 11.sp)
     }
 }

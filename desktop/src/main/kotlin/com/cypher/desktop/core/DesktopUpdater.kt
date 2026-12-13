@@ -35,7 +35,8 @@ data class AvailableUpdate(
     val releaseNotes: String,
     val msiUrl: String,
     val msiName: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val expectedSha256: String? = null
 )
 
 /**
@@ -47,7 +48,7 @@ data class AvailableUpdate(
  */
 object DesktopUpdater {
 
-    const val CURRENT_VERSION = "1.6.0"
+    const val CURRENT_VERSION = "1.7.0"
     private const val GITHUB_RELEASES_API = "https://api.github.com/repos/Itsbatt/Cypher/releases"
     private const val CYPHER_MSI_UPGRADE_CODE = "25A9F1C7B1F695C4B9E0F2F5F2B7A601"
 
@@ -117,13 +118,16 @@ object DesktopUpdater {
             val msiAsset = latestPcRelease.assets.firstOrNull { it.name.endsWith(".msi", ignoreCase = true) }
                 ?: return@withContext null
 
+            val expectedSha = fetchExpectedSha256(latestPcRelease, msiAsset.name)
+
             AvailableUpdate(
                 version = remoteVersion,
                 tagName = latestPcRelease.tagName,
                 releaseNotes = latestPcRelease.body,
                 msiUrl = msiAsset.downloadUrl,
                 msiName = msiAsset.name,
-                sizeBytes = msiAsset.size
+                sizeBytes = msiAsset.size,
+                expectedSha256 = expectedSha
             )
         }.getOrNull()
     }
@@ -137,9 +141,17 @@ object DesktopUpdater {
         onProgress: (Float) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val updatesDir = Storage.dataDir.resolve("updates").also { Files.createDirectories(it) }
-            val targetMsi = updatesDir.resolve(update.msiName)
-            val tempMsi = updatesDir.resolve("${update.msiName}.tmp")
+            val safeName = update.msiName
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            require(safeName.endsWith(".msi", ignoreCase = true)) {
+                "El recurso del release no es un instalador MSI válido."
+            }
+            val updatesDir = Storage.dataDir.resolve("updates").also { Files.createDirectories(it) }.normalize()
+            val targetMsi = updatesDir.resolve(safeName).normalize()
+            require(targetMsi.startsWith(updatesDir)) { "Ruta de instalador inválida." }
+            val tempMsi = updatesDir.resolve("$safeName.tmp").normalize()
 
             val request = HttpRequest.newBuilder()
                 .uri(URI.create(update.msiUrl))
@@ -153,6 +165,7 @@ object DesktopUpdater {
                 error("Error al descargar la actualización: HTTP ${response.statusCode()}")
             }
 
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
             val contentLength = response.headers().firstValueAsLong("Content-Length").orElse(update.sizeBytes)
             response.body().use { input ->
                 Files.newOutputStream(tempMsi).use { output ->
@@ -162,11 +175,20 @@ object DesktopUpdater {
                         val read = input.read(buffer)
                         if (read <= 0) break
                         output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
                         totalRead += read
                         if (contentLength > 0) {
                             onProgress(totalRead.toFloat() / contentLength.toFloat())
                         }
                     }
+                }
+            }
+
+            if (!update.expectedSha256.isNullOrBlank()) {
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actualSha.equals(update.expectedSha256, ignoreCase = true)) {
+                    Files.deleteIfExists(tempMsi)
+                    error("La verificación SHA-256 del instalador MSI falló.")
                 }
             }
 
@@ -178,6 +200,26 @@ object DesktopUpdater {
             // Close Cypher so files are not locked during installation
             kotlin.system.exitProcess(0)
         }
+    }
+
+    private fun fetchExpectedSha256(release: GithubRelease, msiName: String): String? {
+        val checksumAsset = release.assets.firstOrNull { asset ->
+            val lower = asset.name.lowercase()
+            lower.endsWith(".sha256") || lower.contains("sha256sum") || lower.contains("checksum")
+        } ?: return null
+        val text = runCatching {
+            val req = HttpRequest.newBuilder()
+                .uri(URI.create(checksumAsset.downloadUrl))
+                .header("User-Agent", "CypherDesktop")
+                .timeout(Duration.ofSeconds(10))
+                .GET()
+                .build()
+            val res = httpClient.send(req, HttpResponse.BodyHandlers.ofString())
+            if (res.statusCode() in 200..299) res.body() else null
+        }.getOrNull() ?: return null
+        val hashRegex = Regex("(?i)\\b([a-f0-9]{64})\\b")
+        val line = text.lineSequence().firstOrNull { it.contains(msiName, ignoreCase = true) && hashRegex.containsMatchIn(it) }
+        return line?.let { hashRegex.find(it)?.groupValues?.get(1) }
     }
 
     fun compareVersions(a: String, b: String): Int {

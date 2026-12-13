@@ -57,16 +57,27 @@ class PlaylistRepository(
         }
     }
 
+    fun hasPlaylistWithName(name: String): Boolean =
+        _playlists.value.any { PlaylistSync.namesMatch(it.name, name) }
+
     suspend fun createPlaylist(
         name: String,
         description: String = "",
         coverUri: String? = null,
         initialTracks: List<Track> = emptyList()
-    ): Playlist = withContext(Dispatchers.IO) {
+    ): Playlist? = withContext(Dispatchers.IO) {
+        val cleanName = name.trim().ifEmpty { "Nueva playlist" }
+        val duplicate = roomDb.playlistDao().getAllPlaylists().any {
+            PlaylistSync.namesMatch(it.name.orEmpty(), cleanName)
+        }
+        if (duplicate) {
+            return@withContext null
+        }
+
         val newId = "playlist_${UUID.randomUUID()}"
         val playlist = Playlist(
             id = newId,
-            name = name.trim().ifEmpty { "Nueva playlist" },
+            name = cleanName,
             description = description.trim(),
             coverUri = coverUri,
             createdAt = System.currentTimeMillis(),
@@ -121,12 +132,7 @@ class PlaylistRepository(
 
         val existing = sourceId?.let { roomDb.playlistDao().getPlaylistBySourceId(it) }
             ?: roomDb.playlistDao().getAllPlaylists().firstOrNull {
-                val sameName = if (matchByName) {
-                    PlaylistSync.namesMatch(it.name.orEmpty(), cleanName)
-                } else {
-                    it.name == cleanName
-                }
-                sameName && (matchByName || isSameSyncOrigin(it.description, cleanDescription))
+                PlaylistSync.namesMatch(it.name.orEmpty(), cleanName)
             }
 
         // When merging into a playlist the user owns, keep its description and source link.

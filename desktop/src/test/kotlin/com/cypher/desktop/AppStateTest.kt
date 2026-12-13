@@ -202,4 +202,32 @@ class AppStateTest {
         assertEquals(0xFFE06A6A, state.snapshot().preferences.accent)
         assertEquals(0xFFE06A6A, AppState().snapshot().preferences.accent)
     }
+
+    @Test
+    fun `createPlaylist rejects duplicate names ignoring case and extra spaces`() {
+        val state = stateWithTracks()
+        val firstId = state.createPlaylist("Favoritas Rock")
+        assertTrue(firstId != null)
+        val dupId = state.createPlaylist("  favoritas   rock  ")
+        assertEquals(null, dupId)
+        assertEquals(1, state.snapshot().playlists.count { it.name.equals("Favoritas Rock", ignoreCase = true) })
+    }
+
+    @Test
+    fun `YouTubeImport merges playlists with the same name instead of duplicating`() {
+        val state = stateWithTracks()
+        val localId = state.createPlaylist("Mix Verano")!!
+        val initialData = state.snapshot()
+        val plan = com.cypher.desktop.core.YouTubeImport.Plan(
+            name = "  mix   verano ",
+            description = "De YTM",
+            cover = null,
+            sourceKey = "yt:PL_NEW",
+            hits = listOf(com.cypher.desktop.core.MusicHit("vid1", "Song 1", "Artist 1", 180_000L))
+        )
+        val merged = com.cypher.desktop.core.YouTubeImport.apply(initialData, plan, updateExisting = false)
+        assertEquals(1, merged.data.playlists.size)
+        assertEquals(localId, merged.playlist.id)
+        assertTrue(merged.playlist.trackIds.contains("yt_vid1"))
+    }
 }

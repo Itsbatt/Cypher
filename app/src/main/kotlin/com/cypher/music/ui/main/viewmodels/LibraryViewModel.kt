@@ -187,6 +187,7 @@ class LibraryViewModel(
         viewModelScope.launch {
             val initialList = if (initialTrack != null) listOf(initialTrack) else emptyList()
             val newPlaylist = playlistRepository.createPlaylist(name, description, coverUri, initialList)
+                ?: return@launch
             closeCreatePlaylistDialog()
             _selectedPlaylist.value = newPlaylist
         }

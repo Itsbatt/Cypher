@@ -99,7 +99,7 @@ fun HomeView(ui: UiState, accent: Color, state: AppState) {
             else -> 3
         }
 
-        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(bottom = 118.dp)) {
             item {
                 SectionHeader("PLAYLISTS RECIENTES", accent) {
                     TextButton(onClick = { state.select(Screen.PLAYLISTS) }) {

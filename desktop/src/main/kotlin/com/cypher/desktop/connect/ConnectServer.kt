@@ -188,9 +188,24 @@ class ConnectServer(
 
     override fun close() = stop()
 
+    private fun isTokenValidIfPresent(exchange: HttpExchange): Boolean {
+        val headerToken = exchange.requestHeaders.getFirst("X-Cypher-Token")?.trim()
+        val queryToken = exchange.requestURI.rawQuery
+            ?.split('&')
+            ?.firstOrNull { it.startsWith("token=") }
+            ?.substringAfter("token=")
+            ?.trim()
+        val supplied = headerToken ?: queryToken ?: return true
+        return supplied == token
+    }
+
     private fun handleStatus(exchange: HttpExchange) {
         if (exchange.requestMethod != "GET") {
             exchange.sendResponseHeaders(405, -1)
+            return
+        }
+        if (!isTokenValidIfPresent(exchange)) {
+            exchange.sendResponseHeaders(401, -1)
             return
         }
         val playback = appState.playback.value
@@ -249,7 +264,6 @@ class ConnectServer(
         )
         val jsonBytes = json.encodeToString(status).toByteArray(Charsets.UTF_8)
         exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
-        exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
         exchange.sendResponseHeaders(200, jsonBytes.size.toLong())
         exchange.responseBody.use { it.write(jsonBytes) }
     }
@@ -261,16 +275,16 @@ class ConnectServer(
     }
 
     private fun handleAction(exchange: HttpExchange) {
-        exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
-        exchange.responseHeaders.add("Access-Control-Allow-Methods", "POST, OPTIONS")
-        exchange.responseHeaders.add("Access-Control-Allow-Headers", "Content-Type")
-
         if (exchange.requestMethod == "OPTIONS") {
             exchange.sendResponseHeaders(204, -1)
             return
         }
         if (exchange.requestMethod != "POST") {
             exchange.sendResponseHeaders(405, -1)
+            return
+        }
+        if (!isTokenValidIfPresent(exchange)) {
+            exchange.sendResponseHeaders(401, -1)
             return
         }
 
@@ -407,9 +421,12 @@ class ConnectServer(
      */
     /** Listas del PC, para arrancarlas desde el móvil. */
     private fun handlePlaylists(exchange: HttpExchange) {
-        exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
         if (exchange.requestMethod != "GET") {
             exchange.sendResponseHeaders(405, -1)
+            return
+        }
+        if (!isTokenValidIfPresent(exchange)) {
+            exchange.sendResponseHeaders(401, -1)
             return
         }
         val rows = appState.state.value.data.playlists.map { RemotePlaylist(it.id, it.name, it.trackIds.size) }
@@ -420,9 +437,12 @@ class ConnectServer(
     }
 
     private fun handleStats(exchange: HttpExchange) {
-        exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
         if (exchange.requestMethod != "GET") {
             exchange.sendResponseHeaders(405, -1)
+            return
+        }
+        if (!isTokenValidIfPresent(exchange)) {
+            exchange.sendResponseHeaders(401, -1)
             return
         }
         val rows: List<ListeningRow> = appState.exportListeningRows()
@@ -480,9 +500,10 @@ class ConnectServer(
         </div>
     </div>
     <script>
+        const AUTH_TOKEN = "$token";
         async function fetchStatus() {
             try {
-                const res = await fetch('/api/status');
+                const res = await fetch('/api/status', { headers: { 'X-Cypher-Token': AUTH_TOKEN } });
                 const data = await res.json();
                 document.getElementById('title').textContent = data.title || "Sin reproducción";
                 document.getElementById('artist').textContent = data.artist || "Cypher PC";
@@ -500,7 +521,7 @@ class ConnectServer(
         async function sendAction(act, val) {
             await fetch('/api/action', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Cypher-Token': AUTH_TOKEN },
                 body: JSON.stringify({ action: act, value: val })
             });
             fetchStatus();

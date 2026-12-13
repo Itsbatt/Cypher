@@ -60,7 +60,7 @@ class CypherConnectManager private constructor(private val context: Context) {
      * dejaban al PC sin hilos para contestar al estado. Eso era lo que se veía como
      * «se desconecta solo».
      */
-    private val actionQueue = Channel<String>(Channel.UNLIMITED)
+    private val actionQueue = Channel<String>(64)
     private var actionWorker: Job? = null
 
     /** El volumen se manda cuando el dedo para, no en cada píxel del deslizador. */
@@ -708,7 +708,7 @@ class CypherConnectManager private constructor(private val context: Context) {
                         android.util.Log.w("CypherConnect", "El PC no responde; reintentando")
                     }
                 }
-                delay(if (_isConnected.value) 1000L else 2000L)
+                delay(if (_isConnected.value) 3000L else 5000L)
             }
         }
     }

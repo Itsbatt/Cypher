@@ -26,7 +26,8 @@ enum class StreamSource {
 data class ResolvedStream(
     val url: String,
     val source: StreamSource,
-    val tier: Int
+    val tier: Int,
+    val userAgent: String? = null
 )
 
 /**

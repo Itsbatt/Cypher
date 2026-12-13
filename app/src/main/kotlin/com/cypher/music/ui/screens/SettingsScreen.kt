@@ -294,21 +294,33 @@ fun SettingsScreen(
                         // ZIP / .cypherpack archive
                         var extracted = ""
                         var extractedLyrics = ""
+                        val maxJsonBytes = 16 * 1024 * 1024
+                        fun readBounded(zis: java.util.zip.ZipInputStream): String {
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0
+                            while (true) {
+                                val read = zis.read(buf)
+                                if (read <= 0) break
+                                total += read
+                                if (total > maxJsonBytes) {
+                                    throw IllegalArgumentException("El respaldo supera el tamaño máximo permitido")
+                                }
+                                out.write(buf, 0, read)
+                            }
+                            return out.toString(Charsets.UTF_8.name())
+                        }
                         java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { zis ->
                             var entry = zis.nextEntry
                             while (entry != null) {
                                 when (entry.name) {
                                     "library.json", "cypher-library.json" -> {
                                         if (extracted.isBlank()) {
-                                            extracted = java.io.ByteArrayOutputStream().also { out ->
-                                                zis.copyTo(out)
-                                            }.toString(Charsets.UTF_8.name())
+                                            extracted = readBounded(zis)
                                         }
                                     }
                                     "cypher-lyrics.json" -> {
-                                        extractedLyrics = java.io.ByteArrayOutputStream().also { out ->
-                                            zis.copyTo(out)
-                                        }.toString(Charsets.UTF_8.name())
+                                        extractedLyrics = readBounded(zis)
                                     }
                                 }
                                 zis.closeEntry()

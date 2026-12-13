@@ -36,6 +36,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -100,12 +101,13 @@ class MusicPlayerManager(private val context: Context) {
         }
     }
 
-    private val scope = CoroutineScope(Dispatchers.Main + Job())
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var progressJob: Job? = null
     private var bufferingWatchdogJob: Job? = null
     private var listeningTrackerJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var fadeInJob: Job? = null
+    private var exoResolveJob: Job? = null
 
     // Master volume when the countdown timer started, so cancelling mid-fade puts
     // back exactly what was there instead of a hard-coded value.
@@ -213,6 +215,7 @@ class MusicPlayerManager(private val context: Context) {
 
     init {
         restoreSession()
+        startListeningTracker()
         scope.launch {
             while (true) {
                 delay(5000)
@@ -284,6 +287,7 @@ class MusicPlayerManager(private val context: Context) {
     // 2. YouTube IFrame Player instance
     private var youTubePlayer: YouTubePlayer? = null
     private var pendingYouTubeVideoId: String? = null
+    private var pendingYouTubeStartSeconds: Float = 0f
     private var isYouTubeListenerAttached = false
     private var isPlayingOffline: Boolean = false
 
@@ -1063,13 +1067,15 @@ class MusicPlayerManager(private val context: Context) {
                         var attempt = 0
                         while (StreamUrlPolicy.shouldRetry(attempt)) {
                             Log.w("MusicPlayerManager", "Refreshing expired 403 stream URL for $videoId (attempt ${attempt + 1})")
-                            val freshUrl = try {
-                                com.cypher.music.network.streaming.StreamResolvers.resolve(videoId)?.url
+                            val freshStream = try {
+                                com.cypher.music.network.streaming.StreamResolvers.resolve(videoId)
                             } catch (e: Exception) {
                                 Log.e("MusicPlayerManager", "Failed to refresh 403 stream URL", e)
                                 null
                             }
+                            val freshUrl = freshStream?.url
                             if (!freshUrl.isNullOrEmpty() && freshUrl != failedUrl) {
+                                MediaCacheManager.registerStreamUserAgent(freshUrl, freshStream.userAgent)
                                 val tier = com.cypher.music.network.StreamingTelemetry.lastTierFor(videoId)
                                 val savedPos = _playbackPositionMs.value
                                 val metadata = MediaMetadata.Builder()
@@ -1095,8 +1101,13 @@ class MusicPlayerManager(private val context: Context) {
                             attempt++
                         }
                         Log.w("MusicPlayerManager", "Direct stream unavailable. Switching to official IFrame player engine.")
-                        streamingViaExo = false
-                        youTubePlayer?.loadVideo(videoId, (_playbackPositionMs.value / 1000f))
+                        val fallbackMeta = MediaMetadata.Builder()
+                            .setTitle(track.title)
+                            .setArtist(track.artist)
+                            .setAlbumTitle(track.album)
+                            .setArtworkUri(track.artworkUrl?.let { Uri.parse(it) })
+                            .build()
+                        startStreamingViaIframe(track, videoId, fallbackMeta, _playbackPositionMs.value)
                     }
                 } else if (track != null && streamingViaExo &&
                     track.sourceType == AudioSourceType.YOUTUBE && !isPlayingOffline
@@ -1136,7 +1147,12 @@ class MusicPlayerManager(private val context: Context) {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (exoOwnsAudio) {
                     _state.update { it.copy(isPlaying = isPlaying) }
-                    if (isPlaying) startLocalProgressTracker() else stopLocalProgressTracker()
+                    if (isPlaying) {
+                        startLocalProgressTracker()
+                        restoreVolumeIfSilenced()
+                    } else {
+                        stopLocalProgressTracker()
+                    }
                     PlaybackService.updateService(context)
                 }
             }
@@ -1169,11 +1185,14 @@ class MusicPlayerManager(private val context: Context) {
                 if (exoOwnsAudio) {
                     when (playbackState) {
                         Player.STATE_BUFFERING -> _state.update { it.copy(isBuffering = true) }
-                        Player.STATE_READY -> _state.update {
-                            it.copy(
-                                isBuffering = false,
-                                durationMs = exoPlayer.duration.coerceAtLeast(0L)
-                            )
+                        Player.STATE_READY -> {
+                            _state.update {
+                                it.copy(
+                                    isBuffering = false,
+                                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                                )
+                            }
+                            precacheNextTrack()
                         }
                         Player.STATE_ENDED -> {
                             if (_sleepTimerMode.value == SleepTimerMode.END_OF_TRACK) {
@@ -1195,9 +1214,12 @@ class MusicPlayerManager(private val context: Context) {
         this.youTubePlayer = ytPlayer
 
         pendingYouTubeVideoId?.let { vid ->
-            Log.d("AppleMusicPlayer", "Loading pending video: $vid")
-            ytPlayer.loadVideo(vid, 0f)
+            Log.d("AppleMusicPlayer", "Loading pending video: $vid at ${pendingYouTubeStartSeconds}s")
+            val targetVol = ((lastAppliedVolume.takeIf { it > 0.01f } ?: 1f) * 100).toInt()
+            ytPlayer.setVolume(targetVol)
+            ytPlayer.loadVideo(vid, pendingYouTubeStartSeconds)
             pendingYouTubeVideoId = null
+            pendingYouTubeStartSeconds = 0f
         }
 
         if (!isYouTubeListenerAttached) {
@@ -1320,7 +1342,10 @@ class MusicPlayerManager(private val context: Context) {
                 }
             })
         }
+    }
 
+    private fun startListeningTracker() {
+        listeningTrackerJob?.cancel()
         // 5. Effective Listening Time Tracker
         listeningTrackerJob = scope.launch(Dispatchers.Default) {
             var lastTick = System.currentTimeMillis()
@@ -1329,7 +1354,7 @@ class MusicPlayerManager(private val context: Context) {
                 val now = System.currentTimeMillis()
                 val curState = _state.value
                 val track = curState.currentTrack
-                if (curState.isPlaying && track != null) {
+                if (curState.isPlaying && !curState.isBuffering && track != null) {
                     val elapsed = (now - lastTick).coerceIn(0L, 2500L)
                     if (elapsed > 0) {
                         val countPlay = playCountTracker.onTick(
@@ -1343,10 +1368,9 @@ class MusicPlayerManager(private val context: Context) {
                         }
                     }
 
-                    // Some WebView builds never deliver onCurrentSecond, so the IFrame
-                    // clock stays at 0 even while audio plays. Advance a fallback clock
-                    // from real elapsed time instead of treating it as a stall (which
-                    // used to reload the track from the beginning and then skip).
+                    // Some WebView builds never deliver onCurrentSecond while audio actually
+                    // plays. Only advance the fallback clock when the player is already in
+                    // PLAYING state (never force isPlaying=true while still loading).
                     if (track.sourceType == AudioSourceType.YOUTUBE && !exoOwnsAudio &&
                         !userPausedDuringLoad && now - lastSecondReportAt > 1500L
                     ) {
@@ -1355,13 +1379,7 @@ class MusicPlayerManager(private val context: Context) {
                         val bounded = if (dur > 0) advanced.coerceAtMost(dur) else advanced
                         lastSecondReportAt = now
                         _playbackPositionMs.value = bounded
-                        _state.update {
-                            it.copy(
-                                currentPositionMs = bounded,
-                                isPlaying = true,
-                                isBuffering = false
-                            )
-                        }
+                        _state.update { it.copy(currentPositionMs = bounded) }
                         if (dur > 0) {
                             _playbackProgress.value = (bounded.toFloat() / dur).coerceIn(0f, 1f)
                         }
@@ -1369,7 +1387,7 @@ class MusicPlayerManager(private val context: Context) {
 
                     // YouTube audio lives in the WebView: if its clock stops moving
                     // while we believe it is playing, recover or skip the track.
-                    if (track.sourceType == AudioSourceType.YOUTUBE && !exoOwnsAudio && !curState.isBuffering) {
+                    if (track.sourceType == AudioSourceType.YOUTUBE && !exoOwnsAudio) {
                         val position = curState.currentPositionMs
                         if (position == lastStallPositionMs) {
                             stalledTicks++
@@ -1426,8 +1444,10 @@ class MusicPlayerManager(private val context: Context) {
                         // Let the active track resolve and start buffering first without contention.
                         delay(3000L)
                         Log.d("AppleMusicPlayer", "Gapless Pre-cache: Resolving next track stream: '${nextTrack.title}' ($videoId)")
-                        val url = com.cypher.music.network.streaming.StreamResolvers.resolve(videoId)?.url
+                        val resolved = com.cypher.music.network.streaming.StreamResolvers.resolve(videoId)
+                        val url = resolved?.url
                         if (!url.isNullOrEmpty()) {
+                            MediaCacheManager.registerStreamUserAgent(url, resolved.userAgent)
                             streamUrlPrecacheMap[videoId] = CachedStreamUrl(url, System.currentTimeMillis())
                             MediaCacheManager.prefetchStreamChunk(context, url)
                             Log.i("AppleMusicPlayer", "Gapless Pre-cache: Stream + 512KB buffer ready for $videoId (tier=${com.cypher.music.network.StreamingTelemetry.lastTierFor(videoId)})")
@@ -1544,8 +1564,9 @@ class MusicPlayerManager(private val context: Context) {
         }
         persistSession(force = true)
 
-        // Trigger pre-caching for subsequent queue tracks
-        precacheNextTrack()
+        // Cancel any previous pre-cache or stream resolution so it doesn't contend with the new track.
+        precacheJob?.cancel()
+        exoResolveJob?.cancel()
 
         stallReloadTrackId = null
         lastStallPositionMs = -1L
@@ -1568,7 +1589,45 @@ class MusicPlayerManager(private val context: Context) {
             val started = awaitTrackStart(loadToken, deadline)
             if (!started && !userPausedDuringLoad && loadToken == loadAttemptToken) {
                 if (streaming) {
-                    Log.w("AppleMusicPlayer", "No start event for '${track.title}' yet; keeping playback")
+                    // A slow network is not a broken engine. While ExoPlayer is still
+                    // loading, keep it: swapping engines here cut the sound of songs
+                    // that only needed a few more seconds.
+                    val stillLoading = streamingViaExo &&
+                        exoPlayer.playerError == null &&
+                        exoPlayer.playbackState == Player.STATE_BUFFERING &&
+                        exoPlayer.isLoading
+                    if (stillLoading) {
+                        Log.i(
+                            "AppleMusicPlayer",
+                            "'${track.title}' still loading after ${deadline}ms; keeping the current engine"
+                        )
+                        return@launch
+                    }
+                    // The engine is stopped, idle or failed: one retry with the
+                    // IFrame engine, then skip the song honestly.
+                    val videoId = extractVideoId(track.streamUrl.ifEmpty { track.id })
+                    if (iframeRetryTrackId != track.id) {
+                        iframeRetryTrackId = track.id
+                        Log.w(
+                            "AppleMusicPlayer",
+                            "No start event for '${track.title}' in ${deadline}ms; retrying with the IFrame engine"
+                        )
+                        streamUrlPrecacheMap.remove(videoId)
+                        startStreamingViaIframe(
+                            track,
+                            videoId,
+                            MediaMetadata.Builder()
+                                .setTitle(track.title)
+                                .setArtist(track.artist)
+                                .setAlbumTitle(track.album)
+                                .setArtworkUri(track.artworkUrl?.let { Uri.parse(it) })
+                                .build(),
+                            _playbackPositionMs.value
+                        )
+                    } else {
+                        Log.w("AppleMusicPlayer", "No start event for '${track.title}' after both engines")
+                        onTrackLoadFailed(track, "stream did not start in ${deadline}ms")
+                    }
                 } else {
                     Log.w("AppleMusicPlayer", "Playback did not start in ${deadline}ms; retrying '${track.title}' once")
                     _state.update { it.copy(isBuffering = true) }
@@ -1627,8 +1686,13 @@ class MusicPlayerManager(private val context: Context) {
                 exoPlayer.play()
                 Log.i("AppleMusicPlayer", "Playing '${track.title}' via ExoPlayer (offlineVault=$isPlayingOffline)")
                 ensurePlaybackService()
+                startFadeIn()
             } else {
                 stopLocalProgressTracker()
+                // Start the foreground service immediately while the app is still in the
+                // foreground from the user's tap; waiting 10s for stream resolution causes
+                // ForegroundServiceStartNotAllowedException if the user locks the screen.
+                ensurePlaybackService()
                 val videoId = extractVideoId(track.streamUrl.ifEmpty { track.id })
                 requestedYouTubeVideoId = videoId
                 loadedYouTubeVideoId = null
@@ -1638,9 +1702,6 @@ class MusicPlayerManager(private val context: Context) {
                 // app showing a playing song while only the silent carrier advanced.
                 startStreamingViaExo(track, videoId, loadToken, metadata, safeStartMs)
             }
-
-            // Smooth crossfade fade-in for incoming track
-            startFadeIn()
         } catch (e: Exception) {
             Log.e("AppleMusicPlayer", "Error in playTrack", e)
             _state.update { it.copy(isBuffering = false) }
@@ -1696,17 +1757,20 @@ class MusicPlayerManager(private val context: Context) {
     ) {
         streamingViaExo = false
         pendingYouTubeVideoId = null
+        exoResolveJob?.cancel()
         // Resolution can take seconds on a slow network, so stop the old engine before
         // waiting: the previous track must not keep playing under the new one.
         silencePreviousAudio()
-        scope.launch {
+        exoResolveJob = scope.launch {
             val cached = streamUrlPrecacheMap[videoId]
             val cachedUrl = cached
                 ?.takeIf { StreamUrlPolicy.isFresh(it.resolvedAtMs, System.currentTimeMillis()) }
                 ?.url
-            val directUrl = cachedUrl ?: try {
+            val resolved = if (cachedUrl != null) null else try {
                 withContext(Dispatchers.IO) {
-                    com.cypher.music.network.streaming.StreamResolvers.resolve(videoId)?.url
+                    kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                        com.cypher.music.network.streaming.StreamResolvers.resolve(videoId)
+                    }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1714,12 +1778,14 @@ class MusicPlayerManager(private val context: Context) {
                 Log.w("AppleMusicPlayer", "Could not resolve a direct stream for $videoId", e)
                 null
             }
+            val directUrl = cachedUrl ?: resolved?.url
             if (token != loadAttemptToken) return@launch
             if (directUrl.isNullOrBlank()) {
                 Log.w("AppleMusicPlayer", "No direct stream for $videoId; using the IFrame engine")
                 startStreamingViaIframe(track, videoId, metadata, startPositionMs)
                 return@launch
             }
+            MediaCacheManager.registerStreamUserAgent(directUrl, resolved?.userAgent)
             streamUrlPrecacheMap[videoId] = CachedStreamUrl(directUrl, System.currentTimeMillis())
             youTubePlayer?.pause()
             streamingViaExo = true
@@ -1764,11 +1830,22 @@ class MusicPlayerManager(private val context: Context) {
         metadata: MediaMetadata,
         startPositionMs: Long = 0L
     ) {
+        exoResolveJob?.cancel()
         streamingViaExo = false
         requestedYouTubeVideoId = videoId
         loadedYouTubeVideoId = null
         try {
-            exoPlayer.setAudioAttributes(AudioAttributes.DEFAULT, false)
+            // The silent carrier keeps the media session alive while the WebView makes
+            // the sound. It MUST NOT request audio focus (handleAudioFocus = false),
+            // otherwise ExoPlayer steals focus from the WebView and causes an infinite
+            // PLAYING -> PAUSED -> BUFFERING stutter loop.
+            exoPlayer.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .setUsage(C.USAGE_MEDIA)
+                    .build(),
+                false
+            )
             exoPlayer.volume = 0f
             exoPlayer.repeatMode = Player.REPEAT_MODE_ONE
             val silentUri = Uri.parse("android.resource://${context.packageName}/${com.cypher.music.R.raw.silence}")
@@ -1787,12 +1864,15 @@ class MusicPlayerManager(private val context: Context) {
 
         val player = youTubePlayer
         val startSeconds = (startPositionMs / 1000f).coerceAtLeast(0f)
+        val targetVol = ((lastAppliedVolume.takeIf { it > 0.01f } ?: 1f) * 100).toInt()
         if (player != null) {
             Log.d("AppleMusicPlayer", "Calling youTubePlayer.loadVideo($videoId, $startSeconds)")
+            player.setVolume(targetVol)
             player.loadVideo(videoId, startSeconds)
         } else {
             Log.w("AppleMusicPlayer", "youTubePlayer not attached yet, queued as pending: $videoId")
             pendingYouTubeVideoId = videoId
+            pendingYouTubeStartSeconds = startSeconds
         }
     }
 
@@ -2202,6 +2282,23 @@ class MusicPlayerManager(private val context: Context) {
         return fraction.takeIf { it < 1f }
     }
 
+    /**
+     * A cancelled fade ramp, a silent carrier or an old volume write could leave the
+     * player near zero while the queue says it plays. Put the user's volume back.
+     */
+    private fun restoreVolumeIfSilenced() {
+        if (sleepTimerFadeFraction() != null) return
+        if (fadeInJob?.isActive == true) return
+        if (!exoOwnsAudio) return
+        if (lastAppliedVolume <= 0.01f) return
+        if (kotlin.math.abs(exoPlayer.volume - lastAppliedVolume) < 0.01f) return
+        Log.w(
+            "AppleMusicPlayer",
+            "Volumen restaurado a %.2f (estaba en %.2f)".format(lastAppliedVolume, exoPlayer.volume)
+        )
+        setMasterPlaybackVolume(lastAppliedVolume)
+    }
+
     private fun startFadeIn() {
         fadeInJob?.cancel()
         // A track starting inside the sleep fade keeps the faded volume instead of
@@ -2210,8 +2307,9 @@ class MusicPlayerManager(private val context: Context) {
             setMasterPlaybackVolume(sleepFadeBaseline * fraction)
             return
         }
+        val targetVol = lastAppliedVolume.takeIf { it > 0.01f } ?: 1f
         if (crossfadeSeconds <= 0) {
-            setMasterPlaybackVolume(1f)
+            setMasterPlaybackVolume(targetVol)
             return
         }
         fadeInJob = scope.launch {
@@ -2219,11 +2317,11 @@ class MusicPlayerManager(private val context: Context) {
             val steps = (crossfadeSeconds * 10).coerceAtLeast(10)
             val stepDelay = (crossfadeSeconds * 1000L) / steps
             for (i in 0..steps) {
-                val vol = i.toFloat() / steps
+                val vol = (i.toFloat() / steps) * targetVol
                 setMasterPlaybackVolume(vol)
                 delay(stepDelay)
             }
-            setMasterPlaybackVolume(1f)
+            setMasterPlaybackVolume(targetVol)
         }
     }
 

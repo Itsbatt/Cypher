@@ -27,4 +27,18 @@ object YouTubeHttp {
             .readTimeout(10, TimeUnit.SECONDS)
             .build()
     }
+
+    /**
+     * Client for ExoPlayer media streaming: shares [YouTubeDns] DoH bypass while
+     * allowing CDN redirects and longer read timeouts.
+     */
+    val streamingClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(YouTubeDns())
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
 }

@@ -14,7 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -192,14 +192,34 @@ object MediaCacheManager {
         }
     }
 
-    const val EXO_USER_AGENT = "Cypher/1.0 (Linux; Android)"
+    const val EXO_USER_AGENT = com.cypher.music.network.streaming.YouTubeHttp.ANDROID_USER_AGENT
+
+    private val streamUserAgents = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun registerStreamUserAgent(url: String, userAgent: String?) {
+        if (url.isBlank() || userAgent.isNullOrBlank()) return
+        if (streamUserAgents.size > 256) {
+            streamUserAgents.clear()
+        }
+        streamUserAgents[url] = userAgent
+    }
+
+    private val exoOkHttpClient: OkHttpClient by lazy {
+        com.cypher.music.network.streaming.YouTubeHttp.streamingClient.newBuilder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val customUa = streamUserAgents[req.url.toString()]
+                val updated = req.newBuilder()
+                    .header("User-Agent", customUa ?: EXO_USER_AGENT)
+                    .build()
+                chain.proceed(updated)
+            }
+            .build()
+    }
 
     fun buildCacheDataSourceFactory(context: Context): CacheDataSource.Factory {
         val cache = getSimpleCache(context)
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(10000)
-            .setReadTimeoutMs(15000)
+        val httpDataSourceFactory = OkHttpDataSource.Factory(exoOkHttpClient)
             .setUserAgent(EXO_USER_AGENT)
 
         val upstreamFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
@@ -462,16 +482,38 @@ object MediaCacheManager {
     }
 
     /** Retries downloads that were interrupted by a reboot, a crash or a kill. */
+    private fun hasInternetConnection(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
     suspend fun resumePendingDownloads(context: Context) = withContext(Dispatchers.IO) {
         val queue = readQueue(context)
         if (queue.length() == 0) return@withContext
+        if (!hasInternetConnection(context)) {
+            Log.i(TAG, "Skipping pending downloads resume: no validated internet connection")
+            return@withContext
+        }
+        var consecutiveFailures = 0
         for (index in 0 until queue.length()) {
             val track = trackFromJson(queue.optJSONObject(index) ?: continue) ?: continue
             if (isTrackDownloaded(context, track.id)) {
                 removeQueuedDownload(context, track.id)
                 continue
             }
-            downloadTrackOffline(context, track)
+            val file = downloadTrackOffline(context, track)
+            if (file == null) {
+                consecutiveFailures++
+                if (consecutiveFailures >= 2 || !hasInternetConnection(context)) {
+                    Log.w(TAG, "Pausing pending downloads resume after $consecutiveFailures failures")
+                    break
+                }
+            } else {
+                consecutiveFailures = 0
+            }
         }
     }
 

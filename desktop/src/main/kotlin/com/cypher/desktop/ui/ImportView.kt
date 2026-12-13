@@ -207,11 +207,30 @@ private fun YouTubePane(ui: UiState, accent: Color, state: AppState) {
         }
         if (ui.youtubeLibrary.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            Text(
-                "TUS PLAYLISTS · ${ui.youtubeLibrary.size}",
-                color = CypherColors.TextTertiary, fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(4.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "TUS PLAYLISTS · ${ui.youtubeLibrary.size}",
+                    color = CypherColors.TextTertiary, fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Bold
+                )
+                Button(
+                    onClick = state::importAllYouTubeLibrary,
+                    enabled = !ui.importBusy && !ui.youtubeLibraryBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = Color(0xFF14101A),
+                        disabledContainerColor = CypherColors.Pill,
+                        disabledContentColor = CypherColors.TextTertiary
+                    ),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Importar toda la biblioteca", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
             LazyColumn(Modifier.heightIn(max = 236.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(ui.youtubeLibrary, key = { it.id }) { summary ->
                     Row(

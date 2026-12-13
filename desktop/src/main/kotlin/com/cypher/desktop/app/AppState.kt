@@ -33,7 +33,8 @@ import com.cypher.shared.stats.StatsSync
 import com.cypher.desktop.player.AudioPlayer
 import com.cypher.desktop.player.YouTubeEmbed
 import com.cypher.desktop.player.YouTubeWindow
-import com.cypher.desktop.importers.YouTubeOAuth
+import com.cypher.desktop.importers.YouTubeMusicAccount
+import com.cypher.desktop.importers.YouTubeMusicSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -220,13 +221,22 @@ class AppState {
     private var resolveJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var sleepAtSongEnd: Boolean = false
-    /** Consent for the importer only: memory-only, never written to disk or logged. */
-    private var youtubeTokens: YouTubeOAuth.Tokens? = null
+    /** YouTube Music cookie session (same InnerTube mechanism as Android). */
+    private var youtubeSession: YouTubeMusicSession? = null
 
     private var playStartedAt: Long = 0
     private var playStartedTrack: Track? = null
 
     init {
+        YouTubeMusicAccount.loadSession()?.let { saved ->
+            youtubeSession = saved
+            _state.update {
+                it.copy(
+                    youtubeConnected = true,
+                    youtubeEmail = saved.email ?: "Cuenta de YouTube Music"
+                )
+            }
+        }
         val prefs = _state.value.data.preferences
         player.normalizeVolume = prefs.normalizeVolume
         player.replayGain = prefs.replayGain
@@ -2482,29 +2492,29 @@ class AppState {
         }
     }
 
-    /** Loads the signed-in account's own playlists (YouTube Data API, read-only). */
+    /** Opens YouTube Music login in embedded Chromium (works for any account, same as Android). */
     fun connectYouTube() {
         if (_state.value.youtubeConnecting) return
         _state.update { it.copy(youtubeConnecting = true, importStatus = null) }
         scope.launch {
             val result = runCatching {
-                YouTubeOAuth().signIn()
+                YouTubeMusicAccount.signIn()
             }
             result.onSuccess { session ->
-                youtubeTokens = session
+                youtubeSession = session
                 _state.update {
                     it.copy(
                         youtubeConnecting = false,
                         youtubeConnected = true,
-                        youtubeEmail = session.email,
-                        importStatus = "Cuenta de Google conectada. Pulsa «Cargar mis playlists»."
+                        youtubeEmail = session.email ?: "Cuenta de YouTube Music",
+                        importStatus = "Sesión de YouTube Music iniciada. Pulsa «Cargar mis playlists»."
                     )
                 }
             }.onFailure { error ->
                 _state.update {
                     it.copy(
                         youtubeConnecting = false,
-                        importStatus = "No se pudo conectar con Google: ${error.message ?: "error desconocido"}"
+                        importStatus = "No se pudo iniciar sesión en YouTube Music: ${error.message ?: "error desconocido"}"
                     )
                 }
             }
@@ -2512,31 +2522,22 @@ class AppState {
     }
 
     fun disconnectYouTube() {
-        youtubeTokens = null
+        youtubeSession = null
+        YouTubeMusicAccount.clearSession()
         _state.update {
             it.copy(youtubeConnected = false, youtubeEmail = null, youtubeLibrary = emptyList(), youtubePlan = null)
         }
     }
 
-    /**
-     * A token that can still be used: the one-hour grant is renewed silently, so a long
-     * sync (a 200-song playlist over several pages) does not die halfway.
-     */
-    private fun youtubeToken(): String? {
-        val current = youtubeTokens ?: return null
-        if (System.currentTimeMillis() < current.expiresAt - 60_000L) return current.accessToken
-        val renewed = YouTubeOAuth().refresh(current)
-        if (renewed != null) {
-            youtubeTokens = renewed
-            return renewed.accessToken
-        }
-        youtubeTokens = null
-        return null
+    private fun activeYouTubeSession(): YouTubeMusicSession? {
+        val current = youtubeSession ?: YouTubeMusicAccount.loadSession()?.also { youtubeSession = it }
+        return current?.takeIf { it.isLoggedIn }
     }
 
     /** A dead session reads as disconnected, never as an account with no playlists. */
     private fun handleYouTubeSessionLost(message: String) {
-        youtubeTokens = null
+        youtubeSession = null
+        YouTubeMusicAccount.clearSession()
         _state.update {
             it.copy(
                 youtubeConnected = false,
@@ -2553,10 +2554,10 @@ class AppState {
 
     fun loadYouTubeLibrary() {
         if (_state.value.importBusy) return
-        val token = youtubeToken()
-        if (token.isNullOrBlank()) {
+        val session = activeYouTubeSession()
+        if (session == null) {
             _state.update { it.copy(youtubeConnected = false, youtubeEmail = null) }
-            notify("Conecta tu cuenta de Google para ver tus playlists de YouTube Music.")
+            notify("Inicia sesión en YouTube Music para ver tus playlists.")
             return
         }
         _state.update {
@@ -2567,20 +2568,20 @@ class AppState {
                 youtubePlan = null,
                 onlineHits = emptyList(),
                 onlineListName = null,
-                importStatus = "Cargando tus playlists de YouTube…"
+                importStatus = "Cargando tus playlists de YouTube Music…"
             )
         }
         scope.launch {
             val result = runCatching {
-                YouTubeData.allPlaylists(token) { loaded ->
-                    _state.update { it.copy(importStatus = "Cargando tus playlists de YouTube… $loaded") }
+                YouTubeMusicAccount.fetchUserPlaylists(session) { loaded ->
+                    _state.update { it.copy(importStatus = "Cargando tus playlists de YouTube Music… $loaded") }
                 }
             }
             val lists = result.getOrNull()
             if (lists == null) {
                 val error = result.exceptionOrNull()
-                if (error is YouTubeApiException && error.status == 401) {
-                    handleYouTubeSessionLost("La sesión de Google caducó. Vuelve a conectar la cuenta.")
+                if (error is YouTubeApiException && (error.status == 401 || error.status == 403)) {
+                    handleYouTubeSessionLost("La sesión de YouTube Music caducó. Vuelve a iniciar sesión.")
                 } else {
                     _state.update {
                         it.copy(
@@ -2596,7 +2597,7 @@ class AppState {
                     youtubeLibraryBusy = false,
                     youtubeLibrary = lists,
                     importStatus = if (lists.isEmpty())
-                        "La cuenta no tiene playlists visibles. Crea una en YouTube Music o revisa el permiso concedido."
+                        "La cuenta no tiene playlists visibles. Crea una en YouTube Music o vuelve a iniciar sesión."
                     else "${lists.size} playlists en tu cuenta de YouTube Music"
                 )
             }
@@ -2606,9 +2607,9 @@ class AppState {
     /** Reads one account playlist and shows it in the import preview. */
     fun previewYouTubeAccountPlaylist(summary: YouTubePlaylistSummary) {
         if (_state.value.importBusy) return
-        val token = youtubeToken()
-        if (token.isNullOrBlank()) {
-            notify("Conecta tu cuenta de Google para importar esta playlist.")
+        val session = activeYouTubeSession()
+        if (session == null) {
+            notify("Inicia sesión en YouTube Music para importar esta playlist.")
             return
         }
         _state.update {
@@ -2621,7 +2622,7 @@ class AppState {
         }
         scope.launch {
             val result = runCatching {
-                YouTubeData.allItems(token, summary.id) { loaded ->
+                YouTubeMusicAccount.fetchPlaylistTracks(session, summary.id) { loaded ->
                     _state.update {
                         it.copy(importStatus = "Leyendo «${summary.title}»… $loaded canciones")
                     }
@@ -2630,8 +2631,8 @@ class AppState {
             val hits = result.getOrNull()
             if (hits == null) {
                 val error = result.exceptionOrNull()
-                if (error is YouTubeApiException && error.status == 401) {
-                    handleYouTubeSessionLost("La sesión de Google caducó. Vuelve a conectar la cuenta.")
+                if (error is YouTubeApiException && (error.status == 401 || error.status == 403)) {
+                    handleYouTubeSessionLost("La sesión de YouTube Music caducó. Vuelve a iniciar sesión.")
                     return@launch
                 }
                 _state.update {
@@ -2664,6 +2665,90 @@ class AppState {
                     importStatus = "${hits.size} canciones en «${summary.title}» · listo para importar"
                 )
             }
+        }
+    }
+
+    /** Imports and merges all YouTube Music playlists from the signed-in account. */
+    fun importAllYouTubeLibrary() {
+        if (_state.value.importBusy) return
+        val session = activeYouTubeSession()
+        if (session == null) {
+            notify("Inicia sesión en YouTube Music para importar tu biblioteca.")
+            return
+        }
+        _state.update {
+            it.copy(
+                importBusy = true,
+                youtubePlan = null,
+                importStatus = "Importando toda tu biblioteca de YouTube Music…"
+            )
+        }
+        scope.launch {
+            val playlists = _state.value.youtubeLibrary.ifEmpty {
+                runCatching { YouTubeMusicAccount.fetchUserPlaylists(session) }.getOrElse { error ->
+                    if (error is YouTubeApiException && (error.status == 401 || error.status == 403)) {
+                        handleYouTubeSessionLost("La sesión de YouTube Music caducó. Vuelve a iniciar sesión.")
+                    } else {
+                        _state.update {
+                            it.copy(
+                                importBusy = false,
+                                importStatus = "No se pudo leer tu biblioteca: ${error.message ?: "error desconocido"}"
+                            )
+                        }
+                    }
+                    return@launch
+                }
+            }
+            if (playlists.isEmpty()) {
+                _state.update {
+                    it.copy(importBusy = false, importStatus = "No se encontraron playlists en tu cuenta de YouTube Music.")
+                }
+                return@launch
+            }
+
+            _state.update { it.copy(youtubeLibrary = playlists) }
+            var totalTracks = 0
+            var importedCount = 0
+            var failedCount = 0
+
+            for ((index, summary) in playlists.withIndex()) {
+                _state.update {
+                    it.copy(
+                        importStatus = "Importando biblioteca (${index + 1}/${playlists.size}): «${summary.title}»…"
+                    )
+                }
+                val hits = runCatching {
+                    YouTubeMusicAccount.fetchPlaylistTracks(session, summary.id)
+                }.getOrElse { error ->
+                    if (error is YouTubeApiException && (error.status == 401 || error.status == 403)) {
+                        handleYouTubeSessionLost("La sesión de YouTube Music caducó. Vuelve a iniciar sesión.")
+                        return@launch
+                    }
+                    failedCount++
+                    emptyList()
+                }
+                if (hits.isNotEmpty()) {
+                    val list = YouTubeData.toMusicList(summary, hits)
+                    val plan = YouTubeImport.plan(list)
+                    mutate { data ->
+                        YouTubeImport.apply(data, plan, updateExisting = true).data
+                    }
+                    totalTracks += hits.size
+                    importedCount++
+                }
+            }
+
+            val finalMsg = buildString {
+                append("Biblioteca importada: $importedCount playlists ($totalTracks canciones)")
+                if (failedCount > 0) append(" · $failedCount fallaron")
+            }
+            _state.update {
+                it.copy(
+                    importBusy = false,
+                    importStatus = finalMsg
+                )
+            }
+            notify(finalMsg)
         }
     }
 
@@ -2853,9 +2938,19 @@ class AppState {
 
     // -------------------------------------------------------------- playlists
 
+    fun hasPlaylistName(name: String): Boolean {
+        val clean = YouTubeImport.normalizeName(name)
+        if (clean.isEmpty()) return false
+        return _state.value.data.playlists.any { YouTubeImport.normalizeName(it.name) == clean }
+    }
+
     fun createPlaylist(name: String, description: String = ""): String? {
         val clean = name.trim()
         if (clean.isEmpty()) return null
+        if (hasPlaylistName(clean)) {
+            notify("Ya existe una playlist con el nombre «$clean».")
+            return null
+        }
         val now = System.currentTimeMillis()
         val playlist = Playlist(UUID.randomUUID().toString(), clean, description.trim(), emptyList(), now, now)
         mutate { data ->

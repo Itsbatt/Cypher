@@ -32,8 +32,10 @@ object DiscordRpc : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var workerJob: Job? = null
 
+    private val pipeLock = Any()
     private var pipe: RandomAccessFile? = null
     private var activeClientId: String = DEFAULT_CLIENT_ID
+    @Volatile
     private var connected: Boolean = false
     private var lastAttempt: Long = 0L
 
@@ -92,8 +94,8 @@ object DiscordRpc : AutoCloseable {
         }
     }
 
-    private fun ensureConnected() {
-        if (connected && pipe != null) return
+    private fun ensureConnected() = synchronized(pipeLock) {
+        if (connected && pipe != null) return@synchronized
         val now = System.currentTimeMillis()
         if (now - lastAttempt < 10_000) return
         lastAttempt = now
@@ -112,7 +114,7 @@ object DiscordRpc : AutoCloseable {
                 if (resp != null && resp.first == OP_FRAME) {
                     pipe = raf
                     connected = true
-                    return
+                    return@synchronized
                 } else {
                     raf.close()
                 }
@@ -123,9 +125,9 @@ object DiscordRpc : AutoCloseable {
         connected = false
     }
 
-    private fun pushActivity() {
-        val raf = pipe ?: return
-        val track = currentTrack ?: return
+    private fun pushActivity() = synchronized(pipeLock) {
+        val raf = pipe ?: return@synchronized
+        val track = currentTrack ?: return@synchronized
         val now = System.currentTimeMillis()
         val startTs = now - currentPositionMs
         val endTs = if (currentDurationMs > 0) startTs + currentDurationMs else null
@@ -184,8 +186,8 @@ object DiscordRpc : AutoCloseable {
         }
     }
 
-    fun clearActivity() {
-        val raf = pipe ?: return
+    fun clearActivity() = synchronized(pipeLock) {
+        val raf = pipe ?: return@synchronized
         val payload = buildJsonObject {
             put("cmd", "SET_ACTIVITY")
             putJsonObject("args") {
@@ -222,7 +224,7 @@ object DiscordRpc : AutoCloseable {
         return op to String(payloadBytes, Charsets.UTF_8)
     }
 
-    private fun disconnect() {
+    private fun disconnect() = synchronized(pipeLock) {
         connected = false
         try {
             pipe?.close()

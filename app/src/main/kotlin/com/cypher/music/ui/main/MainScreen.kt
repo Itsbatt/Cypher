@@ -277,83 +277,11 @@ fun MainScreen(
                     isClickable = false
                     isFocusable = false
 
-                    val okProxyClient = OkHttpClient.Builder()
-                        .dns(YouTubeDns())
-                        .connectTimeout(5, TimeUnit.SECONDS)
-                        .readTimeout(5, TimeUnit.SECONDS)
-                        .build()
-
                     val internalWebView = findInternalWebView(this)
                     internalWebView?.settings?.let { s ->
                         s.mediaPlaybackRequiresUserGesture = false
                         s.javaScriptEnabled = true
                         s.domStorageEnabled = true
-                    }
-
-                    internalWebView?.webViewClient = object : WebViewClient() {
-                        override fun shouldInterceptRequest(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): WebResourceResponse? {
-                            val uri = request?.url ?: return null
-                            val urlStr = uri.toString()
-
-                            if (urlStr.contains("youtube.com/iframe_api")) {
-                                val js = """
-                                    var scriptUrl = 'https://www.youtube-nocookie.com/s/player/11a45ffb/www-widgetapi.vflset/www-widgetapi.js';
-                                    try {
-                                        var ttPolicy = window.trustedTypes.createPolicy("youtube-widget-api", { createScriptURL: function(x) { return x; } });
-                                        scriptUrl = ttPolicy.createScriptURL(scriptUrl);
-                                    } catch(e) {}
-                                    var YT; if (!window["YT"]) YT = { loading: 0, loaded: 0 };
-                                    var YTConfig; if (!window["YTConfig"]) YTConfig = { "host": "https://www.youtube-nocookie.com" };
-                                    if (!YT.loading) {
-                                        YT.loading = 1;
-                                        (function() {
-                                             var l = [];
-                                             YT.ready = function(f) { if (YT.loaded) f(); else l.push(f); };
-                                             window.onYTReady = function() { YT.loaded = 1; var i = 0; for (; i < l.length; i++) try { l[i](); } catch(e) {} };
-                                             YT.setConfig = function(c) { for (var k in c) if (c.hasOwnProperty(k)) YTConfig[k] = c[k]; };
-                                             var a = document.createElement("script");
-                                             a.type = "text/javascript";
-                                             a.id = "www-widgetapi-script";
-                                             a.src = scriptUrl;
-                                             a.async = true;
-                                             var b = document.getElementsByTagName("script")[0];
-                                             b.parentNode.insertBefore(a, b);
-                                        })();
-                                    }
-                                """.trimIndent()
-                                return WebResourceResponse(
-                                    "application/javascript",
-                                    "utf-8",
-                                    ByteArrayInputStream(js.toByteArray(Charsets.UTF_8))
-                                )
-                            }
-
-                            if (uri.host == "www.youtube.com" || uri.host == "m.youtube.com") {
-                                try {
-                                    val reqBuilder = Request.Builder().url(urlStr)
-                                    request.requestHeaders?.forEach { (k, v) -> reqBuilder.header(k, v) }
-                                    val resp = okProxyClient.newCall(reqBuilder.build()).execute()
-                                    val contentType = resp.header("content-type", "text/html") ?: "text/html"
-                                    val mimeType = contentType.substringBefore(";").trim()
-                                    val encoding = if (contentType.contains("charset=")) contentType.substringAfter("charset=").trim() else "utf-8"
-                                    return WebResourceResponse(
-                                        mimeType,
-                                        encoding,
-                                        resp.code,
-                                        resp.message.ifEmpty { "OK" },
-                                        resp.headers.toMap(),
-                                        resp.body?.byteStream()
-                                    )
-                                } catch (e: Exception) {
-                                    Log.e("AppleMusicPlayer", "Failed to proxy request: $urlStr", e)
-                                }
-                            }
-
-                            return super.shouldInterceptRequest(view, request)
-                        }
                     }
 
                     internalWebView?.webChromeClient = object : WebChromeClient() {
@@ -386,8 +314,8 @@ fun MainScreen(
                 }
             },
             modifier = Modifier
-                .size(1.dp, 1.dp)
-                .alpha(0.005f)
+                .size(2.dp, 2.dp)
+                .alpha(0.01f)
         )
 
         // Tab Content: 3 Primary Sections (Inicio, Biblioteca, Buscar).
@@ -737,6 +665,7 @@ fun MainScreen(
         if (isCreatePlaylistOpen) {
             CreatePlaylistDialog(
                 initialTrack = pendingPlaylistTrack,
+                existingPlaylistNames = playlists.map { it.name },
                 accentColor = themeColors.accent,
                 onDismiss = { viewModel.closeCreatePlaylistDialog() },
                 onConfirm = { name, desc, track ->

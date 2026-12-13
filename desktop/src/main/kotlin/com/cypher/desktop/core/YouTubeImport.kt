@@ -33,6 +33,9 @@ object YouTubeImport {
         )
     }
 
+    fun normalizeName(name: String): String =
+        name.trim().lowercase().replace(Regex("\\s+"), " ")
+
     fun remoteId(hit: MusicHit): String =
         if (hit.videoId.isNotBlank()) "yt_${hit.videoId}"
         else "yt_missing_${SpotifyMatcher.hashKey(hit.title, hit.artist)}"
@@ -66,12 +69,19 @@ object YouTubeImport {
         }
         val ids = plan.hits.map(::remoteId).distinct()
         val doc = data.copy(remoteTracks = data.remoteTracks + newRemote)
+        val cleanName = normalizeName(plan.name)
         val existing = doc.playlists.firstOrNull { it.origin == "YOUTUBE" && it.sourceUrl == plan.sourceKey }
-        return if (existing != null && updateExisting) {
+            ?: doc.playlists.firstOrNull { normalizeName(it.name) == cleanName }
+        return if (existing != null) {
+            val mergedIds = if (updateExisting) {
+                (ids + existing.trackIds).distinct()
+            } else {
+                (existing.trackIds + ids).distinct()
+            }
             val changed = existing.copy(
-                name = plan.name,
-                description = plan.description,
-                trackIds = ids,
+                name = plan.name.ifBlank { existing.name },
+                description = plan.description.ifBlank { existing.description },
+                trackIds = mergedIds,
                 artwork = plan.cover ?: existing.artwork,
                 updatedAt = now
             )

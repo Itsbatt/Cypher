@@ -610,6 +610,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val initialList = if (initialTrack != null) listOf(initialTrack) else emptyList()
             val newPlaylist = playlistRepository.createPlaylist(name, description, coverUri, initialList)
+            if (newPlaylist == null) {
+                _syncStatusMsg.value = "Ya existe una playlist con ese nombre."
+                return@launch
+            }
             closeCreatePlaylistDialog()
             _selectedPlaylist.value = newPlaylist
         }
@@ -628,7 +632,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveTracksToNewPlaylist(name: String, coverUrl: String?, tracks: List<Track>) {
         if (tracks.isEmpty()) return
         viewModelScope.launch {
-            playlistRepository.createPlaylist(name, "", coverUrl, tracks)
+            val created = playlistRepository.createPlaylist(name, "", coverUrl, tracks)
+            if (created == null) {
+                playlistRepository.syncPlaylist(
+                    name = name,
+                    coverUri = coverUrl,
+                    tracks = tracks,
+                    matchByName = true
+                )
+            }
         }
     }
 
@@ -2047,6 +2059,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun readZipEntryBounded(zis: java.util.zip.ZipInputStream, maxBytes: Int = 16 * 1024 * 1024): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = zis.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) {
+                throw IllegalArgumentException("El archivo de respaldo supera el límite permitido (${maxBytes / (1024 * 1024)} MB)")
+            }
+            out.write(buf, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
     fun importBackupBytes(bytes: ByteArray): BackupImportSummary {
         return try {
             val app = getApplication<Application>()
@@ -2059,15 +2087,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         when (entry.name) {
                             "library.json", "cypher-library.json" -> {
                                 if (libraryJson.isBlank()) {
-                                    libraryJson = java.io.ByteArrayOutputStream().also { out ->
-                                        zis.copyTo(out)
-                                    }.toString(Charsets.UTF_8.name())
+                                    libraryJson = readZipEntryBounded(zis)
                                 }
                             }
                             "cypher-lyrics.json" -> {
-                                lyricsJson = java.io.ByteArrayOutputStream().also { out ->
-                                    zis.copyTo(out)
-                                }.toString(Charsets.UTF_8.name())
+                                lyricsJson = readZipEntryBounded(zis)
                             }
                         }
                         zis.closeEntry()

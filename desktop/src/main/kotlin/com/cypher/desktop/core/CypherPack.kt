@@ -160,14 +160,18 @@ object CypherPack {
                 }
             }
 
-            // Extract covers into local cache
+            // Extract covers into local cache (guarding against Zip Slip path traversal)
+            val canonicalArtCache = artCache.canonicalFile
+            val canonicalPrefix = canonicalArtCache.path + File.separator
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
                 val entry = entries.nextElement()
                 if (entry.name.startsWith("covers/") && !entry.isDirectory) {
                     val coverName = entry.name.removePrefix("covers/")
-                    val dest = File(artCache, coverName)
+                    val dest = File(canonicalArtCache, coverName).canonicalFile
+                    if (!dest.path.startsWith(canonicalPrefix)) continue
                     if (!dest.exists()) {
+                        dest.parentFile?.mkdirs()
                         zip.getInputStream(entry).use { input ->
                             FileOutputStream(dest).use { output -> input.copyTo(output) }
                         }

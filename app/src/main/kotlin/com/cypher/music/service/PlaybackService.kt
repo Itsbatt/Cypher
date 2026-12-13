@@ -75,7 +75,7 @@ class PlaybackService : MediaLibraryService() {
     private val audioBecomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                MusicPlayerManager.activeInstance?.pauseForHeadphoneDisconnect()
+                runCatching { MusicPlayerManager.activeInstance?.pauseForHeadphoneDisconnect() }
             }
         }
     }
@@ -181,54 +181,49 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Con el modo remoto activo, los botones del sistema (notificación, auriculares,
-        // coche) hablan con el PC. Antes movían el reproductor del teléfono: pulsar
-        // «siguiente» hacía sonar aquí una canción que debía salir por el ordenador.
-        val connect = com.cypher.music.playback.CypherConnectManager.getInstance(this)
-        val remote = connect.isRemoteActive.value && connect.isConnected.value
-        val local = MusicPlayerManager.activeInstance
-        when (intent?.action) {
-            ACTION_TOGGLE -> if (remote) connect.togglePlayPause() else local?.togglePlayPause()
-            ACTION_PLAY -> {
-                if (remote) {
-                    connect.playIfPaused()
-                } else if (local?.state?.value?.isPlaying == false) {
-                    local.togglePlayPause()
+        return try {
+            val connect = com.cypher.music.playback.CypherConnectManager.getInstance(this)
+            val remote = connect.isRemoteActive.value && connect.isConnected.value
+            val local = MusicPlayerManager.activeInstance
+            when (intent?.action) {
+                ACTION_TOGGLE -> if (remote) connect.togglePlayPause() else local?.togglePlayPause()
+                ACTION_PLAY -> {
+                    if (remote) {
+                        connect.playIfPaused()
+                    } else if (local?.state?.value?.isPlaying == false) {
+                        local.togglePlayPause()
+                    }
                 }
-            }
-            ACTION_PAUSE -> {
-                if (remote) {
-                    connect.pauseIfPlaying()
-                } else if (local?.state?.value?.isPlaying == true) {
-                    local.togglePlayPause()
+                ACTION_PAUSE -> {
+                    if (remote) {
+                        connect.pauseIfPlaying()
+                    } else if (local?.state?.value?.isPlaying == true) {
+                        local.togglePlayPause()
+                    }
                 }
+                ACTION_NEXT -> if (remote) connect.playNext() else local?.playNext()
+                ACTION_PREV -> if (remote) connect.playPrevious() else local?.playPrevious()
             }
-            ACTION_NEXT -> if (remote) connect.playNext() else local?.playNext()
-            ACTION_PREV -> if (remote) connect.playPrevious() else local?.playPrevious()
-        }
 
-        // Attach MediaSession to MediaSessionService
-        MusicPlayerManager.activeMediaSession?.let { session ->
-            if (session !in sessions) {
-                try {
-                    addSession(session)
-                } catch (e: Exception) {
-                    // Ignored
+            MusicPlayerManager.activeMediaSession?.let { session ->
+                if (session !in sessions) {
+                    try { addSession(session) } catch (e: Exception) { }
                 }
             }
-        }
 
-        try {
-            super.onStartCommand(intent, flags, startId)
+            try {
+                super.onStartCommand(intent, flags, startId)
+            } catch (e: Exception) {
+                android.util.Log.w("PlaybackService", "Foreground promotion denied in background (${e.javaClass.simpleName}): ${e.message}")
+                stopSelfResult(startId)
+                return START_NOT_STICKY
+            }
+
+            START_STICKY
         } catch (e: Exception) {
-            android.util.Log.w("PlaybackService", "Foreground promotion denied in background (${e.javaClass.simpleName}): ${e.message}")
-            stopSelfResult(startId)
-            return START_NOT_STICKY
+            android.util.Log.e("PlaybackService", "onStartCommand crash: ${e.message}", e)
+            START_NOT_STICKY
         }
-
-        // Keep the service alive after the system reclaims it: media3 re-posts the
-        // notification from the restored session.
-        return START_STICKY
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {

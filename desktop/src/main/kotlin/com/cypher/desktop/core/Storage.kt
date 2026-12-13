@@ -91,7 +91,19 @@ object Storage {
         if (!Files.exists(file)) return LibraryData()
         val raw = runCatching { Files.readString(file) }.getOrNull() ?: return LibraryData()
         val migrated = runCatching { migrateToCurrent(raw) }.getOrDefault(raw)
-        val data = runCatching { json.decodeFromString<LibraryData>(migrated) }.getOrElse { return LibraryData() }
+        val data = runCatching { json.decodeFromString<LibraryData>(migrated) }.getOrElse { error ->
+            // Never silently discard a corrupt library and let the next save overwrite it:
+            // preserve the unreadable file on disk first.
+            System.err.println("Storage.load failed to parse ${file.fileName}: ${error.message}")
+            runCatching {
+                Files.copy(
+                    file,
+                    file.resolveSibling("library-corrupt-${System.currentTimeMillis()}.json.bak"),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+            return LibraryData()
+        }
         if (migrated != raw) {
             // The previous document is kept verbatim beside the new one, so a failed
             // migration is never a one-way door.

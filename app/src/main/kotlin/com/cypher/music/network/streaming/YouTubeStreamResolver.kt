@@ -34,11 +34,11 @@ class YouTubeStreamResolver(
 
         // FAST TIER (Tier 1): Native InnerTube HTTP (~200 ms, verified reachable).
         try {
-            val fastUrl = innertube.fetchAudioUrl(cleanVid)
-            if (!fastUrl.isNullOrBlank()) {
+            val fastStream = innertube.fetchAudioStream(cleanVid)
+            if (fastStream != null && fastStream.url.isNotBlank()) {
                 StreamingTelemetry.recordSuccess(tier = 1)
                 StreamingTelemetry.recordTrackResolution(cleanVid, tier = 1)
-                return ResolvedStream(fastUrl, StreamSource.INNERTUBE, tier = 1)
+                return fastStream
             }
         } catch (error: Exception) {
             Log.w(TAG, "Fast InnerTube tier skipped (${error.message}), falling back to yt-dlp...")
@@ -53,7 +53,7 @@ class YouTubeStreamResolver(
                 val request = YoutubeDLRequest(targetUrl).apply {
                     addOption("-f", "140/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio[ext=m4a]/bestaudio/best")
                     addOption("-g")
-                    addOption("--extractor-args", "youtube:player_client=android,ios,tv")
+                    addOption("--extractor-args", "youtube:player_client=android_vr,tv_embedded,ios")
                     addOption("--socket-timeout", "8")
                     addOption("--no-playlist")
                     addOption("--no-warnings")
@@ -85,7 +85,7 @@ class YouTubeStreamResolver(
                 val request = YoutubeDLRequest(targetUrl).apply {
                     addOption("-f", "bestaudio[protocol^=http]/bestaudio/best")
                     addOption("-g")
-                    addOption("--extractor-args", "youtube:player_client=tv_embedded,android_vr")
+                    addOption("--extractor-args", "youtube:player_client=tv,android,mweb")
                     addOption("--socket-timeout", "8")
                     addOption("--no-playlist")
                     addOption("--no-warnings")

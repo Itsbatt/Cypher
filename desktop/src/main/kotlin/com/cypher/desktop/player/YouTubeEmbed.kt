@@ -198,6 +198,9 @@ object YouTubeEmbed {
      */
     fun retry(): Boolean = ensure()
 
+    /** Exposes the shared [org.cef.CefApp] instance (initializing CEF if needed). */
+    fun cefApp(): org.cef.CefApp? = if (ensure()) app else null
+
     private fun ensure(): Boolean {
         if (browser != null) return true
         error = null

@@ -61,6 +61,8 @@ class ShareViewModel(
                     backgroundColor = android.graphics.Color.BLACK
                 )
                 _qrBitmap.value = bitmap
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {
@@ -122,7 +124,9 @@ class ShareViewModel(
             )
             playlistRepository.loadData()
             _pendingImportPayload.value = null
-            onSuccess(playlist)
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onSuccess(playlist)
+            }
         }
     }
 
@@ -147,7 +151,9 @@ class ShareViewModel(
                     initialTracks = playlist.tracks
                 )
                 playlistRepository.loadData()
-                onSuccess(playlist)
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    onSuccess(playlist)
+                }
                 return@launch
             }
 
@@ -162,9 +168,13 @@ class ShareViewModel(
                     initialTracks = playlist.tracks
                 )
                 playlistRepository.loadData()
-                onSuccess(playlist)
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    onSuccess(playlist)
+                }
             }.onFailure { err ->
-                onError(err.message ?: "Código QR de playlist inválido")
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    onError(err.message ?: "Código QR de playlist inválido")
+                }
             }
         }
     }

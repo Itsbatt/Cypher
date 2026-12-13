@@ -55,7 +55,10 @@ class SpotifyImporter(private val youTubeRepository: YouTubeRepository) {
                 chunk.map { ref ->
                     async {
                         val found = runCatching { matchTrack(ref) }
-                            .onFailure { Log.w(TAG, "Match failed for '${ref.title}': ${it.message}") }
+                            .onFailure {
+                                if (it is kotlinx.coroutines.CancellationException) throw it
+                                Log.w(TAG, "Match failed for '${ref.title}': ${it.message}")
+                            }
                             .getOrNull()
                         onProgress(done.incrementAndGet(), total)
                         found
@@ -79,6 +82,7 @@ class SpotifyImporter(private val youTubeRepository: YouTubeRepository) {
     private suspend fun matchTrack(ref: SpotifyTrackRef): Track? {
         for (query in queriesFor(ref.title, ref.artist)) {
             val candidates = runCatching { youTubeRepository.searchTracks(query) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 .getOrDefault(emptyList())
                 // A live or remixed take is a different recording: never swap it in.
                 .filterNot { variantMismatch(ref.title, it.title) }

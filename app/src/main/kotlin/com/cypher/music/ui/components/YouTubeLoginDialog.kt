@@ -311,6 +311,18 @@ fun YouTubeLoginDialog(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+
+                    androidx.compose.runtime.DisposableEffect(Unit) {
+                        onDispose {
+                            completionTriggered = true
+                            webViewInstance?.apply {
+                                handler?.removeCallbacksAndMessages(null)
+                                stopLoading()
+                                destroy()
+                            }
+                            webViewInstance = null
+                        }
+                    }
                 }
 
                 // Bottom Action Bar

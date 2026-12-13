@@ -185,17 +185,29 @@ object InnertubeStreamParser {
         val streamingData = json.optJSONObject("streamingData") ?: return null
 
         streamingData.optJSONArray("adaptiveFormats")?.let { formats ->
-            var fallbackAudio: String? = null
+            var bestMp4Url: String? = null
+            var bestMp4Bitrate = -1
+            var bestFallbackUrl: String? = null
+            var bestFallbackBitrate = -1
             for (index in 0 until formats.length()) {
                 val format = formats.optJSONObject(index) ?: continue
                 val mime = format.optString("mimeType", "")
                 if (!mime.startsWith("audio/")) continue
                 val url = format.optString("url")
                 if (!url.startsWith("http")) continue
-                if (mime.startsWith("audio/mp4")) return url
-                if (fallbackAudio == null) fallbackAudio = url
+                val bitrate = format.optInt("averageBitrate", format.optInt("bitrate", 0))
+                if (mime.startsWith("audio/mp4")) {
+                    if (bitrate > bestMp4Bitrate) {
+                        bestMp4Bitrate = bitrate
+                        bestMp4Url = url
+                    }
+                } else if (bitrate > bestFallbackBitrate) {
+                    bestFallbackBitrate = bitrate
+                    bestFallbackUrl = url
+                }
             }
-            if (fallbackAudio != null) return fallbackAudio
+            if (bestMp4Url != null) return bestMp4Url
+            if (bestFallbackUrl != null) return bestFallbackUrl
         }
 
         val legacy = streamingData.optJSONArray("formats")

@@ -25,9 +25,10 @@ object YouTubeMetadata {
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
     private val UNKNOWN_ALBUMS = setOf("sencillo", "youtube music", "álbum local", "album local", "single")
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.cypher.music.network.streaming.YouTubeHttp.sharedClient.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private val cache = ConcurrentHashMap<String, Info>()
@@ -46,9 +47,10 @@ object YouTubeMetadata {
     }
 
     private fun fetch(videoId: String): Info? {
+        val encodedVid = java.net.URLEncoder.encode(videoId, "UTF-8")
         val request = Request.Builder()
             // m.youtube.com serves the page directly; the desktop URL only redirects here.
-            .url("https://m.youtube.com/watch?v=$videoId&hl=es")
+            .url("https://m.youtube.com/watch?v=$encodedVid&hl=es")
             .header("User-Agent", UA)
             .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
             .header("Cookie", "CONSENT=YES+1")

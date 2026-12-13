@@ -717,8 +717,10 @@ fun PlaylistDetailScreen(
                 // Delete button
                 IconButton(
             onClick = {
-              val updated = workingTracks.toMutableList().apply { removeAt(index) }
-              workingTracks = updated
+              if (index in workingTracks.indices) {
+                val updated = workingTracks.toMutableList().apply { removeAt(index) }
+                workingTracks = updated
+              }
               onRemoveTrack(playlist.id, track.id)
             },
             modifier = Modifier.size(32.dp)
@@ -774,11 +776,13 @@ fun PlaylistDetailScreen(
                 if (index > 0) {
             IconButton(
               onClick = {
-                AppHaptics.reorderTick()
-                val list = workingTracks.toMutableList()
-                val item = list.removeAt(index)
-                list.add(index - 1, item)
-                workingTracks = list
+                if (index in 1..workingTracks.lastIndex) {
+                  AppHaptics.reorderTick()
+                  val list = workingTracks.toMutableList()
+                  val item = list.removeAt(index)
+                  list.add(index - 1, item)
+                  workingTracks = list
+                }
               },
               modifier = Modifier.size(32.dp)
             ) {

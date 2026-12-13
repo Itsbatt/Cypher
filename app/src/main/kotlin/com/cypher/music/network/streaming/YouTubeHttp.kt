@@ -25,6 +25,21 @@ object YouTubeHttp {
             .followRedirects(false)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
+     * Shared general-purpose client for metadata, lyrics, updates and import services.
+     * Deriving via `newBuilder()` reuses the same connection pool and dispatcher.
+     */
+    val sharedClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .build()
     }
 

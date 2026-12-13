@@ -68,7 +68,7 @@ class YouTubeAccountManager(private val context: Context) {
 
         fun isAllowedLoginNavigation(scheme: String?, host: String?): Boolean {
             val cleanScheme = scheme?.lowercase() ?: return false
-            if (cleanScheme != "https" && cleanScheme != "http") return false
+            if (cleanScheme != "https") return false
             val cleanHost = host?.lowercase() ?: return false
             return cleanHost == "google.com" || cleanHost.endsWith(".google.com") ||
                 cleanHost == "youtube.com" || cleanHost.endsWith(".youtube.com") ||
@@ -202,7 +202,7 @@ class YouTubeAccountManager(private val context: Context) {
     @Volatile
     private var activeUserId: String = "default"
     @Volatile
-    private var prefs: SharedPreferences = context.getSharedPreferences("yt_account_default", Context.MODE_PRIVATE)
+    private var prefs: SharedPreferences = InMemorySharedPreferences()
 
     private val _session = MutableStateFlow(YouTubeAccountSession())
     val session: StateFlow<YouTubeAccountSession> = _session.asStateFlow()
@@ -255,8 +255,8 @@ class YouTubeAccountManager(private val context: Context) {
             }
             securePrefs
         } catch (e: Exception) {
-            Log.w(TAG, "EncryptedSharedPreferences initialization failed (${e.message}), using fallback private prefs", e)
-            context.getSharedPreferences("yt_account_$userId", Context.MODE_PRIVATE)
+            Log.e(TAG, "EncryptedSharedPreferences initialization failed (${e.message}); using ephemeral in-memory session", e)
+            InMemorySharedPreferences()
         }
     }
 
@@ -264,10 +264,14 @@ class YouTubeAccountManager(private val context: Context) {
         val normalized = userId.trim().lowercase().ifEmpty { "default" }
         activeUserId = normalized
         ioScope.launch {
-            val resolved = synchronized(prefsLock) {
-                createEncryptedPrefs(normalized).also { prefs = it }
+            val loaded = synchronized(prefsLock) {
+                if (activeUserId != normalized) return@synchronized null
+                val resolved = createEncryptedPrefs(normalized).also { prefs = it }
+                loadSession(resolved)
             }
-            _session.value = loadSession(resolved)
+            if (loaded != null && activeUserId == normalized) {
+                _session.value = loaded
+            }
         }
     }
 
@@ -306,13 +310,16 @@ class YouTubeAccountManager(private val context: Context) {
         val normalizedAuthUser = authUser.trim().ifEmpty { "0" }
         val normalizedPageId = pageId?.trim()?.takeIf { it.isNotEmpty() }
 
-        prefs.edit()
-            .putString("cookie", cleanCookie)
-            .putString("sapisid", sapisid)
-            .putString("email", accountEmail ?: "Cuenta de Google vinculada")
-            .putString("auth_user", normalizedAuthUser)
-            .putString("page_id", normalizedPageId)
-            .apply()
+        val lastSync = synchronized(prefsLock) {
+            prefs.edit()
+                .putString("cookie", cleanCookie)
+                .putString("sapisid", sapisid)
+                .putString("email", accountEmail ?: "Cuenta de Google vinculada")
+                .putString("auth_user", normalizedAuthUser)
+                .putString("page_id", normalizedPageId)
+                .apply()
+            prefs.getLong("last_sync", 0L)
+        }
 
         _session.value = YouTubeAccountSession(
             isLoggedIn = !sapisid.isNullOrBlank(),
@@ -321,13 +328,15 @@ class YouTubeAccountManager(private val context: Context) {
             sapisid = sapisid,
             authUser = normalizedAuthUser,
             pageId = normalizedPageId,
-            lastSyncTimestamp = prefs.getLong("last_sync", 0L)
+            lastSyncTimestamp = lastSync
         )
     }
 
     fun updateSyncTimestamp() {
         val now = System.currentTimeMillis()
-        prefs.edit().putLong("last_sync", now).apply()
+        synchronized(prefsLock) {
+            prefs.edit().putLong("last_sync", now).apply()
+        }
         _session.value = _session.value.copy(lastSyncTimestamp = now)
     }
 
@@ -338,12 +347,74 @@ class YouTubeAccountManager(private val context: Context) {
         } catch (e: Exception) {
             // Ignore
         }
-        prefs.edit().clear().apply()
+        synchronized(prefsLock) {
+            prefs.edit().clear().apply()
+        }
         _session.value = YouTubeAccountSession()
     }
 
     fun getInnerTubeAuthHeader(): String? {
         val current = _session.value
         return buildSapIsIdAuthHeader(current.cookie, current.sapisid)
+    }
+
+    /** Ephemeral in-memory fallback so session cookies are never written unencrypted to XML. */
+    private class InMemorySharedPreferences : SharedPreferences {
+        private val data = java.util.concurrent.ConcurrentHashMap<String, Any?>()
+
+        override fun getAll(): MutableMap<String, *> = HashMap(data)
+        override fun getString(key: String?, defValue: String?): String? =
+            (key?.let { data[it] } as? String) ?: defValue
+        @Suppress("UNCHECKED_CAST")
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            (key?.let { data[it] } as? MutableSet<String>) ?: defValues
+        override fun getInt(key: String?, defValue: Int): Int = (key?.let { data[it] } as? Int) ?: defValue
+        override fun getLong(key: String?, defValue: Long): Long = (key?.let { data[it] } as? Long) ?: defValue
+        override fun getFloat(key: String?, defValue: Float): Float = (key?.let { data[it] } as? Float) ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = (key?.let { data[it] } as? Boolean) ?: defValue
+        override fun contains(key: String?): Boolean = key != null && data.containsKey(key)
+        override fun edit(): SharedPreferences.Editor = InMemoryEditor(data)
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+
+        private class InMemoryEditor(
+            private val target: java.util.concurrent.ConcurrentHashMap<String, Any?>
+        ) : SharedPreferences.Editor {
+            private val pending = HashMap<String, Any?>()
+            private var clearAll = false
+
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = value
+            }
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = values
+            }
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = value
+            }
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = value
+            }
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = value
+            }
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = value
+            }
+            override fun remove(key: String?): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = null
+            }
+            override fun clear(): SharedPreferences.Editor = apply { clearAll = true }
+            override fun commit(): Boolean {
+                apply()
+                return true
+            }
+            override fun apply() {
+                if (clearAll) target.clear()
+                for ((k, v) in pending) {
+                    if (v == null) target.remove(k) else target[k] = v
+                }
+            }
+        }
     }
 }

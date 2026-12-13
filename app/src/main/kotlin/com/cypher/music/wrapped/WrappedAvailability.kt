@@ -18,7 +18,7 @@ import java.util.Locale
  */
 object WrappedAvailability {
 
-    private val labelDateFormat = DateTimeFormatter.ofPattern("d 'de' MMMM", Locale("es", "ES"))
+    private val labelDateFormat = DateTimeFormatter.ofPattern("d 'de' MMMM", Locale.forLanguageTag("es-ES"))
 
     /**
      * Year of the recap that should be shown today, or `null` when the app is

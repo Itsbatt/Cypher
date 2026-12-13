@@ -55,7 +55,7 @@ interface PlaybackAnalyticsDao {
     @Query("DELETE FROM playback_analytics")
     fun clearAll()
 
-    @Query("DELETE FROM playback_analytics WHERE trackId LIKE 'local_demo_%' OR title LIKE '%Claro de Luna%' OR artist LIKE '%Beethoven%' OR artist LIKE '%Satie%' OR artist LIKE '%Chopin%'")
+    @Query("DELETE FROM playback_analytics WHERE trackId LIKE 'local_demo_%'")
     fun deleteDemoAnalytics()
 
     data class ArtistStatTuple(

@@ -65,15 +65,24 @@ object YouTubeArtistClient {
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
-    private val client = OkHttpClient.Builder()
+    private val client = com.cypher.music.network.streaming.YouTubeHttp.sharedClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    private val searchCache = ConcurrentHashMap<String, List<YouTubeArtistHit>>()
-    private val profileCache = ConcurrentHashMap<String, YouTubeArtistProfile>()
-    private val albumCache = ConcurrentHashMap<String, YouTubeAlbumDetail>()
-    private val durationCache = ConcurrentHashMap<String, Long>()
+    private fun <K, V> lruMap(maxEntries: Int): MutableMap<K, V> =
+        java.util.Collections.synchronizedMap(
+            object : java.util.LinkedHashMap<K, V>(32, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean =
+                    size > maxEntries
+            }
+        )
+
+    private val searchCache = lruMap<String, List<YouTubeArtistHit>>(100)
+    private val profileCache = lruMap<String, YouTubeArtistProfile>(60)
+    private val albumCache = lruMap<String, YouTubeAlbumDetail>(80)
+    private val durationCache = lruMap<String, Long>(400)
 
     suspend fun searchArtists(query: String, limit: Int = 5): List<YouTubeArtistHit> = withContext(Dispatchers.IO) {
         val clean = query.trim()

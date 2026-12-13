@@ -35,8 +35,8 @@ android {
     targetSdk = 36
     // Nombre pedido para la publicación en la tienda. El código baja de nombre pero
     // sigue subiendo, porque Google no acepta un código repetido.
-    versionCode = 34
-    versionName = "1.7.0"
+    versionCode = 35
+    versionName = "1.7.1"
 
     // Identifies this exact compilation inside the APK. Two builds that only differ in
     // timestamp get a different id, so a rebuilt 1.0.6 can be told apart from the first one.

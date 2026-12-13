@@ -138,9 +138,9 @@ class RemoteMediaPlayer(
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         val snapshot = connect.remotePlayerState.value
         val index = snapshot.queueIndex
-        if (mediaItemIndex > index) connect.playNext()
-        else if (mediaItemIndex in 0..<index) connect.playPrevious()
-        else {
+        if (mediaItemIndex != index && mediaItemIndex in snapshot.queue.indices) {
+            connect.playQueueIndex(mediaItemIndex)
+        } else {
             val duration = snapshot.queue.getOrNull(index)?.durationMs
                 ?: snapshot.currentTrack?.durationMs
                 ?: 0L

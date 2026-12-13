@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -35,25 +37,49 @@ class PlaylistRepository(
     private val _recentlyPlayed = MutableStateFlow<List<RecentlyPlayedItem>>(emptyList())
     val recentlyPlayed: StateFlow<List<RecentlyPlayedItem>> = _recentlyPlayed.asStateFlow()
 
+    private val loadMutex = Mutex()
+
     init {
         loadData()
     }
 
+    private fun upsertTracksPreservingLocalState(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val now = System.currentTimeMillis()
+        roomDb.trackDao().insertTracksIgnore(tracks.map { it.toEntity() })
+        for (track in tracks) {
+            roomDb.trackDao().updateTrackMetadata(
+                id = track.id,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                durationMs = track.durationMs,
+                artworkUrl = track.artworkUrl,
+                streamUrl = track.streamUrl,
+                updatedAt = now
+            )
+        }
+    }
+
     fun loadData() {
         scope.launch(Dispatchers.IO) {
-            try {
-                // 1. Query Room using @Relation (PlaylistWithTracks)
-                val playlistsWithTracks = roomDb.playlistDao().getAllPlaylistsWithTracks()
-                val domainPlaylists = playlistsWithTracks.map { it.toDomain() }
+            reloadDataSync()
+        }
+    }
 
-                // 2. Query Room for recently played items
-                val recents = roomDb.recentlyPlayedDao().getRecentlyPlayed(24).map { it.toDomain() }
-
-                _playlists.value = domainPlaylists
-                _recentlyPlayed.value = recents
-            } catch (e: Exception) {
-                Log.e(TAG, "Error loading playlists from Room: ${e.message}", e)
+    private suspend fun reloadDataSync() = loadMutex.withLock {
+        try {
+            val entities = roomDb.playlistDao().getAllPlaylists()
+            val domainPlaylists = entities.map { entity ->
+                val tracks = roomDb.playlistDao().getOrderedTracks(entity.id).map { it.toDomain() }
+                entity.toDomain(tracks)
             }
+            val recents = roomDb.recentlyPlayedDao().getRecentlyPlayed(24).map { it.toDomain() }
+
+            _playlists.value = domainPlaylists
+            _recentlyPlayed.value = recents
+        } catch (e: Exception) {
+            Log.e(TAG, "Error loading playlists from Room: ${e.message}", e)
         }
     }
 
@@ -87,19 +113,21 @@ class PlaylistRepository(
         )
 
         try {
-            roomDb.playlistDao().insertPlaylist(playlist.toEntity())
-            if (initialTracks.isNotEmpty()) {
-                roomDb.trackDao().insertTracks(initialTracks.map { it.toEntity() })
-                val refs = initialTracks.mapIndexed { idx, track ->
-                    PlaylistTrackCrossRef(playlist.id, track.id, idx, System.currentTimeMillis())
+            roomDb.withTransaction {
+                roomDb.playlistDao().insertPlaylist(playlist.toEntity())
+                if (initialTracks.isNotEmpty()) {
+                    upsertTracksPreservingLocalState(initialTracks)
+                    val refs = initialTracks.mapIndexed { idx, track ->
+                        PlaylistTrackCrossRef(playlist.id, track.id, idx, System.currentTimeMillis())
+                    }
+                    roomDb.playlistDao().insertCrossRefs(refs)
                 }
-                roomDb.playlistDao().insertCrossRefs(refs)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Room insertPlaylist error: ${e.message}", e)
         }
 
-        loadData()
+        reloadDataSync()
         playlist
     }
 
@@ -174,7 +202,7 @@ class PlaylistRepository(
             })
             roomDb.playlistDao().clearPlaylistTracks(playlist.id)
             if (mergedTracks.isNotEmpty()) {
-                roomDb.trackDao().insertTracks(mergedTracks.map { it.toEntity() })
+                upsertTracksPreservingLocalState(mergedTracks)
                 val refs = mergedTracks.mapIndexed { index, track ->
                     PlaylistTrackCrossRef(playlist.id, track.id, index, now)
                 }
@@ -182,7 +210,7 @@ class PlaylistRepository(
             }
         }
 
-        loadData()
+        reloadDataSync()
         playlist
     }
 
@@ -191,7 +219,7 @@ class PlaylistRepository(
         runCatching {
             roomDb.playlistDao().setSyncState(playlistId, PlaylistSync.INCOMPLETE, System.currentTimeMillis())
         }
-        loadData()
+        reloadDataSync()
     }
 
     private fun isSameSyncOrigin(existingDescription: String?, incoming: String): Boolean {
@@ -219,31 +247,35 @@ class PlaylistRepository(
         } catch (e: Exception) {
             Log.e(TAG, "Room updatePlaylist error: ${e.message}", e)
         }
-        loadData()
+        reloadDataSync()
     }
 
     suspend fun deletePlaylist(playlistId: String) = withContext(Dispatchers.IO) {
         try {
-            roomDb.playlistDao().deletePlaylist(playlistId)
-            roomDb.playlistDao().clearPlaylistTracks(playlistId)
+            roomDb.withTransaction {
+                roomDb.playlistDao().deletePlaylist(playlistId)
+                roomDb.playlistDao().clearPlaylistTracks(playlistId)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Room deletePlaylist error: ${e.message}", e)
         }
-        loadData()
+        reloadDataSync()
     }
 
     suspend fun addTracksToPlaylist(playlistId: String, tracks: List<Track>) = withContext(Dispatchers.IO) {
         try {
-            roomDb.trackDao().insertTracks(tracks.map { it.toEntity() })
-            val existingCount = roomDb.playlistDao().getTrackCount(playlistId)
-            val refs = tracks.mapIndexed { idx, track ->
-                PlaylistTrackCrossRef(playlistId, track.id, existingCount + idx, System.currentTimeMillis())
+            roomDb.withTransaction {
+                upsertTracksPreservingLocalState(tracks)
+                val basePos = roomDb.playlistDao().getMaxPosition(playlistId) + 1
+                val refs = tracks.mapIndexed { idx, track ->
+                    PlaylistTrackCrossRef(playlistId, track.id, basePos + idx, System.currentTimeMillis())
+                }
+                roomDb.playlistDao().insertCrossRefs(refs)
             }
-            roomDb.playlistDao().insertCrossRefs(refs)
         } catch (e: Exception) {
             Log.e(TAG, "Room addTracksToPlaylist error: ${e.message}", e)
         }
-        loadData()
+        reloadDataSync()
     }
 
     suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) = withContext(Dispatchers.IO) {
@@ -252,31 +284,29 @@ class PlaylistRepository(
         } catch (e: Exception) {
             Log.e(TAG, "Room removeTrackFromPlaylist error: ${e.message}", e)
         }
-        loadData()
+        reloadDataSync()
     }
 
     suspend fun reorderTracks(playlistId: String, reorderedTracks: List<Track>) = withContext(Dispatchers.IO) {
         try {
-            roomDb.playlistDao().clearPlaylistTracks(playlistId)
-            val refs = reorderedTracks.mapIndexed { idx, track ->
-                PlaylistTrackCrossRef(playlistId, track.id, idx, System.currentTimeMillis())
+            roomDb.withTransaction {
+                roomDb.playlistDao().clearPlaylistTracks(playlistId)
+                val refs = reorderedTracks.mapIndexed { idx, track ->
+                    PlaylistTrackCrossRef(playlistId, track.id, idx, System.currentTimeMillis())
+                }
+                roomDb.playlistDao().insertCrossRefs(refs)
             }
-            roomDb.playlistDao().insertCrossRefs(refs)
         } catch (e: Exception) {
             Log.e(TAG, "Room reorderTracks error: ${e.message}", e)
         }
-        loadData()
+        reloadDataSync()
     }
 
     suspend fun getPlaylistById(playlistId: String): Playlist? = withContext(Dispatchers.IO) {
         try {
-            val relation = roomDb.playlistDao().getPlaylistWithTracks(playlistId)
-            if (relation != null) {
-                return@withContext relation.toDomain()
-            }
             val entity = roomDb.playlistDao().getPlaylistById(playlistId)
             if (entity != null) {
-                val tracks = roomDb.playlistDao().getTracksForPlaylist(playlistId).map { it.toDomain() }
+                val tracks = roomDb.playlistDao().getOrderedTracks(playlistId).map { it.toDomain() }
                 return@withContext entity.toDomain(tracks)
             }
         } catch (e: Exception) {
@@ -288,7 +318,7 @@ class PlaylistRepository(
     suspend fun searchLocal(query: String): Pair<List<Playlist>, List<Track>> = withContext(Dispatchers.IO) {
         try {
             val playlists = roomDb.playlistDao().searchPlaylists(query).map { entity ->
-                val tracks = roomDb.playlistDao().getTracksForPlaylist(entity.id).map { it.toDomain() }
+                val tracks = roomDb.playlistDao().getOrderedTracks(entity.id).map { it.toDomain() }
                 entity.toDomain(tracks)
             }
             val tracks = roomDb.trackDao().searchTracks(query).map { it.toDomain() }

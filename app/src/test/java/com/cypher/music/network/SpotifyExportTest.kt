@@ -222,4 +222,19 @@ class SpotifyExportTest {
         assertTrue(result.playlists.isEmpty())
         assertTrue(result.issues.isNotEmpty())
     }
+
+    @Test
+    fun `parses csv with quoted multiline fields`() {
+        val content =
+            "Track URI,Track Name,Artist Name(s),Album Name,Track Duration (ms)\n" +
+                "spotify:track:1,\"Linea uno\nLinea dos\",Artista,Album,2000\n" +
+                "spotify:track:2,Segunda,Artista 2,Album,3000\n"
+
+        val playlists = SpotifyExportParser.parse(content, "Multilinea")
+
+        assertEquals(1, playlists.size)
+        assertEquals(2, playlists[0].tracks.size)
+        assertEquals("Linea uno\nLinea dos", playlists[0].tracks[0].title)
+        assertEquals("Segunda", playlists[0].tracks[1].title)
+    }
 }

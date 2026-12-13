@@ -31,8 +31,8 @@ object RemoteStatusParser {
         val title = json.optString("title", "Sin reproducción")
         val artist = json.optString("artist", "Cypher PC").ifBlank { "Cypher PC" }
         val album = json.optString("album", "Cypher").ifBlank { "Cypher" }
-        val artwork = json.optString("artwork").takeIf { it.isNotBlank() }
-        val videoId = json.optString("videoId").takeIf { it.isNotBlank() }
+        val artwork = json.optString("artwork").takeIf { it.isNotBlank() && it != "null" }
+        val videoId = json.optString("videoId").takeIf { it.isNotBlank() && it != "null" }
         val playing = json.optBoolean("playing", false)
         val positionMs = json.optLong("positionMs", 0L)
         val durationMs = json.optLong("durationMs", 0L)
@@ -61,7 +61,7 @@ object RemoteStatusParser {
                         artist = item.optString("artist"),
                         album = "",
                         durationMs = item.optLong("durationMs", 0L),
-                        artworkUrl = item.optString("artwork").takeIf { it.isNotBlank() },
+                        artworkUrl = item.optString("artwork").takeIf { it.isNotBlank() && it != "null" },
                         streamUrl = "",
                         sourceType = AudioSourceType.YOUTUBE
                     )

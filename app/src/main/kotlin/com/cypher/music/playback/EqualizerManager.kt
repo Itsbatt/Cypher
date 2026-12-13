@@ -55,15 +55,34 @@ class EqualizerManager(private val context: Context) {
     private val _state = MutableStateFlow(EqualizerState())
     val state: StateFlow<EqualizerState> = _state.asStateFlow()
 
+    fun reattach() {
+        val sessionId = currentSessionId
+        if (sessionId <= 0) return
+        val eqEnabled = prefs.getBoolean(KEY_ENABLED, false)
+        val bbEnabled = prefs.getBoolean(KEY_BASS_ENABLED, false)
+        if (!eqEnabled && !bbEnabled) return
+        currentSessionId = 0
+        attachAudioSession(sessionId)
+    }
+
     fun attachAudioSession(audioSessionId: Int) {
         if (audioSessionId <= 0 || audioSessionId == currentSessionId) return
         currentSessionId = audioSessionId
 
         releaseFx()
 
+        val savedEnabled = prefs.getBoolean(KEY_ENABLED, false)
+        val savedBbEnabled = prefs.getBoolean(KEY_BASS_ENABLED, false)
+
+        // If neither effect is enabled and we already probed capabilities, avoid
+        // instantiating native AudioEffect objects so ExoPlayer can keep hardware
+        // offload / fast-path active on Bluetooth A2DP/LE Audio.
+        if (!savedEnabled && !savedBbEnabled && _state.value.isSupported) {
+            return
+        }
+
         try {
             val eq = Equalizer(0, audioSessionId)
-            equalizer = eq
 
             val minLevel = eq.bandLevelRange?.getOrNull(0) ?: -1500
             val maxLevel = eq.bandLevelRange?.getOrNull(1) ?: 1500
@@ -78,25 +97,25 @@ class EqualizerManager(private val context: Context) {
 
             // Read BassBoost
             var bbSupported = false
+            val savedBbStrength = prefs.getInt(KEY_BASS_STRENGTH, 0).toShort()
             try {
                 val bb = BassBoost(0, audioSessionId)
-                bassBoost = bb
                 bbSupported = bb.strengthSupported
-                val savedBbEnabled = prefs.getBoolean(KEY_BASS_ENABLED, false)
-                val savedBbStrength = prefs.getInt(KEY_BASS_STRENGTH, 0).toShort()
-                bb.enabled = savedBbEnabled
-                if (bbSupported) {
-                    bb.setStrength(savedBbStrength)
+                if (savedBbEnabled) {
+                    bb.enabled = true
+                    if (bbSupported) {
+                        bb.setStrength(savedBbStrength)
+                    }
+                    bassBoost = bb
+                } else {
+                    bb.release()
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "BassBoost init skipped or unsupported: ${e.message}")
             }
 
             // Restore Equalizer Saved State
-            val savedEnabled = prefs.getBoolean(KEY_ENABLED, false)
             val savedPreset = prefs.getInt(KEY_PRESET, -1).toShort()
-            eq.enabled = savedEnabled
-
             if (savedPreset >= 0 && savedPreset < numPresets) {
                 eq.usePreset(savedPreset)
             } else {
@@ -124,18 +143,26 @@ class EqualizerManager(private val context: Context) {
                 )
             }
 
+            if (savedEnabled) {
+                eq.enabled = true
+                equalizer = eq
+            } else {
+                eq.release()
+                equalizer = null
+            }
+
             _state.value = EqualizerState(
                 isSupported = true,
-                isEnabled = eq.enabled,
+                isEnabled = savedEnabled,
                 presets = presetList,
                 currentPresetIndex = if (savedPreset in 0 until numPresets) savedPreset else -1,
                 bands = bands,
                 isBassBoostSupported = bbSupported,
-                isBassBoostEnabled = bassBoost?.enabled ?: false,
-                bassBoostStrength = bassBoost?.roundedStrength ?: 0
+                isBassBoostEnabled = savedBbEnabled && bbSupported,
+                bassBoostStrength = savedBbStrength
             )
 
-            Log.d(TAG, "Equalizer successfully attached to session $audioSessionId (${numBands} bands)")
+            Log.d(TAG, "Equalizer attached to session $audioSessionId (eqEnabled=$savedEnabled, bbEnabled=$savedBbEnabled)")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to attach Equalizer to session $audioSessionId: ${e.message}")
             _state.value = _state.value.copy(isSupported = false)
@@ -144,9 +171,23 @@ class EqualizerManager(private val context: Context) {
 
     fun setEnabled(enabled: Boolean) {
         try {
-            equalizer?.enabled = enabled
             prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
             _state.update { it.copy(isEnabled = enabled) }
+            if (enabled) {
+                if (equalizer == null && currentSessionId > 0) {
+                    val sessionId = currentSessionId
+                    currentSessionId = 0
+                    attachAudioSession(sessionId)
+                } else {
+                    equalizer?.enabled = true
+                }
+            } else {
+                try {
+                    equalizer?.enabled = false
+                    equalizer?.release()
+                } catch (_: Exception) {}
+                equalizer = null
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Error setting eq enabled: ${e.message}")
         }
@@ -208,9 +249,23 @@ class EqualizerManager(private val context: Context) {
 
     fun setBassBoostEnabled(enabled: Boolean) {
         try {
-            bassBoost?.enabled = enabled
             prefs.edit().putBoolean(KEY_BASS_ENABLED, enabled).apply()
             _state.update { it.copy(isBassBoostEnabled = enabled) }
+            if (enabled) {
+                if (bassBoost == null && currentSessionId > 0) {
+                    val sessionId = currentSessionId
+                    currentSessionId = 0
+                    attachAudioSession(sessionId)
+                } else {
+                    bassBoost?.enabled = true
+                }
+            } else {
+                try {
+                    bassBoost?.enabled = false
+                    bassBoost?.release()
+                } catch (_: Exception) {}
+                bassBoost = null
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Error setting bass boost enabled: ${e.message}")
         }

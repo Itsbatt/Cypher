@@ -67,17 +67,12 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_tracks_crossref WHERE trackId LIKE 'local_demo_%'")
     fun deleteDemoPlaylistCrossRefs()
 
-    @Query(
-        "SELECT t.* FROM tracks t " +
-            "INNER JOIN playlist_tracks_crossref c ON t.id = c.trackId " +
-            "WHERE c.playlistId = :playlistId " +
-            "ORDER BY c.position ASC"
-    )
-    fun getTracksForPlaylist(playlistId: String): List<TrackEntity>
-
     @Query("SELECT * FROM playlists WHERE name LIKE '%' || :query || '%' ORDER BY updatedAt DESC")
     fun searchPlaylists(query: String): List<PlaylistEntity>
 
     @Query("SELECT COUNT(*) FROM playlist_tracks_crossref WHERE playlistId = :playlistId")
     fun getTrackCount(playlistId: String): Int
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_tracks_crossref WHERE playlistId = :playlistId")
+    fun getMaxPosition(playlistId: String): Int
 }

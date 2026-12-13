@@ -54,9 +54,10 @@ object SpotifyImportService {
         "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
             "Chrome/128.0.0.0 Mobile Safari/537.36"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.cypher.music.network.streaming.YouTubeHttp.sharedClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         .build()
 
     private val PLAYLIST_PATH = Regex("(?:playlist[:/])([A-Za-z0-9]{16,40})")

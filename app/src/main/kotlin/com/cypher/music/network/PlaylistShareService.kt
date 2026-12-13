@@ -23,10 +23,11 @@ object PlaylistShareService {
     private const val TAG = "PlaylistShareService"
     private const val USER_AGENT = "curl/8.4.0"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.cypher.music.network.streaming.YouTubeHttp.sharedClient.newBuilder()
         .dns(ResilientDns)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         .build()
 
     private val TEXT_MEDIA_TYPE = "text/plain; charset=utf-8".toMediaType()
@@ -144,6 +145,7 @@ object PlaylistShareService {
         }
         value = value.substringBefore('?').substringBefore('#').trim().trim('/')
         value = value.removeSuffix("/raw").removeSuffix(".txt").trim().trim('/')
+        if (value.contains('/') || value.contains("..") || value.contains('\\')) return ""
         return value
     }
 

@@ -140,6 +140,19 @@ object InnerTubePageParser {
             }
         }
 
+        val actions = root.optJSONArray("onResponseReceivedActions")
+        if (actions != null) {
+            for (actionIdx in 0 until actions.length()) {
+                val items = actions.optJSONObject(actionIdx)
+                    ?.optJSONObject("appendContinuationItemsAction")
+                    ?.optJSONArray("continuationItems") ?: continue
+                for (itemIndex in items.length() - 1 downTo 0) {
+                    tokenOf(items.optJSONObject(itemIndex)?.optJSONObject("continuationItemRenderer"))
+                        ?.let { return it }
+                }
+            }
+        }
+
         var found: String? = null
         forEachObject(root, "continuationItemRenderer") { renderer ->
             if (found == null) found = tokenOf(renderer)

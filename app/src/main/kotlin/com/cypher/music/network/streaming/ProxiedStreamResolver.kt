@@ -1,6 +1,9 @@
 package com.cypher.music.network.streaming
 
 import com.cypher.music.data.StreamingPreferences
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -17,18 +20,28 @@ class ProxiedStreamResolver(
     private val userAgent: String = YouTubeHttp.ANDROID_USER_AGENT
 ) : StreamResolver {
 
-    override suspend fun resolve(videoId: String): ResolvedStream? {
+    override suspend fun resolve(videoId: String): ResolvedStream? = withContext(Dispatchers.IO) {
         val rawInstance = instanceProvider()?.trim().orEmpty()
-        if (rawInstance.isBlank() || videoId.isBlank()) return null
+        val cleanId = videoId.trim()
+        if (rawInstance.isBlank() || cleanId.isBlank()) return@withContext null
+        if (cleanId.contains('/') || cleanId.contains("..") || cleanId.contains('?') || cleanId.contains('#')) {
+            return@withContext null
+        }
 
         val base = rawInstance.removeSuffix("/")
-        val instanceUrl = if (base.startsWith("http://") || base.startsWith("https://")) base else "https://$base"
+        val instanceUrl = if (base.startsWith("https://")) {
+            base
+        } else if (base.startsWith("http://")) {
+            base.replaceFirst("http://", "https://")
+        } else {
+            "https://$base"
+        }
 
         // Tier 4: Alternative proxy fallback
         // 1. Try Piped endpoint: {instance}/streams/{videoId}
         val pipedResult = runCatching {
             val request = Request.Builder()
-                .url("$instanceUrl/streams/$videoId")
+                .url("$instanceUrl/streams/$cleanId")
                 .header("User-Agent", userAgent)
                 .build()
 
@@ -38,10 +51,12 @@ class ProxiedStreamResolver(
                     if (body != null) ProxiedStreamParser.parsePiped(body) else null
                 } else null
             }
+        }.onFailure {
+            if (it is CancellationException) throw it
         }.getOrNull()
 
         if (!pipedResult.isNullOrBlank()) {
-            return ResolvedStream(
+            return@withContext ResolvedStream(
                 url = pipedResult,
                 source = StreamSource.PIPED,
                 tier = 4
@@ -51,7 +66,7 @@ class ProxiedStreamResolver(
         // 2. Try Invidious endpoint: {instance}/api/v1/videos/{videoId}
         val invidiousResult = runCatching {
             val request = Request.Builder()
-                .url("$instanceUrl/api/v1/videos/$videoId")
+                .url("$instanceUrl/api/v1/videos/$cleanId")
                 .header("User-Agent", userAgent)
                 .build()
 
@@ -61,16 +76,18 @@ class ProxiedStreamResolver(
                     if (body != null) ProxiedStreamParser.parseInvidious(body) else null
                 } else null
             }
+        }.onFailure {
+            if (it is CancellationException) throw it
         }.getOrNull()
 
         if (!invidiousResult.isNullOrBlank()) {
-            return ResolvedStream(
+            return@withContext ResolvedStream(
                 url = invidiousResult,
                 source = StreamSource.INVIDIOUS,
                 tier = 4
             )
         }
 
-        return null
+        return@withContext null
     }
 }

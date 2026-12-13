@@ -56,9 +56,9 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             val result = GitHubUpdateClient.fetchLatest()
-            preferences.lastCheckAt = System.currentTimeMillis()
 
             result.onSuccess { latest ->
+                preferences.lastCheckAt = System.currentTimeMillis()
                 if (latest == null || latest.version < installed) {
                     Log.i(
                         TAG,

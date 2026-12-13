@@ -194,13 +194,15 @@ object MediaCacheManager {
 
     const val EXO_USER_AGENT = com.cypher.music.network.streaming.YouTubeHttp.ANDROID_USER_AGENT
 
-    private val streamUserAgents = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val streamUserAgents = java.util.Collections.synchronizedMap(
+        object : java.util.LinkedHashMap<String, String>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+                size > 256
+        }
+    )
 
     fun registerStreamUserAgent(url: String, userAgent: String?) {
         if (url.isBlank() || userAgent.isNullOrBlank()) return
-        if (streamUserAgents.size > 256) {
-            streamUserAgents.clear()
-        }
         streamUserAgents[url] = userAgent
     }
 
@@ -271,50 +273,57 @@ object MediaCacheManager {
      * Automatically ensures a .nomedia file exists to shield downloads from MediaStore.
      * Safely migrates legacy downloads from context.filesDir to the new location.
      */
+    private val vaultDirLock = Any()
+    private val queuePrefsLock = Any()
+    private val activeDownloads = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     fun getOfflineVaultDir(context: Context): File {
         // Resolved once per process: callers include UI code, so this must never walk
         // volumes or migrate files on every lookup.
         vaultDirCache?.let { if (it.exists()) return it }
-        val externalDirs = ContextCompat.getExternalFilesDirs(context, null)
-        // Prefer removable SD card if mounted and accessible
-        val targetBase = externalDirs.firstOrNull { dir ->
-            dir != null && Environment.isExternalStorageRemovable(dir) &&
-                    Environment.getExternalStorageState(dir) == Environment.MEDIA_MOUNTED
-        } ?: externalDirs.firstOrNull { it != null } ?: context.filesDir
+        synchronized(vaultDirLock) {
+            vaultDirCache?.let { if (it.exists()) return it }
+            val externalDirs = ContextCompat.getExternalFilesDirs(context, null)
+            // Prefer removable SD card if mounted and accessible
+            val targetBase = externalDirs.firstOrNull { dir ->
+                dir != null && Environment.isExternalStorageRemovable(dir) &&
+                        Environment.getExternalStorageState(dir) == Environment.MEDIA_MOUNTED
+            } ?: externalDirs.firstOrNull { it != null } ?: context.filesDir
 
-        val vaultDir = File(targetBase, "offline_vault")
-        if (!vaultDir.exists()) {
-            vaultDir.mkdirs()
-        }
-
-        // Privacy protection: ensure .nomedia exists so files are shielded from external scanners
-        val noMedia = File(vaultDir, ".nomedia")
-        if (!noMedia.exists()) {
-            try {
-                noMedia.createNewFile()
-            } catch (_: Exception) {}
-        }
-
-        // Seamless migration: migrate files from old internal storage if they exist
-        val legacyDir = File(context.filesDir, "offline_vault")
-        if (legacyDir.exists() && legacyDir.absolutePath != vaultDir.absolutePath) {
-            try {
-                legacyDir.listFiles()?.forEach { file ->
-                    if (file.isFile && file.name != ".nomedia") {
-                        val target = File(vaultDir, file.name)
-                        if (!target.exists() || target.length() == 0L) {
-                            file.copyTo(target, overwrite = true)
-                        }
-                        file.delete()
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Legacy vault migration notice: ${e.message}")
+            val vaultDir = File(targetBase, "offline_vault")
+            if (!vaultDir.exists()) {
+                vaultDir.mkdirs()
             }
-        }
 
-        vaultDirCache = vaultDir
-        return vaultDir
+            // Privacy protection: ensure .nomedia exists so files are shielded from external scanners
+            val noMedia = File(vaultDir, ".nomedia")
+            if (!noMedia.exists()) {
+                try {
+                    noMedia.createNewFile()
+                } catch (_: Exception) {}
+            }
+
+            // Seamless migration: migrate files from old internal storage if they exist
+            val legacyDir = File(context.filesDir, "offline_vault")
+            if (legacyDir.exists() && legacyDir.absolutePath != vaultDir.absolutePath) {
+                try {
+                    legacyDir.listFiles()?.forEach { file ->
+                        if (file.isFile && file.name != ".nomedia") {
+                            val target = File(vaultDir, file.name)
+                            if (!target.exists() || target.length() == 0L) {
+                                file.copyTo(target, overwrite = true)
+                            }
+                            file.delete()
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Legacy vault migration notice: ${e.message}")
+                }
+            }
+
+            vaultDirCache = vaultDir
+            return vaultDir
+        }
     }
 
     /**
@@ -453,32 +462,36 @@ object MediaCacheManager {
     }
 
     /** Tracks whose download was interrupted and will be retried on the next start. */
-    fun pendingDownloadIds(context: Context): Set<String> {
+    fun pendingDownloadIds(context: Context): Set<String> = synchronized(queuePrefsLock) {
         val queue = readQueue(context)
         val ids = HashSet<String>(queue.length())
         for (index in 0 until queue.length()) {
-            queue.optJSONObject(index)?.optString("id")?.takeIf { it.isNotBlank() }?.let(ids::add)
+            queue.optJSONObject(index)?.optString("id")?.takeIf { it.isNotBlank() && it != "null" }?.let(ids::add)
         }
-        return ids
+        ids
     }
 
     fun enqueueDownload(context: Context, track: Track) {
-        val queue = readQueue(context)
-        for (index in 0 until queue.length()) {
-            if (queue.optJSONObject(index)?.optString("id") == track.id) return
+        synchronized(queuePrefsLock) {
+            val queue = readQueue(context)
+            for (index in 0 until queue.length()) {
+                if (queue.optJSONObject(index)?.optString("id") == track.id) return
+            }
+            queue.put(trackToJson(track))
+            writeQueue(context, queue)
         }
-        queue.put(trackToJson(track))
-        writeQueue(context, queue)
     }
 
     fun removeQueuedDownload(context: Context, trackId: String) {
-        val queue = readQueue(context)
-        val remaining = JSONArray()
-        for (index in 0 until queue.length()) {
-            val item = queue.optJSONObject(index) ?: continue
-            if (item.optString("id") != trackId) remaining.put(item)
+        synchronized(queuePrefsLock) {
+            val queue = readQueue(context)
+            val remaining = JSONArray()
+            for (index in 0 until queue.length()) {
+                val item = queue.optJSONObject(index) ?: continue
+                if (item.optString("id") != trackId) remaining.put(item)
+            }
+            writeQueue(context, remaining)
         }
-        writeQueue(context, remaining)
     }
 
     /** Retries downloads that were interrupted by a reboot, a crash or a kill. */
@@ -528,12 +541,22 @@ object MediaCacheManager {
             .replace(Regex("[\\\\/:*?\"<>|]"), "_")
             .take(120)
             .ifBlank { track.id }
+        val ext = file.extension.lowercase().ifBlank { "m4a" }
+        val mimeType = when (ext) {
+            "mp3" -> "audio/mpeg"
+            "flac" -> "audio/flac"
+            "wav" -> "audio/wav"
+            "opus" -> "audio/opus"
+            "ogg" -> "audio/ogg"
+            "webm" -> "audio/webm"
+            else -> "audio/mp4"
+        }
         val values = ContentValues().apply {
-            put(MediaStore.Audio.Media.DISPLAY_NAME, "$displayName.m4a")
+            put(MediaStore.Audio.Media.DISPLAY_NAME, "$displayName.$ext")
             put(MediaStore.Audio.Media.TITLE, track.title)
             put(MediaStore.Audio.Media.ARTIST, track.artist)
             put(MediaStore.Audio.Media.ALBUM, track.album)
-            put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+            put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
             put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Cypher")
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
@@ -588,11 +611,16 @@ object MediaCacheManager {
         track: Track,
         onProgress: (Float) -> Unit = {}
     ): File? = withContext(Dispatchers.IO) {
+        if (!activeDownloads.add(track.id)) {
+            Log.d(TAG, "Download already in progress for ${track.id}")
+            return@withContext null
+        }
         val safeId = track.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         clearFailure(track.id)
         if (!hasFreeSpace(context)) {
             Log.w(TAG, "Not enough free space to download ${track.id}")
             registerFailure(track.id, "No hay espacio libre suficiente")
+            activeDownloads.remove(track.id)
             return@withContext null
         }
         enqueueDownload(context, track)
@@ -602,7 +630,8 @@ object MediaCacheManager {
             val existing = getOfflineTrackFile(context, track.id)
             if (existing != null && existing.exists() && existing.length() > MIN_AUDIO_BYTES) {
                 val roomDb = CypherDatabase.getInstance(context)
-                roomDb.trackDao().insertTrack(track.toEntity(isDownloaded = true, downloadedUri = existing.absolutePath))
+                val preservedLiked = roomDb.trackDao().getTrackById(track.id)?.isLiked ?: track.isLiked
+                roomDb.trackDao().insertTrack(track.copy(isLiked = preservedLiked).toEntity(isDownloaded = true, downloadedUri = existing.absolutePath))
                 roomDb.trackDao().setDownloaded(track.id, true, existing.absolutePath, System.currentTimeMillis())
                 _downloadedTrackIds.update { it + track.id }
                 removeQueuedDownload(context, track.id)
@@ -710,27 +739,38 @@ object MediaCacheManager {
                                     if (body != null) {
                                         val totalBytes = body.contentLength()
                                         var downloadedBytes = 0L
-                                        body.byteStream().use { input ->
-                                            FileOutputStream(targetFile).use { output ->
-                                                val buffer = ByteArray(16384)
-                                                var read: Int
-                                                while (input.read(buffer).also { read = it } != -1) {
-                                                    output.write(buffer, 0, read)
-                                                    downloadedBytes += read
-                                                    if (totalBytes > 0) {
-                                                        val frac = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                                        _downloadProgressMap.update { it + (track.id to frac) }
-                                                        onProgress(frac)
+                                        try {
+                                            body.byteStream().use { input ->
+                                                FileOutputStream(targetFile).use { output ->
+                                                    val buffer = ByteArray(16384)
+                                                    var read: Int
+                                                    while (input.read(buffer).also { read = it } != -1) {
+                                                        output.write(buffer, 0, read)
+                                                        downloadedBytes += read
+                                                        if (totalBytes > 0) {
+                                                            val frac = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                                            _downloadProgressMap.update { it + (track.id to frac) }
+                                                            onProgress(frac)
+                                                        }
                                                     }
+                                                    output.flush()
                                                 }
-                                                output.flush()
                                             }
+                                            val complete = totalBytes <= 0L || downloadedBytes >= totalBytes
+                                            if (!complete) {
+                                                targetFile.delete()
+                                            }
+                                            downloadSuccess = complete && targetFile.exists() && targetFile.length() > MIN_AUDIO_BYTES
+                                        } catch (ioe: Exception) {
+                                            targetFile.delete()
+                                            throw ioe
                                         }
-                                        downloadSuccess = (targetFile.exists() && targetFile.length() > MIN_AUDIO_BYTES)
                                     }
                                 }
                             }
                         }
+                    } catch (t3Ex: kotlinx.coroutines.CancellationException) {
+                        throw t3Ex
                     } catch (t3Ex: Exception) {
                         Log.e(TAG, "Tier 3 direct stream download failed: ${t3Ex.message}", t3Ex)
                     }
@@ -755,21 +795,29 @@ object MediaCacheManager {
                         if (body != null) {
                             val totalBytes = body.contentLength()
                             var downloadedBytes = 0L
-                            body.byteStream().use { input ->
-                                FileOutputStream(targetFile).use { output ->
-                                    val buffer = ByteArray(8192)
-                                    var read: Int
-                                    while (input.read(buffer).also { read = it } != -1) {
-                                        output.write(buffer, 0, read)
-                                        downloadedBytes += read
-                                        if (totalBytes > 0) {
-                                            val frac = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                            _downloadProgressMap.update { it + (track.id to frac) }
-                                            onProgress(frac)
+                            try {
+                                body.byteStream().use { input ->
+                                    FileOutputStream(targetFile).use { output ->
+                                        val buffer = ByteArray(8192)
+                                        var read: Int
+                                        while (input.read(buffer).also { read = it } != -1) {
+                                            output.write(buffer, 0, read)
+                                            downloadedBytes += read
+                                            if (totalBytes > 0) {
+                                                val frac = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                                _downloadProgressMap.update { it + (track.id to frac) }
+                                                onProgress(frac)
+                                            }
                                         }
+                                        output.flush()
                                     }
-                                    output.flush()
                                 }
+                                if (totalBytes > 0L && downloadedBytes < totalBytes) {
+                                    targetFile.delete()
+                                }
+                            } catch (ioe: Exception) {
+                                targetFile.delete()
+                                throw ioe
                             }
                         }
                     }
@@ -781,7 +829,8 @@ object MediaCacheManager {
             if (downloadedFile != null && downloadedFile.exists() && downloadedFile.length() > MIN_AUDIO_BYTES) {
                 Log.i(TAG, "Successfully downloaded: ${downloadedFile.name} (${downloadedFile.length()} bytes)")
                 val roomDb = CypherDatabase.getInstance(context)
-                roomDb.trackDao().insertTrack(track.toEntity(isDownloaded = true, downloadedUri = downloadedFile.absolutePath))
+                val preservedLiked = roomDb.trackDao().getTrackById(track.id)?.isLiked ?: track.isLiked
+                roomDb.trackDao().insertTrack(track.copy(isLiked = preservedLiked).toEntity(isDownloaded = true, downloadedUri = downloadedFile.absolutePath))
                 roomDb.trackDao().setDownloaded(track.id, true, downloadedFile.absolutePath, System.currentTimeMillis())
                 _downloadedTrackIds.update { it + track.id }
                 removeQueuedDownload(context, track.id)
@@ -801,12 +850,15 @@ object MediaCacheManager {
                 registerFailure(track.id, "La descarga no produjo un archivo válido")
                 null
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to download track offline", e)
             DiagnosticsLog.error("Descargas", "Falló la descarga de «${track.title}»", e)
             registerFailure(track.id, e.message ?: "Error de red durante la descarga")
             null
         } finally {
+            activeDownloads.remove(track.id)
             _downloadProgressMap.update { it - track.id }
         }
     }

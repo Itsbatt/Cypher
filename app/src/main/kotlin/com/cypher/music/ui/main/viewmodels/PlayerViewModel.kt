@@ -14,6 +14,7 @@ import com.cypher.music.playback.EqualizerManager
 import com.cypher.music.playback.MusicPlayerManager
 import com.cypher.music.playback.PlayerState
 import com.cypher.music.playback.SleepTimerMode
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -34,17 +35,24 @@ class PlayerViewModel(
     val sleepTimerMode: StateFlow<SleepTimerMode> = playerManager.sleepTimerMode
     val sleepTimerRemainingSeconds: StateFlow<Long?> = playerManager.sleepTimerRemainingSeconds
     val equalizerManager: EqualizerManager = playerManager.equalizerManager
+    private var playResolveJob: Job? = null
 
     /**
      * Consumes GetMediaUseCase flow to resolve playable track without
      * PlayerViewModel needing to know if media is Local MediaStore or YouTube.
      */
     fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
-        viewModelScope.launch {
+        playResolveJob?.cancel()
+        playResolveJob = viewModelScope.launch {
             getMediaUseCase.resolvePlayableMedia(track).collect { resolvedTrack ->
                 playerManager.playTrack(resolvedTrack, queue)
             }
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        volumeManager.release()
     }
 
     fun playPlaylist(playlist: Playlist, shuffle: Boolean = false) {

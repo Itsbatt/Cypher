@@ -35,10 +35,13 @@ object YouTubeArtwork {
      */
     fun servesArtwork(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
-        return url.contains("i.ytimg.com") ||
-            url.contains("img.youtube.com") ||
-            url.contains("googleusercontent.com") ||
-            url.contains("ggpht.com")
+        val host = runCatching { java.net.URI(url.trim()).host?.lowercase() }.getOrNull() ?: return false
+        return host == "i.ytimg.com" ||
+            host == "img.youtube.com" ||
+            host == "googleusercontent.com" ||
+            host.endsWith(".googleusercontent.com") ||
+            host == "ggpht.com" ||
+            host.endsWith(".ggpht.com")
     }
 
     /** Video id from a bare InnerTube id (`Ett9Opd_M6k`), a `v=` link or a full URL. */

@@ -10,7 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class FavoritesManager(
     private val context: Context,
@@ -18,6 +21,7 @@ class FavoritesManager(
 ) {
     private val roomDb = CypherDatabase.getInstance(context)
 
+    private val writeMutex = Mutex()
     private val _favoriteTrackIds = MutableStateFlow<Set<String>>(emptySet())
     val favoriteTrackIds: StateFlow<Set<String>> = _favoriteTrackIds.asStateFlow()
 
@@ -30,14 +34,17 @@ class FavoritesManager(
 
     fun loadFavorites() {
         scope.launch(Dispatchers.IO) {
-            try {
-                val list = roomDb.trackDao().getFavoriteTracks().map { it.toDomain() }
-                val idSet = roomDb.trackDao().getFavoriteTrackIds().toSet()
-                _favoriteTracks.value = list
-                _favoriteTrackIds.value = idSet
-            } catch (e: Exception) {
-                // Ignore or log
-            }
+            reloadFavoritesSync()
+        }
+    }
+
+    private suspend fun reloadFavoritesSync() {
+        try {
+            val list = roomDb.trackDao().getFavoriteTracks().map { it.toDomain() }
+            val idSet = roomDb.trackDao().getFavoriteTrackIds().toSet()
+            _favoriteTracks.value = list
+            _favoriteTrackIds.value = idSet
+        } catch (_: Exception) {
         }
     }
 
@@ -46,18 +53,24 @@ class FavoritesManager(
     }
 
     fun toggleFavorite(track: Track): Boolean {
-        val currentIds = _favoriteTrackIds.value
-        val exists = currentIds.contains(track.id)
-        scope.launch(Dispatchers.IO) {
-            val now = System.currentTimeMillis()
-            val existingTrack = roomDb.trackDao().getTrackById(track.id)
-            if (existingTrack == null) {
-                roomDb.trackDao().insertTrack(track.copy(isLiked = !exists).toEntity())
-            } else {
-                roomDb.trackDao().setFavorite(track.id, !exists, now)
-            }
-            loadFavorites()
+        var nowLiked = false
+        _favoriteTrackIds.update { current ->
+            val exists = current.contains(track.id)
+            nowLiked = !exists
+            if (exists) current - track.id else current + track.id
         }
-        return !exists
+        scope.launch(Dispatchers.IO) {
+            writeMutex.withLock {
+                val now = System.currentTimeMillis()
+                val existingTrack = roomDb.trackDao().getTrackById(track.id)
+                if (existingTrack == null) {
+                    roomDb.trackDao().insertTrack(track.copy(isLiked = nowLiked).toEntity())
+                } else {
+                    roomDb.trackDao().setFavorite(track.id, nowLiked, now)
+                }
+                reloadFavoritesSync()
+            }
+        }
+        return nowLiked
     }
 }

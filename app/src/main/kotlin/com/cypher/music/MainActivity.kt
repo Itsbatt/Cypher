@@ -93,6 +93,8 @@ class MainActivity : ComponentActivity() {
                 Log.w(TAG, "Ignoring out-of-range wrapped year: $requestedYear")
             }
             viewModel.openWrapped(year)
+            intent.action = null
+            intent.data = null
             return
         }
 
@@ -121,6 +123,7 @@ class MainActivity : ComponentActivity() {
             }
             viewModel.selectTab(CypherTab.SEARCH)
             viewModel.onSearchQueryChange(query)
+            intent.action = null
             return
         }
 
@@ -147,6 +150,8 @@ class MainActivity : ComponentActivity() {
                 }
                 return
             }
+            intent.action = null
+            intent.data = null
             viewModel.playFromUri(dataUri, displayName)
         }
     }
@@ -171,14 +176,16 @@ class MainActivity : ComponentActivity() {
         if (uri.scheme == "file") {
             return uri.lastPathSegment
         }
-        return contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (nameIndex != -1 && cursor.moveToFirst()) {
-                cursor.getString(nameIndex)
-            } else {
-                uri.lastPathSegment
+        return runCatching {
+            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex != -1 && cursor.moveToFirst()) {
+                    cursor.getString(nameIndex)
+                } else {
+                    uri.lastPathSegment
+                }
             }
-        }
+        }.getOrNull() ?: uri.lastPathSegment
     }
 
     private fun requestRequiredPermissions() {

@@ -58,6 +58,19 @@ class InnertubeStreamParserTest {
     }
 
     @Test
+    fun `selects highest bitrate mp4 audio format instead of first one`() {
+        val body = """
+            {"streamingData":{"adaptiveFormats":[
+              {"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":48000,"url":"https://audio.example/low"},
+              {"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":128000,"url":"https://audio.example/high"},
+              {"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","averageBitrate":96000,"url":"https://audio.example/mid"}
+            ]}}
+        """.trimIndent()
+
+        assertEquals("https://audio.example/high", InnertubeStreamParser.audioUrl(body))
+    }
+
+    @Test
     fun `falls back to hlsManifestUrl when direct formats are absent`() {
         val body = """
             {"streamingData":{"hlsManifestUrl":"https://manifest.googlevideo.com/api/manifest/hls_playlist/index.m3u8"}}

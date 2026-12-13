@@ -99,15 +99,15 @@ object PlaybackSessionStore {
             artist = json.optString("artist", "Artista desconocido"),
             album = json.optString("album", "Sencillo"),
             durationMs = json.optLong("durationMs", 0L),
-            artworkUrl = json.optString("artworkUrl").takeIf { it.isNotBlank() },
-            streamUrl = json.optString("streamUrl"),
+            artworkUrl = json.optString("artworkUrl").takeIf { it.isNotBlank() && it != "null" },
+            streamUrl = json.optString("streamUrl").takeIf { it != "null" }.orEmpty(),
             sourceType = runCatching {
                 AudioSourceType.valueOf(json.optString("sourceType", AudioSourceType.LOCAL.name))
             }.getOrDefault(AudioSourceType.LOCAL),
-            path = json.optString("path").takeIf { it.isNotBlank() },
+            path = json.optString("path").takeIf { it.isNotBlank() && it != "null" },
             isLiked = json.optBoolean("isLiked", false),
             isDownloaded = json.optBoolean("isDownloaded", false),
-            genre = json.optString("genre").takeIf { it.isNotBlank() }
+            genre = json.optString("genre").takeIf { it.isNotBlank() && it != "null" }
         )
     }
 }

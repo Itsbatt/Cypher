@@ -287,63 +287,69 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            try {
-                val json = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val bytes = stream.readBytes()
-                    if (bytes.size > 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()) {
-                        // ZIP / .cypherpack archive
-                        var extracted = ""
-                        var extractedLyrics = ""
-                        val maxJsonBytes = 16 * 1024 * 1024
-                        fun readBounded(zis: java.util.zip.ZipInputStream): String {
-                            val out = java.io.ByteArrayOutputStream()
-                            val buf = ByteArray(16 * 1024)
-                            var total = 0
-                            while (true) {
-                                val read = zis.read(buf)
-                                if (read <= 0) break
-                                total += read
-                                if (total > maxJsonBytes) {
-                                    throw IllegalArgumentException("El respaldo supera el tamaño máximo permitido")
-                                }
-                                out.write(buf, 0, read)
-                            }
-                            return out.toString(Charsets.UTF_8.name())
-                        }
-                        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { zis ->
-                            var entry = zis.nextEntry
-                            while (entry != null) {
-                                when (entry.name) {
-                                    "library.json", "cypher-library.json" -> {
-                                        if (extracted.isBlank()) {
-                                            extracted = readBounded(zis)
+            scope.launch {
+                try {
+                    val summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val json = context.contentResolver.openInputStream(uri)?.use { stream ->
+                            val bytes = stream.readBytes()
+                            if (bytes.size > 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()) {
+                                // ZIP / .cypherpack archive
+                                var extracted = ""
+                                var extractedLyrics = ""
+                                val maxJsonBytes = 16 * 1024 * 1024
+                                fun readBounded(zis: java.util.zip.ZipInputStream): String {
+                                    val out = java.io.ByteArrayOutputStream()
+                                    val buf = ByteArray(16 * 1024)
+                                    var total = 0
+                                    while (true) {
+                                        val read = zis.read(buf)
+                                        if (read <= 0) break
+                                        total += read
+                                        if (total > maxJsonBytes) {
+                                            throw IllegalArgumentException("El respaldo supera el tamaño máximo permitido")
                                         }
+                                        out.write(buf, 0, read)
                                     }
-                                    "cypher-lyrics.json" -> {
-                                        extractedLyrics = readBounded(zis)
+                                    return out.toString(Charsets.UTF_8.name())
+                                }
+                                java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { zis ->
+                                    var entry = zis.nextEntry
+                                    while (entry != null) {
+                                        when (entry.name) {
+                                            "library.json", "cypher-library.json" -> {
+                                                if (extracted.isBlank()) {
+                                                    extracted = readBounded(zis)
+                                                }
+                                            }
+                                            "cypher-lyrics.json" -> {
+                                                extractedLyrics = readBounded(zis)
+                                            }
+                                        }
+                                        zis.closeEntry()
+                                        entry = zis.nextEntry
                                     }
                                 }
-                                zis.closeEntry()
-                                entry = zis.nextEntry
+                                if (extractedLyrics.isNotBlank()) {
+                                    com.cypher.music.data.LyricsStore.importJson(context, extractedLyrics)
+                                }
+                                extracted
+                            } else {
+                                String(bytes, Charsets.UTF_8)
                             }
-                        }
-                        if (extractedLyrics.isNotBlank()) {
-                            com.cypher.music.data.LyricsStore.importJson(context, extractedLyrics)
-                        }
-                        extracted
-                    } else {
-                        String(bytes, Charsets.UTF_8)
+                        } ?: ""
+                        onImportBackup(json)
                     }
-                } ?: ""
-                val summary = onImportBackup(json)
-                val settingsNote = if (summary.settingsRestored) " y los ajustes" else ""
-                Toast.makeText(
-                    context,
-                    "Restauradas ${summary.playlistsCount} playlists, ${summary.favoritesCount} favoritos$settingsNote",
-                    Toast.LENGTH_LONG
-                ).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, "Error al importar: ${e.message}", Toast.LENGTH_LONG).show()
+                    val settingsNote = if (summary.settingsRestored) " y los ajustes" else ""
+                    Toast.makeText(
+                        context,
+                        "Restauradas ${summary.playlistsCount} playlists, ${summary.favoritesCount} favoritos$settingsNote",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Error al importar: ${e.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }

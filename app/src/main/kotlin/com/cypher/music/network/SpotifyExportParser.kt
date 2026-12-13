@@ -67,7 +67,7 @@ object SpotifyExportParser {
 
         try {
             ZipInputStream(BufferedInputStream(input)).use { zip ->
-                while (true) {
+                zipLoop@ while (true) {
                     val entry = zip.nextEntry ?: break
                     if (entry.isDirectory) continue
 
@@ -118,12 +118,12 @@ object SpotifyExportParser {
                         }
                         if (playlists.size >= MAX_PLAYLISTS) {
                             issues += "Se alcanzó el límite de $MAX_PLAYLISTS playlists; el resto se omitió."
-                            break
+                            break@zipLoop
                         }
                         val remaining = MAX_TOTAL_TRACKS - totalTracks
                         if (remaining <= 0) {
                             issues += "Se alcanzó el límite de $MAX_TOTAL_TRACKS canciones; el resto se omitió."
-                            break
+                            break@zipLoop
                         }
                         val tracks = if (playlist.tracks.size > remaining) {
                             issues += "«${playlist.name}»: se importaron las primeras $remaining canciones."
@@ -164,11 +164,8 @@ object SpotifyExportParser {
     }
 
     internal fun parseCsv(content: String): List<SpotifyTrackRef> {
-        val rows = content.lineSequence()
-            .map { it.trimEnd('\r') }
-            .filter { it.isNotBlank() }
-            .map { splitCsvLine(it) }
-            .toList()
+        val rows = splitCsvRecords(content)
+            .filter { row -> row.any { it.isNotBlank() } }
         if (rows.isEmpty()) return emptyList()
 
         val headerIndex = rows.indexOfFirst { row ->
@@ -314,5 +311,45 @@ object SpotifyExportParser {
         }
         cells += current.toString()
         return cells
+    }
+
+    /** Splits full CSV content into rows, preserving quoted multiline fields. */
+    private fun splitCsvRecords(content: String): List<List<String>> {
+        val records = mutableListOf<List<String>>()
+        val currentRow = mutableListOf<String>()
+        val currentCell = StringBuilder()
+        var inQuotes = false
+        var index = 0
+
+        while (index < content.length) {
+            val char = content[index]
+            when {
+                char == '"' && inQuotes && index + 1 < content.length && content[index + 1] == '"' -> {
+                    currentCell.append('"')
+                    index++
+                }
+                char == '"' -> inQuotes = !inQuotes
+                char == ',' && !inQuotes -> {
+                    currentRow += currentCell.toString()
+                    currentCell.clear()
+                }
+                (char == '\n' || char == '\r') && !inQuotes -> {
+                    if (char == '\r' && index + 1 < content.length && content[index + 1] == '\n') {
+                        index++
+                    }
+                    currentRow += currentCell.toString()
+                    currentCell.clear()
+                    records += currentRow.toList()
+                    currentRow.clear()
+                }
+                else -> currentCell.append(char)
+            }
+            index++
+        }
+        if (currentCell.isNotEmpty() || currentRow.isNotEmpty()) {
+            currentRow += currentCell.toString()
+            records += currentRow.toList()
+        }
+        return records
     }
 }

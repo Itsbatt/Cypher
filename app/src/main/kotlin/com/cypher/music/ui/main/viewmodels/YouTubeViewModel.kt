@@ -94,7 +94,8 @@ class YouTubeViewModel(
                         description = pl.description.ifEmpty { "Sincronizado desde YouTube Music" },
                         coverUri = pl.coverUrl,
                         tracks = result.items,
-                        sourceId = pl.id
+                        sourceId = pl.id,
+                        complete = result.complete
                     )
                     if (!result.complete) incomplete++
                 }
@@ -104,6 +105,8 @@ class YouTubeViewModel(
                 } else {
                     "Sincronización incompleta: $incomplete playlist(s) no se completaron."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _syncStatusMsg.value = "Error al sincronizar: ${e.message}"
             } finally {

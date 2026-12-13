@@ -17,6 +17,25 @@ interface TrackDao {
     @Update
     fun updateTrack(track: TrackEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertTracksIgnore(tracks: List<TrackEntity>)
+
+    @Query(
+        "UPDATE tracks SET title = :title, artist = :artist, album = :album, durationMs = :durationMs, " +
+            "artworkUrl = COALESCE(:artworkUrl, artworkUrl), streamUrl = CASE WHEN :streamUrl != '' THEN :streamUrl ELSE streamUrl END, " +
+            "updatedAt = :updatedAt WHERE id = :id"
+    )
+    fun updateTrackMetadata(
+        id: String,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+        artworkUrl: String?,
+        streamUrl: String,
+        updatedAt: Long
+    )
+
     @Query("SELECT * FROM tracks WHERE id = :id LIMIT 1")
     fun getTrackById(id: String): TrackEntity?
 
@@ -38,7 +57,7 @@ interface TrackDao {
     @Query("DELETE FROM tracks WHERE id = :id")
     fun deleteTrack(id: String)
 
-    @Query("DELETE FROM tracks WHERE id LIKE 'local_demo_%' OR title LIKE '%Claro de Luna%' OR artist LIKE '%Beethoven%' OR artist LIKE '%Satie%' OR artist LIKE '%Chopin%'")
+    @Query("DELETE FROM tracks WHERE id LIKE 'local_demo_%'")
     fun deleteDemoTracks()
 
     @Query("SELECT * FROM tracks WHERE title LIKE '%' || :query || '%' OR artist LIKE '%' || :query || '%' OR album LIKE '%' || :query || '%'")

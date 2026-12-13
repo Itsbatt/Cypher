@@ -106,6 +106,7 @@ fun CypherVoiceSearchModal(
         }
 
         if (recognizer == null || !SpeechRecognizer.isRecognitionAvailable(context)) {
+            recognizer?.destroy()
             errorMessage = "El servicio de reconocimiento de voz no está disponible en este dispositivo."
             return@DisposableEffect onDispose {}
         }
@@ -229,7 +230,10 @@ fun CypherVoiceSearchModal(
                         shape = cardShape
                     )
                     .shadow(elevation = 20.dp, shape = cardShape)
-                    .clickable(enabled = false) {} // Prevent click-through dismiss
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null
+                    ) {} // Prevent click-through dismiss
                     .padding(horizontal = 24.dp, vertical = 28.dp)
             ) {
                 // Top-right close button

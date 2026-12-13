@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.update
 import com.cypher.music.data.ArtistNormalizer
 import com.cypher.music.data.FavoritesManager
 import com.cypher.music.data.MediaCollection
@@ -491,6 +492,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         wrappedStatsJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 _wrappedStats.value = queryWrappedStats(year)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w("MainViewModel", "Unable to load Wrapped $year", e)
             }
@@ -1089,6 +1092,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val remoteQuery = async(Dispatchers.IO) {
                 try {
                     youTubeRepository.searchTracks(query)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     emptyList<Track>()
                 }
@@ -1349,9 +1354,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     status = "Buscando ${fetched.tracks.size} canciones en YouTube…"
                 )
                 val resolution = spotifyImporter.resolve(fetched) { done, total ->
-                    _spotifyImport.value = _spotifyImport.value.copy(
-                        status = "Buscando en YouTube: $done / $total…"
-                    )
+                    _spotifyImport.update {
+                        it.copy(status = "Buscando en YouTube: $done / $total…")
+                    }
                 }
                 if (resolution.tracks.isEmpty()) {
                     _spotifyImport.value = _spotifyImport.value.copy(
@@ -1625,11 +1630,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         tracks = tracks
                     )
                 ) { done, total ->
-                    _spotifyTransfer.value = _spotifyTransfer.value.copy(
-                        tracksDone = done,
-                        tracksTotal = total,
-                        status = "«${playlist.name}»: buscando $done / $total en YouTube…"
-                    )
+                    _spotifyTransfer.update {
+                        it.copy(
+                            tracksDone = done,
+                            tracksTotal = total,
+                            status = "«${playlist.name}»: buscando $done / $total en YouTube…"
+                        )
+                    }
                 }
 
                 val description = buildString {
@@ -1728,6 +1735,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val onlineArtistTracks = try {
                     youTubeRepository.searchTracks(artist)
                         .filter { ArtistNormalizer.areSameArtist(it.artist, artist) || it.title.contains(artist, ignoreCase = true) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     emptyList()
                 }
@@ -1793,6 +1802,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (targetArtists.isNotEmpty()) {
                 val smartTracks = try {
                     youTubeRepository.getSmartRecommendations(targetArtists, favoriteGenres)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     emptyList()
                 }
@@ -1824,6 +1835,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     val trending = try {
                         youTubeRepository.searchTracks("éxitos de hoy")
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         emptyList()
                     }
@@ -1901,7 +1914,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // settings) is built on IO and returned to the caller that writes the file.
     suspend fun exportDatabaseBackup(): String = withContext(Dispatchers.IO) {
         try {
-            val playlists = playlistRepository.roomDb.playlistDao().getAllPlaylistsWithTracks()
+            val playlistDao = playlistRepository.roomDb.playlistDao()
+            val playlists = playlistDao.getAllPlaylists().map { entity ->
+                val tracks = playlistDao.getOrderedTracks(entity.id)
+                com.cypher.music.data.room.PlaylistWithTracks().apply {
+                    this.playlist = entity
+                    this.tracks = tracks
+                }
+            }
             val favs = playlistRepository.roomDb.trackDao().getFavoriteTracks()
 
             val root = org.json.JSONObject()
@@ -2148,8 +2168,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun importDatabaseBackup(jsonStr: String): BackupImportSummary {
-        return try {
+    fun importDatabaseBackup(jsonStr: String): BackupImportSummary =
+        kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+            importDatabaseBackupSuspend(jsonStr)
+        }
+
+    private suspend fun importDatabaseBackupSuspend(jsonStr: String): BackupImportSummary =
+        withContext(Dispatchers.IO) {
+        try {
             val root = org.json.JSONObject(jsonStr)
             val plArray = root.optJSONArray("playlists") ?: org.json.JSONArray()
             val favArray = root.optJSONArray("favorites") ?: org.json.JSONArray()
@@ -2178,8 +2204,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 com.cypher.music.data.LyricsStore.importJson(getApplication(), lyrArr.toString())
             }
 
-            val existingNames = playlistRepository.playlists.value
-                .map { it.name.trim().lowercase() }
+            val existingNames = playlistRepository.roomDb.playlistDao().getAllPlaylists()
+                .mapNotNull { it.name?.trim()?.lowercase() }
                 .toMutableSet()
             val pendingPlaylists = mutableListOf<Triple<String, String, Pair<String?, List<Track>>>>()
             var totalTracksImported = 0
@@ -2233,23 +2259,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val settingsRestored = applyBackupSettings(root.optJSONObject("settings"))
 
-            viewModelScope.launch {
-                for ((plName, plDesc, plMeta) in pendingPlaylists) {
-                    playlistRepository.createPlaylist(plName, plDesc, plMeta.first, plMeta.second)
+            var createdCount = 0
+            var createdTracks = 0
+            for ((plName, plDesc, plMeta) in pendingPlaylists) {
+                val created = playlistRepository.createPlaylist(plName, plDesc, plMeta.first, plMeta.second)
+                if (created != null) {
+                    createdCount++
+                    createdTracks += created.tracks.size
                 }
-                playlistRepository.loadData()
-                refreshListeningStats()
-                refreshDynamicRecommendations()
             }
+            refreshListeningStats()
+            refreshDynamicRecommendations()
 
             BackupImportSummary(
-                playlistsCount = pendingPlaylists.size,
-                tracksCount = totalTracksImported,
+                playlistsCount = createdCount,
+                tracksCount = createdTracks,
                 favoritesCount = importedFavs,
                 analyticsCount = 0,
                 success = true,
                 settingsRestored = settingsRestored
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             BackupImportSummary(success = false, errorMessage = e.message)
         }
@@ -2299,21 +2330,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importSharedPlaylist(playlist: Playlist) {
         viewModelScope.launch {
-            playlistRepository.createPlaylist(
+            val created = playlistRepository.createPlaylist(
                 name = playlist.name,
                 description = playlist.description,
                 coverUri = playlist.coverUri,
                 initialTracks = playlist.tracks
             )
-            playlistRepository.loadData()
-            _selectedPlaylist.value = playlist
-            selectTab(CypherTab.LIBRARY)
+            if (created != null) {
+                _selectedPlaylist.value = created
+                selectTab(CypherTab.LIBRARY)
+            }
             _pendingImportPayload.value = null
         }
     }
 
     override fun onCleared() {
         super.onCleared()
+        playerManager.onListeningTimeAccumulated = null
         volumeManager.release()
         // Do not release singleton playerManager here to preserve background and Android Auto playback
     }

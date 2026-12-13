@@ -23,6 +23,7 @@ import com.cypher.music.playback.MusicPlayerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
@@ -164,7 +165,7 @@ class PlaybackService : MediaLibraryService() {
                 "cypher:playback"
             ).apply {
                 setReferenceCounted(false)
-                acquire()
+                acquire(30 * 60 * 1000L)
             }
         } catch (e: Exception) {
             playbackWakeLock = null
@@ -233,6 +234,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         isRunning = false
         wakeLockObserverJob?.cancel()
+        serviceScope.cancel()
         releasePlaybackWakeLock()
         if (isNoisyReceiverRegistered) {
             try {

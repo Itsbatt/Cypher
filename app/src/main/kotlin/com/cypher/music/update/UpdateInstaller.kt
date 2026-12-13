@@ -31,9 +31,10 @@ object UpdateInstaller {
     private const val MAX_CHECKSUM_BYTES = 256 * 1024
     private const val MAX_APK_BYTES = 300L * 1024 * 1024
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.cypher.music.network.streaming.YouTubeHttp.sharedClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(180, TimeUnit.SECONDS)
         .build()
 
     /** Fetches an optional SHA-256 from the release checksum assets. */
@@ -180,7 +181,7 @@ object UpdateInstaller {
             return "El APK pertenece a otra aplicación."
         }
         val archiveVersion = AppVersion.parse(archive.versionName)
-        if (archiveVersion != null && archiveVersion != expectedVersion) {
+        if (archiveVersion == null || archiveVersion != expectedVersion) {
             return "El APK descargado no corresponde a la versión ${expectedVersion}."
         }
 

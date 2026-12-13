@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Reactive and persistent manager for recent search queries in Cypher.
@@ -24,6 +26,7 @@ class SearchHistoryManager(
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 ) {
     private val dao = db.searchQueryDao()
+    private val historyMutex = Mutex()
 
     private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
     val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
@@ -34,11 +37,13 @@ class SearchHistoryManager(
 
     private fun reloadFromDatabase() {
         scope.launch {
-            try {
-                val list = dao.getRecentQueries()
-                _recentSearches.value = list
-            } catch (e: Exception) {
-                e.printStackTrace()
+            historyMutex.withLock {
+                try {
+                    val list = dao.getRecentQueries()
+                    _recentSearches.value = list
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
             }
         }
     }
@@ -52,12 +57,14 @@ class SearchHistoryManager(
         if (cleanQuery.isEmpty()) return
 
         scope.launch {
-            try {
-                dao.insertQuery(SearchQueryEntity(cleanQuery, System.currentTimeMillis()))
-                val updated = dao.getRecentQueries()
-                _recentSearches.value = updated
-            } catch (e: Exception) {
-                e.printStackTrace()
+            historyMutex.withLock {
+                try {
+                    dao.insertQuery(SearchQueryEntity(cleanQuery, System.currentTimeMillis()))
+                    val updated = dao.getRecentQueries()
+                    _recentSearches.value = updated
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
             }
         }
     }
@@ -70,12 +77,14 @@ class SearchHistoryManager(
         if (cleanQuery.isEmpty()) return
 
         scope.launch {
-            try {
-                dao.deleteQuery(cleanQuery)
-                val updated = dao.getRecentQueries()
-                _recentSearches.value = updated
-            } catch (e: Exception) {
-                e.printStackTrace()
+            historyMutex.withLock {
+                try {
+                    dao.deleteQuery(cleanQuery)
+                    val updated = dao.getRecentQueries()
+                    _recentSearches.value = updated
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
             }
         }
     }
@@ -85,11 +94,13 @@ class SearchHistoryManager(
      */
     fun clearAll() {
         scope.launch {
-            try {
-                dao.clearAll()
-                _recentSearches.value = emptyList()
-            } catch (e: Exception) {
-                e.printStackTrace()
+            historyMutex.withLock {
+                try {
+                    dao.clearAll()
+                    _recentSearches.value = emptyList()
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
             }
         }
     }

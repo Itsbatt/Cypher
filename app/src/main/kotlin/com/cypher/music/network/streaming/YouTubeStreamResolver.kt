@@ -34,12 +34,16 @@ class YouTubeStreamResolver(
 
         // FAST TIER (Tier 1): Native InnerTube HTTP (~200 ms, verified reachable).
         try {
-            val fastStream = innertube.fetchAudioStream(cleanVid)
+            val fastStream = withContext(Dispatchers.IO) {
+                innertube.fetchAudioStream(cleanVid)
+            }
             if (fastStream != null && fastStream.url.isNotBlank()) {
                 StreamingTelemetry.recordSuccess(tier = 1)
                 StreamingTelemetry.recordTrackResolution(cleanVid, tier = 1)
                 return fastStream
             }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
         } catch (error: Exception) {
             Log.w(TAG, "Fast InnerTube tier skipped (${error.message}), falling back to yt-dlp...")
         }
@@ -69,6 +73,8 @@ class YouTubeStreamResolver(
                     StreamingTelemetry.recordTrackResolution(cleanVid, tier = 2)
                     return@withLock ResolvedStream(directUrl, StreamSource.YT_DLP, tier = 2)
                 }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (error: Exception) {
                 val msg = error.message.orEmpty()
                 if (isPermanentOrAgeError(msg)) {
@@ -100,6 +106,8 @@ class YouTubeStreamResolver(
                     StreamingTelemetry.recordTrackResolution(cleanVid, tier = 3)
                     return@withLock ResolvedStream(directUrl, StreamSource.YT_DLP, tier = 3)
                 }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (error: Exception) {
                 val msg = error.message.orEmpty()
                 if (isPermanentOrAgeError(msg)) {
@@ -128,7 +136,11 @@ class YouTubeStreamResolver(
         }
 
         private fun markBlocked(videoId: String) {
-            blockedUntilMs[videoId] = System.currentTimeMillis() + NEGATIVE_COOLDOWN_MS
+            val now = System.currentTimeMillis()
+            if (blockedUntilMs.size > 500) {
+                blockedUntilMs.entries.removeIf { it.value <= now }
+            }
+            blockedUntilMs[videoId] = now + NEGATIVE_COOLDOWN_MS
         }
 
         private fun isPermanentOrAgeError(message: String): Boolean {

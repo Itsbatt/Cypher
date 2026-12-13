@@ -37,27 +37,29 @@ class YouTubeDns : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
         if (hostname.contains("youtube.com") || hostname.contains("googlevideo.com")) {
             try {
+                val encodedHost = java.net.URLEncoder.encode(hostname, "UTF-8")
                 val req = Request.Builder()
-                    .url("${FallbackEndpoints.CLOUDFLARE_DOH_URL}?name=$hostname&type=A")
+                    .url("${FallbackEndpoints.CLOUDFLARE_DOH_URL}?name=$encodedHost&type=A")
                     .header("Accept", "application/dns-json")
                     .build()
-                val res = dohClient.newCall(req).execute()
-                if (res.isSuccessful) {
-                    val body = res.body?.string() ?: ""
-                    val root = JSONObject(body)
-                    val answers = root.optJSONArray("Answer")
-                    if (answers != null && answers.length() > 0) {
-                        val list = mutableListOf<InetAddress>()
-                        for (i in 0 until answers.length()) {
-                            val ans = answers.getJSONObject(i)
-                            if (ans.optInt("type") == 1) {
-                                val ip = ans.optString("data")
-                                if (ip.isNotBlank() && ip != "127.0.0.1" && ip != "0.0.0.0") {
-                                    list.add(InetAddress.getByName(ip))
+                dohClient.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val body = res.body?.string() ?: ""
+                        val root = JSONObject(body)
+                        val answers = root.optJSONArray("Answer")
+                        if (answers != null && answers.length() > 0) {
+                            val list = mutableListOf<InetAddress>()
+                            for (i in 0 until answers.length()) {
+                                val ans = answers.getJSONObject(i)
+                                if (ans.optInt("type") == 1) {
+                                    val ip = ans.optString("data")
+                                    if (ip.isNotBlank() && ip != "127.0.0.1" && ip != "0.0.0.0") {
+                                        list.add(InetAddress.getByName(ip))
+                                    }
                                 }
                             }
+                            if (list.isNotEmpty()) return list
                         }
-                        if (list.isNotEmpty()) return list
                     }
                 }
             } catch (e: Exception) {
@@ -101,64 +103,65 @@ class YouTubeRepository {
                 .header("Cookie", CONSENT_COOKIE)
                 .build()
 
-            val response = client.newCall(request).execute()
-            if (response.isSuccessful) {
-                val html = response.body?.string() ?: ""
-                val marker = "ytInitialData = "
-                val startIdx = html.indexOf(marker).let { if (it != -1) it + marker.length else -1 }
-                if (startIdx != -1) {
-                    val endIdx = html.indexOf(";</script>", startIdx).let { if (it != -1) it else html.indexOf(";\n", startIdx) }
-                    val jsonStr = if (endIdx != -1) html.substring(startIdx, endIdx) else html.substring(startIdx)
-                    val root = JSONObject(jsonStr)
-                    val sections = root.optJSONObject("contents")
-                        ?.optJSONObject("twoColumnSearchResultsRenderer")
-                        ?.optJSONObject("primaryContents")
-                        ?.optJSONObject("sectionListRenderer")
-                        ?.optJSONArray("contents") ?: JSONArray()
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val html = response.body?.string() ?: ""
+                    val marker = "ytInitialData = "
+                    val startIdx = html.indexOf(marker).let { if (it != -1) it + marker.length else -1 }
+                    if (startIdx != -1) {
+                        val endIdx = html.indexOf(";</script>", startIdx).let { if (it != -1) it else html.indexOf(";\n", startIdx) }
+                        val jsonStr = if (endIdx != -1) html.substring(startIdx, endIdx) else html.substring(startIdx)
+                        val root = JSONObject(jsonStr)
+                        val sections = root.optJSONObject("contents")
+                            ?.optJSONObject("twoColumnSearchResultsRenderer")
+                            ?.optJSONObject("primaryContents")
+                            ?.optJSONObject("sectionListRenderer")
+                            ?.optJSONArray("contents") ?: JSONArray()
 
-                    val results = mutableListOf<Track>()
+                        val results = mutableListOf<Track>()
 
-                    for (s in 0 until sections.length()) {
-                        val section = sections.getJSONObject(s)
-                        val items = section.optJSONObject("itemSectionRenderer")?.optJSONArray("contents") ?: continue
-                        for (i in 0 until items.length()) {
-                            val item = items.getJSONObject(i)
-                            val video = item.optJSONObject("videoRenderer") ?: continue
-                            val videoId = video.optString("videoId")
-                            if (videoId.isNotBlank()) {
-                                val title = video.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: "Pista YouTube"
-                                val artist = video.optJSONObject("ownerText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: "Artista de YouTube"
+                        for (s in 0 until sections.length()) {
+                            val section = sections.getJSONObject(s)
+                            val items = section.optJSONObject("itemSectionRenderer")?.optJSONArray("contents") ?: continue
+                            for (i in 0 until items.length()) {
+                                val item = items.getJSONObject(i)
+                                val video = item.optJSONObject("videoRenderer") ?: continue
+                                val videoId = video.optString("videoId")
+                                if (videoId.isNotBlank()) {
+                                    val title = video.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: "Pista YouTube"
+                                    val artist = video.optJSONObject("ownerText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: "Artista de YouTube"
 
-                                val thumbs = video.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
-                                val thumbUrl = if (thumbs != null && thumbs.length() > 0) {
-                                    val rawThumb = thumbs.getJSONObject(thumbs.length() - 1).optString("url")
-                                    YouTubeArtwork.upgrade(rawThumb) ?: rawThumb
-                                } else {
-                                    YouTubeArtwork.url(videoId)
-                                }
+                                    val thumbs = video.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                                    val thumbUrl = if (thumbs != null && thumbs.length() > 0) {
+                                        val rawThumb = thumbs.getJSONObject(thumbs.length() - 1).optString("url")
+                                        YouTubeArtwork.upgrade(rawThumb) ?: rawThumb
+                                    } else {
+                                        YouTubeArtwork.url(videoId)
+                                    }
 
-                                val durationText = video.optJSONObject("lengthText")?.optString("simpleText") ?: "3:30"
-                                val durationMs = parseDuration(durationText)
+                                    val durationText = video.optJSONObject("lengthText")?.optString("simpleText") ?: "3:30"
+                                    val durationMs = parseDuration(durationText)
 
-                                results.add(
-                                    Track(
-                                        id = "yt_$videoId",
-                                        title = TitleCleaner.clean(title),
-                                        artist = ArtistNormalizer.normalize(artist),
-                                        album = "YouTube Music",
-                                        durationMs = durationMs,
-                                        artworkUrl = thumbUrl,
-                                        streamUrl = videoId,
-                                        sourceType = AudioSourceType.YOUTUBE
+                                    results.add(
+                                        Track(
+                                            id = "yt_$videoId",
+                                            title = TitleCleaner.clean(title),
+                                            artist = ArtistNormalizer.normalize(artist),
+                                            album = "YouTube Music",
+                                            durationMs = durationMs,
+                                            artworkUrl = thumbUrl,
+                                            streamUrl = videoId,
+                                            sourceType = AudioSourceType.YOUTUBE
+                                        )
                                     )
-                                )
+                                }
                             }
                         }
-                    }
 
-                    if (results.isNotEmpty()) {
-                        Log.d("AppleMusicPlayer", "YouTube HTML search returned ${results.size} tracks for '$query'")
-                        return@withContext results
+                        if (results.isNotEmpty()) {
+                            Log.d("AppleMusicPlayer", "YouTube HTML search returned ${results.size} tracks for '$query'")
+                            return@withContext results
+                        }
                     }
                 }
             }
@@ -173,33 +176,34 @@ class YouTubeRepository {
                 .url("https://api.piped.private.coffee/search?q=$encodedQuery&filter=music_songs")
                 .header("User-Agent", "Mozilla/5.0")
                 .build()
-            val response = client.newCall(request).execute()
-            if (response.isSuccessful) {
-                val body = response.body?.string() ?: ""
-                val root = JSONObject(body)
-                val items = root.optJSONArray("items") ?: JSONArray()
-                val results = mutableListOf<Track>()
-                for (i in 0 until items.length()) {
-                    val item = items.getJSONObject(i)
-                    val url = item.optString("url", "")
-                    val vid = url.removePrefix("/watch?v=").ifEmpty { item.optString("id") }
-                    if (vid.isNotBlank()) {
-                        results.add(
-                            Track(
-                                id = "yt_$vid",
-                                title = TitleCleaner.clean(item.optString("title", "Canción")),
-                                artist = ArtistNormalizer.normalize(item.optString("uploaderName", "Artista")),
-                                album = "YouTube Music",
-                                durationMs = item.optLong("duration", 210L) * 1000L,
-                                artworkUrl = YouTubeArtwork.upgrade(item.optString("thumbnail")).takeUnless { it.isNullOrBlank() }
-                                    ?: YouTubeArtwork.url(vid),
-                                streamUrl = vid,
-                                sourceType = AudioSourceType.YOUTUBE
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val body = response.body?.string() ?: ""
+                    val root = JSONObject(body)
+                    val items = root.optJSONArray("items") ?: JSONArray()
+                    val results = mutableListOf<Track>()
+                    for (i in 0 until items.length()) {
+                        val item = items.getJSONObject(i)
+                        val url = item.optString("url", "")
+                        val vid = url.removePrefix("/watch?v=").ifEmpty { item.optString("id") }
+                        if (vid.isNotBlank()) {
+                            results.add(
+                                Track(
+                                    id = "yt_$vid",
+                                    title = TitleCleaner.clean(item.optString("title", "Canción")),
+                                    artist = ArtistNormalizer.normalize(item.optString("uploaderName", "Artista")),
+                                    album = "YouTube Music",
+                                    durationMs = item.optLong("duration", 210L) * 1000L,
+                                    artworkUrl = YouTubeArtwork.upgrade(item.optString("thumbnail")).takeUnless { it.isNullOrBlank() }
+                                        ?: YouTubeArtwork.url(vid),
+                                    streamUrl = vid,
+                                    sourceType = AudioSourceType.YOUTUBE
+                                )
                             )
-                        )
+                        }
                     }
+                    if (results.isNotEmpty()) return@withContext results
                 }
-                if (results.isNotEmpty()) return@withContext results
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -372,7 +376,7 @@ class YouTubeRepository {
         accountManager: YouTubeAccountManager?,
         onProgress: (processed: Int, totalCount: Int?) -> Unit = { _, _ -> }
     ): PagedResult<Track> = withContext(Dispatchers.IO) {
-        val formattedBrowseId = if (browseId.startsWith("VL")) browseId else "VL$browseId"
+        val formattedBrowseId = if (browseId.startsWith("VL") || browseId.startsWith("FEmusic_")) browseId else "VL$browseId"
         val result = pagedTracks(formattedBrowseId, innerTubeAuth(accountManager), onProgress)
         Log.d(
             "AppleMusicPlayer",

@@ -16,7 +16,7 @@ interface RecentlyPlayedDao {
     @Query("DELETE FROM recently_played WHERE id = :id")
     fun deleteById(id: String)
 
-    @Query("DELETE FROM recently_played WHERE id LIKE 'local_demo_%' OR extraId LIKE 'local_demo_%' OR title LIKE '%Claro de Luna%' OR title LIKE '%Gymnopédie%' OR title LIKE '%Nocturne Op. 9%'")
+    @Query("DELETE FROM recently_played WHERE id LIKE 'local_demo_%' OR extraId LIKE 'local_demo_%'")
     fun deleteDemoRecentlyPlayed()
 
     @Query("DELETE FROM recently_played")

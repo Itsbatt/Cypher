@@ -188,9 +188,13 @@ class CypherConnectManager private constructor(private val context: Context) {
         scope.launch {
             val ok = runCatching {
                 val conn = URL("http://$ip:$remotePort/api/status").openConnection() as HttpURLConnection
-                conn.connectTimeout = 2000
-                conn.readTimeout = 2000
-                conn.responseCode == 200
+                try {
+                    conn.connectTimeout = 2000
+                    conn.readTimeout = 2000
+                    conn.responseCode == 200
+                } finally {
+                    conn.disconnect()
+                }
             }.getOrDefault(false)
 
             withContext(Dispatchers.Main) {
@@ -370,18 +374,22 @@ class CypherConnectManager private constructor(private val context: Context) {
         scope.launch {
             runCatching {
                 val conn = URL("http://$ip:$remotePort/api/playlists").openConnection() as HttpURLConnection
-                conn.requestMethod = "GET"
-                conn.connectTimeout = 2000
-                conn.readTimeout = 3000
-                if (conn.responseCode != 200) return@runCatching
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                val array = org.json.JSONArray(text)
-                val rows = ArrayList<RemotePlaylist>(array.length())
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    rows.add(RemotePlaylist(item.optString("id"), item.optString("name"), item.optInt("count")))
+                try {
+                    conn.requestMethod = "GET"
+                    conn.connectTimeout = 2000
+                    conn.readTimeout = 3000
+                    if (conn.responseCode != 200) return@runCatching
+                    val text = conn.inputStream.bufferedReader().use { it.readText() }
+                    val array = org.json.JSONArray(text)
+                    val rows = ArrayList<RemotePlaylist>(array.length())
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        rows.add(RemotePlaylist(item.optString("id"), item.optString("name"), item.optInt("count")))
+                    }
+                    withContext(Dispatchers.Main) { _remotePlaylists.value = rows }
+                } finally {
+                    conn.disconnect()
                 }
-                withContext(Dispatchers.Main) { _remotePlaylists.value = rows }
             }
         }
     }
@@ -453,25 +461,29 @@ class CypherConnectManager private constructor(private val context: Context) {
             for (attempt in 1..3) {
                 ok = runCatching {
                     val conn = URL("http://$ip:$remotePort/api/action").openConnection() as HttpURLConnection
-                    conn.requestMethod = "POST"
-                    conn.connectTimeout = 3000
-                    conn.readTimeout = 4000
-                    conn.setRequestProperty("Connection", "close")
-                    conn.doOutput = true
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    val payload = JSONObject().apply {
-                        put("action", "play_track")
-                        put("value", resolvedVid)
-                        put("videoId", resolvedVid)
-                        put("title", track.title)
-                        put("artist", track.artist)
-                        put("album", track.album)
-                        put("durationMs", durMs)
-                        if (!track.displayArtworkUrl.isNullOrBlank()) put("artwork", track.displayArtworkUrl)
-                        put("positionMs", posMs)
+                    try {
+                        conn.requestMethod = "POST"
+                        conn.connectTimeout = 3000
+                        conn.readTimeout = 4000
+                        conn.setRequestProperty("Connection", "close")
+                        conn.doOutput = true
+                        conn.setRequestProperty("Content-Type", "application/json")
+                        val payload = JSONObject().apply {
+                            put("action", "play_track")
+                            put("value", resolvedVid)
+                            put("videoId", resolvedVid)
+                            put("title", track.title)
+                            put("artist", track.artist)
+                            put("album", track.album)
+                            put("durationMs", durMs)
+                            if (!track.displayArtworkUrl.isNullOrBlank()) put("artwork", track.displayArtworkUrl)
+                            put("positionMs", posMs)
+                        }
+                        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                        conn.responseCode == 200
+                    } finally {
+                        conn.disconnect()
                     }
-                    conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                    conn.responseCode == 200
                 }.getOrDefault(false)
                 if (ok) break
                 android.util.Log.w("CypherConnect", "El PC no aceptó la transferencia (intento $attempt)")
@@ -597,12 +609,16 @@ class CypherConnectManager private constructor(private val context: Context) {
             runCatching {
                 val db = CypherDatabase.getInstance(context)
                 val conn = URL("http://$ip:$remotePort/api/stats").openConnection() as HttpURLConnection
-                conn.requestMethod = "GET"
-                conn.connectTimeout = 4000
-                conn.readTimeout = 6000
-                if (conn.responseCode != 200) return@runCatching
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                applyRemoteStats(db, org.json.JSONArray(text), localDeviceId())
+                try {
+                    conn.requestMethod = "GET"
+                    conn.connectTimeout = 4000
+                    conn.readTimeout = 6000
+                    if (conn.responseCode != 200) return@runCatching
+                    val text = conn.inputStream.bufferedReader().use { it.readText() }
+                    applyRemoteStats(db, org.json.JSONArray(text), localDeviceId())
+                } finally {
+                    conn.disconnect()
+                }
             }
         }
     }
@@ -639,7 +655,7 @@ class CypherConnectManager private constructor(private val context: Context) {
                 title = obj.optString("title"),
                 artist = obj.optString("artist"),
                 album = obj.optString("album"),
-                artworkUrl = obj.optString("artworkUrl").takeIf { it.isNotBlank() },
+                artworkUrl = obj.optString("artworkUrl").takeIf { it.isNotBlank() && it != "null" },
                 listenDurationMs = obj.optLong("listenDurationMs"),
                 playCount = obj.optInt("playCount"),
                 lastListenedAt = obj.optLong("lastListenedAt")
@@ -776,11 +792,11 @@ class CypherConnectManager private constructor(private val context: Context) {
         if (handoffId <= 0L || handoffId <= lastHandledHandoffId) return
         lastHandledHandoffId = handoffId
 
-        val videoId = handoffJson.optString("videoId").takeIf { it.isNotBlank() }
+        val videoId = handoffJson.optString("videoId").takeIf { it.isNotBlank() && it != "null" }
         val title = handoffJson.optString("title", "Cypher PC")
         val artist = handoffJson.optString("artist", "")
         val album = handoffJson.optString("album", "Cypher")
-        val artwork = handoffJson.optString("artwork").takeIf { it.isNotBlank() }
+        val artwork = handoffJson.optString("artwork").takeIf { it.isNotBlank() && it != "null" }
         val durationMs = handoffJson.optLong("durationMs", 0L)
         val positionMs = handoffJson.optLong("positionMs", 0L)
 
@@ -859,13 +875,14 @@ class CypherConnectManager private constructor(private val context: Context) {
                         handleIncomingPcHandoff(ip, handoffObj)
                     }
 
+                    val hasPendingVolume = synchronized(volumeLock) { pendingVolume != null }
                     withContext(Dispatchers.Main) {
                         _remotePlayerState.value = parsed.state
                         _remoteProgress.value = parsed.state.progress
                         _remotePositionMs.value = parsed.state.currentPositionMs
                         // Mientras el dedo mueve el volumen no se pisa con el valor
                         // viejo del PC: el deslizador volvía solo a la posición anterior.
-                        if (pendingVolume == null) _remoteVolume.value = parsed.volume
+                        if (!hasPendingVolume) _remoteVolume.value = parsed.volume
                         _remoteQueue.value = queue
                         _remoteQueueIndex.value = parsed.state.queueIndex
                         _remoteShuffle.value = parsed.state.isShuffle
@@ -903,9 +920,13 @@ class CypherConnectManager private constructor(private val context: Context) {
             var found: String? = savedIp?.takeIf { candidate ->
                 runCatching {
                     val conn = URL("http://$candidate:$remotePort/api/status").openConnection() as HttpURLConnection
-                    conn.connectTimeout = 500
-                    conn.readTimeout = 500
-                    conn.responseCode == 200
+                    try {
+                        conn.connectTimeout = 500
+                        conn.readTimeout = 500
+                        conn.responseCode == 200
+                    } finally {
+                        conn.disconnect()
+                    }
                 }.getOrDefault(false)
             }
 
@@ -921,9 +942,13 @@ class CypherConnectManager private constructor(private val context: Context) {
                                     val candidate = "$subnet$i"
                                     val ok = runCatching {
                                         val conn = URL("http://$candidate:$remotePort/api/status").openConnection() as HttpURLConnection
-                                        conn.connectTimeout = 350
-                                        conn.readTimeout = 350
-                                        conn.responseCode == 200
+                                        try {
+                                            conn.connectTimeout = 350
+                                            conn.readTimeout = 350
+                                            conn.responseCode == 200
+                                        } finally {
+                                            conn.disconnect()
+                                        }
                                     }.getOrDefault(false)
                                     if (ok) candidate else null
                                 }

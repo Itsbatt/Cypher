@@ -1082,7 +1082,12 @@ private fun TracksFullListView(
                 PlayShuffleHeroButtons(
                     themeColors = themeColors,
                     onPlayAll = { onTrackClick(filteredTracks.first(), filteredTracks) },
-                    onShuffle = { onTrackClick(filteredTracks.shuffled().first(), filteredTracks.shuffled()) }
+                    onShuffle = {
+                        if (filteredTracks.isNotEmpty()) {
+                            val shuffled = filteredTracks.shuffled()
+                            onTrackClick(shuffled.first(), shuffled)
+                        }
+                    }
                 )
             }
 
@@ -1273,7 +1278,12 @@ private fun ArtistDetailView(
             PlayShuffleHeroButtons(
                 themeColors = themeColors,
                 onPlayAll = { if (playableQueue.isNotEmpty()) onTrackClick(playableQueue.first(), playableQueue) },
-                onShuffle = { if (playableQueue.isNotEmpty()) onTrackClick(playableQueue.shuffled().first(), playableQueue.shuffled()) }
+                onShuffle = {
+                    if (playableQueue.isNotEmpty()) {
+                        val shuffled = playableQueue.shuffled()
+                        onTrackClick(shuffled.first(), shuffled)
+                    }
+                }
             )
         }
 
@@ -1559,7 +1569,12 @@ private fun AlbumDetailView(
             PlayShuffleHeroButtons(
                 themeColors = themeColors,
                 onPlayAll = { if (tracks.isNotEmpty()) onTrackClick(tracks.first(), tracks) },
-                onShuffle = { if (tracks.isNotEmpty()) onTrackClick(tracks.shuffled().first(), tracks.shuffled()) }
+                onShuffle = {
+                    if (tracks.isNotEmpty()) {
+                        val shuffled = tracks.shuffled()
+                        onTrackClick(shuffled.first(), shuffled)
+                    }
+                }
             )
         }
 
@@ -1680,7 +1695,12 @@ private fun YouTubeAlbumDetailView(
             PlayShuffleHeroButtons(
                 themeColors = themeColors,
                 onPlayAll = { if (tracks.isNotEmpty()) onTrackClick(tracks.first(), tracks) },
-                onShuffle = { if (tracks.isNotEmpty()) onTrackClick(tracks.shuffled().first(), tracks.shuffled()) }
+                onShuffle = {
+                    if (tracks.isNotEmpty()) {
+                        val shuffled = tracks.shuffled()
+                        onTrackClick(shuffled.first(), shuffled)
+                    }
+                }
             )
 
         }

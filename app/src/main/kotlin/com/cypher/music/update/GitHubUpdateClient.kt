@@ -49,9 +49,10 @@ object GitHubUpdateClient {
     private const val RELEASES_URL = "https://api.github.com/repos/$OWNER_REPO/releases?per_page=30"
     private const val MAX_CHECKSUM_BYTES = 256 * 1024
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.cypher.music.network.streaming.YouTubeHttp.sharedClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .build()
 
     /** Latest published release by semantic version, or null when the list is empty. */
@@ -92,7 +93,18 @@ object GitHubUpdateClient {
                 if (!response.isSuccessful) return@withContext null
                 val body = response.body ?: return@withContext null
                 if (body.contentLength() > MAX_CHECKSUM_BYTES) return@withContext null
-                body.string().take(MAX_CHECKSUM_BYTES)
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(4096)
+                var total = 0
+                body.byteStream().use { input ->
+                    while (total < MAX_CHECKSUM_BYTES) {
+                        val read = input.read(buf, 0, minOf(buf.size, MAX_CHECKSUM_BYTES - total))
+                        if (read < 0) break
+                        out.write(buf, 0, read)
+                        total += read
+                    }
+                }
+                out.toString(Charsets.UTF_8.name())
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

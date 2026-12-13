@@ -3,7 +3,12 @@ package com.cypher.music.playback
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.cypher.music.utils.DiagnosticsLog
 import androidx.annotation.OptIn
@@ -33,10 +38,12 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstan
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -138,9 +145,10 @@ class MusicPlayerManager(private val context: Context) {
     private var stallReloadTrackId: String? = null
 
     // Native DSP Loudness Enhancer (ReplayGain / Loudness Normalization)
+    // Disabled by default so Bluetooth A2DP/AAC/SBC codecs do not clip or lose offload.
     private val audioPrefs = context.getSharedPreferences("cypher_audio_prefs", Context.MODE_PRIVATE)
     private var loudnessEnhancer: android.media.audiofx.LoudnessEnhancer? = null
-    private var isLoudnessEnhancerEnabled: Boolean = audioPrefs.getBoolean("loudness_normalization", true)
+    private var isLoudnessEnhancerEnabled: Boolean = audioPrefs.getBoolean("loudness_normalization", false)
     private val _isLoudnessNormalizationEnabled = MutableStateFlow(isLoudnessEnhancerEnabled)
     val isLoudnessNormalizationEnabled: StateFlow<Boolean> = _isLoudnessNormalizationEnabled.asStateFlow()
 
@@ -213,9 +221,41 @@ class MusicPlayerManager(private val context: Context) {
     private var lastSessionPersistAt = 0L
     private var pendingRestorePositionMs: Long? = null
 
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+
+    private fun isBluetoothOutputDevice(device: AudioDeviceInfo): Boolean {
+        if (!device.isSink) return false
+        return when (device.type) {
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_HEARING_AID -> true
+            else -> false
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            if (addedDevices.any { isBluetoothOutputDevice(it) }) {
+                Log.i("AppleMusicPlayer", "Bluetooth audio output connected; refreshing effects and volume")
+                equalizerManager.reattach()
+                if (isLoudnessEnhancerEnabled) {
+                    attachLoudnessEnhancer(exoPlayer.audioSessionId)
+                }
+                restoreVolumeIfSilenced()
+            }
+        }
+    }
+
     init {
         restoreSession()
         startListeningTracker()
+        runCatching {
+            audioManager?.registerAudioDeviceCallback(
+                audioDeviceCallback,
+                Handler(Looper.getMainLooper())
+            )
+        }
         scope.launch {
             while (true) {
                 delay(5000)
@@ -288,7 +328,7 @@ class MusicPlayerManager(private val context: Context) {
     private var youTubePlayer: YouTubePlayer? = null
     private var pendingYouTubeVideoId: String? = null
     private var pendingYouTubeStartSeconds: Float = 0f
-    private var isYouTubeListenerAttached = false
+    private var attachedYouTubePlayer: YouTubePlayer? = null
     private var isPlayingOffline: Boolean = false
 
     // True when ExoPlayer renders a streaming track from a resolved direct URL.
@@ -400,7 +440,7 @@ class MusicPlayerManager(private val context: Context) {
 
         override fun seekTo(positionMs: Long) {
             val cur = _state.value
-            if (cur.currentTrack?.sourceType == AudioSourceType.YOUTUBE) {
+            if (cur.currentTrack != null && !exoOwnsAudio) {
                 val fraction = if (cur.durationMs > 0) positionMs.toFloat() / cur.durationMs else 0f
                 seekToProgress(fraction)
             } else {
@@ -425,8 +465,12 @@ class MusicPlayerManager(private val context: Context) {
         }
 
         override fun play() {
+            if (pendingRestorePositionMs != null) {
+                togglePlayPause()
+                return
+            }
             val cur = _state.value
-            if (cur.currentTrack?.sourceType == AudioSourceType.YOUTUBE) {
+            if (cur.currentTrack != null && !exoOwnsAudio) {
                 if (!cur.isPlaying) togglePlayPause()
             } else {
                 super.play()
@@ -435,7 +479,7 @@ class MusicPlayerManager(private val context: Context) {
 
         override fun pause() {
             val cur = _state.value
-            if (cur.currentTrack?.sourceType == AudioSourceType.YOUTUBE) {
+            if (cur.currentTrack != null && !exoOwnsAudio) {
                 if (cur.isPlaying) togglePlayPause()
             } else {
                 super.pause()
@@ -736,7 +780,7 @@ class MusicPlayerManager(private val context: Context) {
                         else -> {
                             val plId = if (parentId.startsWith("pl_")) parentId.removePrefix("pl_") else parentId
                             val tracks = com.cypher.music.data.room.dbRead {
-                                roomDb.playlistDao().getTracksForPlaylist(plId).map { it.toDomain() }
+                                roomDb.playlistDao().getOrderedTracks(plId).map { it.toDomain() }
                             }
                             for (t in tracks) {
                                 allMatchedItems.add(createMediaItemFromTrack(t))
@@ -1061,18 +1105,23 @@ class MusicPlayerManager(private val context: Context) {
                         error.cause?.message?.contains("403") == true
                 if (track != null && is403) {
                     com.cypher.music.network.StreamingTelemetry.recordError(403, error.message, "ExoPlayer:StreamPlayback")
-                    scope.launch {
+                    exoResolveJob?.cancel()
+                    exoResolveJob = scope.launch {
                         val videoId = extractVideoId(track.streamUrl.ifEmpty { track.id })
                         val failedUrl = streamUrlPrecacheMap.remove(videoId)?.url
                         var attempt = 0
                         while (StreamUrlPolicy.shouldRetry(attempt)) {
+                            if (_state.value.currentTrack?.id != track.id) return@launch
                             Log.w("MusicPlayerManager", "Refreshing expired 403 stream URL for $videoId (attempt ${attempt + 1})")
                             val freshStream = try {
                                 com.cypher.music.network.streaming.StreamResolvers.resolve(videoId)
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 Log.e("MusicPlayerManager", "Failed to refresh 403 stream URL", e)
                                 null
                             }
+                            if (_state.value.currentTrack?.id != track.id) return@launch
                             val freshUrl = freshStream?.url
                             if (!freshUrl.isNullOrEmpty() && freshUrl != failedUrl) {
                                 MediaCacheManager.registerStreamUserAgent(freshUrl, freshStream.userAgent)
@@ -1100,6 +1149,7 @@ class MusicPlayerManager(private val context: Context) {
                             delay(StreamUrlPolicy.retryDelayMs(attempt))
                             attempt++
                         }
+                        if (_state.value.currentTrack?.id != track.id) return@launch
                         Log.w("MusicPlayerManager", "Direct stream unavailable. Switching to official IFrame player engine.")
                         val fallbackMeta = MediaMetadata.Builder()
                             .setTitle(track.title)
@@ -1148,6 +1198,8 @@ class MusicPlayerManager(private val context: Context) {
                 if (exoOwnsAudio) {
                     _state.update { it.copy(isPlaying = isPlaying) }
                     if (isPlaying) {
+                        consecutiveFailures = 0
+                        localRetryTrackId = null
                         startLocalProgressTracker()
                         restoreVolumeIfSilenced()
                     } else {
@@ -1186,6 +1238,8 @@ class MusicPlayerManager(private val context: Context) {
                     when (playbackState) {
                         Player.STATE_BUFFERING -> _state.update { it.copy(isBuffering = true) }
                         Player.STATE_READY -> {
+                            consecutiveFailures = 0
+                            localRetryTrackId = null
                             _state.update {
                                 it.copy(
                                     isBuffering = false,
@@ -1222,8 +1276,8 @@ class MusicPlayerManager(private val context: Context) {
             pendingYouTubeStartSeconds = 0f
         }
 
-        if (!isYouTubeListenerAttached) {
-            isYouTubeListenerAttached = true
+        if (attachedYouTubePlayer !== ytPlayer) {
+            attachedYouTubePlayer = ytPlayer
             ytPlayer.addListener(object : AbstractYouTubePlayerListener() {
                 override fun onStateChange(youTubePlayer: YouTubePlayer, state: PlayerConstants.PlayerState) {
                     Log.d("AppleMusicPlayer", "YouTubePlayer onStateChange: $state")
@@ -1393,7 +1447,9 @@ class MusicPlayerManager(private val context: Context) {
                             stalledTicks++
                             if (stalledTicks >= STALL_TICKS_BEFORE_RECOVERY) {
                                 stalledTicks = 0
-                                recoverFromStall(track, position)
+                                withContext(Dispatchers.Main) {
+                                    recoverFromStall(track, position)
+                                }
                             }
                         } else {
                             lastStallPositionMs = position
@@ -1551,6 +1607,7 @@ class MusicPlayerManager(private val context: Context) {
             (safeStartMs.toFloat() / track.durationMs.toFloat()).coerceIn(0f, 1f)
         } else 0f
 
+        val previousQueueIds = _state.value.queue.map { it.id }
         _state.update {
             it.copy(
                 currentTrack = track,
@@ -1574,7 +1631,7 @@ class MusicPlayerManager(private val context: Context) {
         lastSecondReportAt = System.currentTimeMillis()
         iframeRetryTrackId = null
         lastStatePositionPushAt = 0L
-        if (newQueue.map { it.id } != _state.value.queue.map { it.id }) shuffleBackup = null
+        if (newQueue.map { it.id } != previousQueueIds) shuffleBackup = null
 
         // Load supervisor. The old watchdog forced "isPlaying" after four seconds,
         // which is how the UI ended up showing playback that had never started: the
@@ -1779,7 +1836,7 @@ class MusicPlayerManager(private val context: Context) {
                 null
             }
             val directUrl = cachedUrl ?: resolved?.url
-            if (token != loadAttemptToken) return@launch
+            if (token != loadAttemptToken || userPausedDuringLoad) return@launch
             if (directUrl.isNullOrBlank()) {
                 Log.w("AppleMusicPlayer", "No direct stream for $videoId; using the IFrame engine")
                 startStreamingViaIframe(track, videoId, metadata, startPositionMs)
@@ -1884,13 +1941,7 @@ class MusicPlayerManager(private val context: Context) {
             val restoredTrack = _state.value.currentTrack ?: return
             pendingRestorePositionMs = null
             val restoredQueue = _state.value.queue.ifEmpty { listOf(restoredTrack) }
-            val knownDuration = _state.value.durationMs.coerceAtLeast(restoredTrack.durationMs)
-            playTrack(restoredTrack, restoredQueue)
-            val fraction = if (knownDuration > 0) restoredPosition.toFloat() / knownDuration else 0f
-            scope.launch {
-                delay(1200)
-                seekToProgress(fraction)
-            }
+            playTrack(restoredTrack, restoredQueue, startPositionMs = restoredPosition)
             return
         }
         val track = _state.value.currentTrack ?: return
@@ -2253,9 +2304,11 @@ class MusicPlayerManager(private val context: Context) {
 
     // Master volume setter handling both Local ExoPlayer and YouTube WebView. The
     // applied value is remembered because the IFrame player exposes no volume getter.
-    fun setMasterPlaybackVolume(volume: Float) {
+    fun setMasterPlaybackVolume(volume: Float, rememberAsUserVolume: Boolean = true) {
         val clamped = volume.coerceIn(0f, 1f)
-        lastAppliedVolume = clamped
+        if (rememberAsUserVolume) {
+            lastAppliedVolume = clamped
+        }
         // Local files, downloads and streams rendered by ExoPlayer share one volume
         // knob; only the IFrame fallback needs the WebView volume instead.
         if (exoOwnsAudio) {
@@ -2313,12 +2366,12 @@ class MusicPlayerManager(private val context: Context) {
             return
         }
         fadeInJob = scope.launch {
-            setMasterPlaybackVolume(0f)
+            setMasterPlaybackVolume(0f, rememberAsUserVolume = false)
             val steps = (crossfadeSeconds * 10).coerceAtLeast(10)
             val stepDelay = (crossfadeSeconds * 1000L) / steps
             for (i in 0..steps) {
                 val vol = (i.toFloat() / steps) * targetVol
-                setMasterPlaybackVolume(vol)
+                setMasterPlaybackVolume(vol, rememberAsUserVolume = false)
                 delay(stepDelay)
             }
             setMasterPlaybackVolume(targetVol)
@@ -2335,7 +2388,7 @@ class MusicPlayerManager(private val context: Context) {
         if (_sleepTimerMode.value == SleepTimerMode.END_OF_TRACK) {
             if (remainingMs in 0..10000L) {
                 val fade = (remainingMs / 10000f).coerceIn(0f, 1f)
-                setMasterPlaybackVolume(fade)
+                setMasterPlaybackVolume(fade, rememberAsUserVolume = false)
                 return
             }
         }
@@ -2345,7 +2398,7 @@ class MusicPlayerManager(private val context: Context) {
             val crossfadeMs = crossfadeSeconds * 1000L
             if (remainingMs in 0..crossfadeMs) {
                 val fade = (remainingMs.toFloat() / crossfadeMs.toFloat()).coerceIn(0f, 1f)
-                setMasterPlaybackVolume(fade)
+                setMasterPlaybackVolume(fade, rememberAsUserVolume = false)
             }
         }
     }
@@ -2368,7 +2421,11 @@ class MusicPlayerManager(private val context: Context) {
         } else {
             // A second timer started while the first was fading would otherwise save
             // a half-faded value as its baseline.
-            sleepFadeBaseline = if (hadCountdown) sleepFadeBaseline else currentMasterVolume()
+            sleepFadeBaseline = if (hadCountdown) {
+                sleepFadeBaseline
+            } else {
+                lastAppliedVolume.takeIf { it > 0.01f } ?: currentMasterVolume()
+            }
             setMasterPlaybackVolume(sleepFadeBaseline)
         }
         _sleepTimerMode.value = mode
@@ -2453,12 +2510,13 @@ class MusicPlayerManager(private val context: Context) {
         try {
             loudnessEnhancer?.release()
             loudnessEnhancer = null
+            if (!isLoudnessEnhancerEnabled) return
             if (sessionId != C.AUDIO_SESSION_ID_UNSET && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.KITKAT) {
                 val enhancer = android.media.audiofx.LoudnessEnhancer(sessionId)
-                enhancer.setTargetGain(600) // 600 mB normalization target boost for -14 LUFS balance
-                enhancer.enabled = isLoudnessEnhancerEnabled
+                enhancer.setTargetGain(300) // +3 dB gentle boost without clipping Bluetooth codecs
+                enhancer.enabled = true
                 loudnessEnhancer = enhancer
-                Log.d("MusicPlayerManager", "Attached LoudnessEnhancer to audioSessionId: $sessionId (enabled=$isLoudnessEnhancerEnabled)")
+                Log.d("MusicPlayerManager", "Attached LoudnessEnhancer to audioSessionId: $sessionId")
             }
         } catch (e: Exception) {
             Log.w("MusicPlayerManager", "Could not attach LoudnessEnhancer", e)
@@ -2469,14 +2527,21 @@ class MusicPlayerManager(private val context: Context) {
         isLoudnessEnhancerEnabled = enabled
         audioPrefs.edit().putBoolean("loudness_normalization", enabled).apply()
         _isLoudnessNormalizationEnabled.value = enabled
-        try {
-            loudnessEnhancer?.enabled = enabled
-        } catch (e: Exception) {
-            Log.w("MusicPlayerManager", "Error updating LoudnessEnhancer state", e)
+        if (enabled) {
+            attachLoudnessEnhancer(exoPlayer.audioSessionId)
+        } else {
+            try {
+                loudnessEnhancer?.enabled = false
+                loudnessEnhancer?.release()
+            } catch (e: Exception) {
+                Log.w("MusicPlayerManager", "Error releasing LoudnessEnhancer", e)
+            }
+            loudnessEnhancer = null
         }
     }
 
     fun release() {
+        runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
         sleepTimerJob?.cancel()
         fadeInJob?.cancel()
         listeningTrackerJob?.cancel()
@@ -2485,10 +2550,13 @@ class MusicPlayerManager(private val context: Context) {
         equalizerManager.release()
         loudnessEnhancer?.release()
         loudnessEnhancer = null
+        attachedYouTubePlayer = null
+        youTubePlayer = null
         if (activeInstance == this) activeInstance = null
         if (activeMediaLibrarySession == mediaLibrarySession) activeMediaLibrarySession = null
         if (activeMediaSession == mediaSession) activeMediaSession = null
         mediaLibrarySession.release()
         exoPlayer.release()
+        scope.cancel()
     }
 }

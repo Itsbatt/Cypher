@@ -29,9 +29,10 @@ object LrcLibService {
     private const val TAG = "LrcLibService"
     private const val BASE_URL = "https://lrclib.net/api"
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.cypher.music.network.streaming.YouTubeHttp.sharedClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
         .build()
 
     // In-memory cache for up to 60 tracks

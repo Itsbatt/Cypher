@@ -81,8 +81,12 @@ fun SharePlaylistDialog(
             if (res.isSuccess) {
                 val result = res.getOrThrow()
                 shareResult = result
-                qrBitmap = QrCodeGenerator.generateQrBitmap(result.qrPayload, sizePx = 600)
+                qrBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    QrCodeGenerator.generateQrBitmap(result.qrPayload, sizePx = 600)
+                }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Throwable) {
             android.util.Log.e("SharePlaylistDialog", "Error generating share: ${e.message}")
         } finally {
@@ -94,7 +98,11 @@ fun SharePlaylistDialog(
         val result = shareResult ?: return@LaunchedEffect
         try {
             val payload = if (useOfflineP2pQr) result.p2pQrPayload else result.qrPayload
-            qrBitmap = QrCodeGenerator.generateQrBitmap(payload, sizePx = 600)
+            qrBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                QrCodeGenerator.generateQrBitmap(payload, sizePx = 600)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Throwable) {
             android.util.Log.e("SharePlaylistDialog", "Error updating QR: ${e.message}")
         }

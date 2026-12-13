@@ -23,7 +23,13 @@ object ResilientDns : Dns {
             // Detect if DNS is hijacked by ISP (Orange Spain Ciberprotección returns 85.57.x.x, or local captive portals)
             val isHijacked = addresses.any { addr ->
                 val ip = addr.hostAddress ?: ""
-                ip.startsWith("85.57.") || ip.startsWith("10.") || ip.startsWith("192.168.") || ip == "127.0.0.1"
+                ip.startsWith("85.57.") ||
+                    ip.startsWith("10.") ||
+                    ip.startsWith("192.168.") ||
+                    isPrivate172(ip) ||
+                    ip == "127.0.0.1" ||
+                    ip == "0.0.0.0" ||
+                    ip == "::1"
             }
             if (!isHijacked && addresses.isNotEmpty()) {
                 return addresses
@@ -54,34 +60,39 @@ object ResilientDns : Dns {
     }
 
     private fun resolveDoh(hostname: String): List<InetAddress> {
+        val encodedHost = java.net.URLEncoder.encode(hostname, "UTF-8")
         // Try Google DoH
         try {
-            val url = URL("${FallbackEndpoints.GOOGLE_DOH_URL}?name=$hostname&type=A")
+            val url = URL("${FallbackEndpoints.GOOGLE_DOH_URL}?name=$encodedHost&type=A")
             val conn = url.openConnection() as HttpURLConnection
-            conn.connectTimeout = 3000
-            conn.readTimeout = 3000
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("Accept", "application/json")
-            if (conn.responseCode == 200) {
-                val response = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(response)
-                val answer = json.optJSONArray("Answer")
-                if (answer != null) {
-                    val list = mutableListOf<InetAddress>()
-                    for (i in 0 until answer.length()) {
-                        val obj = answer.getJSONObject(i)
-                        if (obj.optInt("type") == 1) { // Type A
-                            val ip = obj.optString("data")
-                            if (ip.isNotBlank()) {
-                                list.add(InetAddress.getByName(ip))
+            try {
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                conn.requestMethod = "GET"
+                conn.setRequestProperty("Accept", "application/json")
+                if (conn.responseCode == 200) {
+                    val response = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(response)
+                    val answer = json.optJSONArray("Answer")
+                    if (answer != null) {
+                        val list = mutableListOf<InetAddress>()
+                        for (i in 0 until answer.length()) {
+                            val obj = answer.getJSONObject(i)
+                            if (obj.optInt("type") == 1) { // Type A
+                                val ip = obj.optString("data")
+                                if (ip.isNotBlank()) {
+                                    list.add(InetAddress.getByName(ip))
+                                }
                             }
                         }
-                    }
-                    if (list.isNotEmpty()) {
-                        Log.d(TAG, "Resolved $hostname via Google DoH: $list")
-                        return list
+                        if (list.isNotEmpty()) {
+                            Log.d(TAG, "Resolved $hostname via Google DoH: $list")
+                            return list
+                        }
                     }
                 }
+            } finally {
+                conn.disconnect()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Google DoH lookup failed for $hostname: ${e.message}")
@@ -89,37 +100,47 @@ object ResilientDns : Dns {
 
         // Try Cloudflare DoH (via 1.1.1.1 IP directly)
         try {
-            val url = URL("https://1.1.1.1/dns-query?name=$hostname&type=A")
+            val url = URL("https://1.1.1.1/dns-query?name=$encodedHost&type=A")
             val conn = url.openConnection() as HttpURLConnection
-            conn.connectTimeout = 3000
-            conn.readTimeout = 3000
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("Accept", "application/dns-json")
-            if (conn.responseCode == 200) {
-                val response = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(response)
-                val answer = json.optJSONArray("Answer")
-                if (answer != null) {
-                    val list = mutableListOf<InetAddress>()
-                    for (i in 0 until answer.length()) {
-                        val obj = answer.getJSONObject(i)
-                        if (obj.optInt("type") == 1) { // Type A
-                            val ip = obj.optString("data")
-                            if (ip.isNotBlank()) {
-                                list.add(InetAddress.getByName(ip))
+            try {
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                conn.requestMethod = "GET"
+                conn.setRequestProperty("Accept", "application/dns-json")
+                if (conn.responseCode == 200) {
+                    val response = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(response)
+                    val answer = json.optJSONArray("Answer")
+                    if (answer != null) {
+                        val list = mutableListOf<InetAddress>()
+                        for (i in 0 until answer.length()) {
+                            val obj = answer.getJSONObject(i)
+                            if (obj.optInt("type") == 1) { // Type A
+                                val ip = obj.optString("data")
+                                if (ip.isNotBlank()) {
+                                    list.add(InetAddress.getByName(ip))
+                                }
                             }
                         }
-                    }
-                    if (list.isNotEmpty()) {
-                        Log.d(TAG, "Resolved $hostname via Cloudflare DoH: $list")
-                        return list
+                        if (list.isNotEmpty()) {
+                            Log.d(TAG, "Resolved $hostname via Cloudflare DoH: $list")
+                            return list
+                        }
                     }
                 }
+            } finally {
+                conn.disconnect()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Cloudflare DoH lookup failed for $hostname: ${e.message}")
         }
 
         return emptyList()
+    }
+
+    private fun isPrivate172(ip: String): Boolean {
+        if (!ip.startsWith("172.")) return false
+        val secondOctet = ip.removePrefix("172.").substringBefore('.').toIntOrNull() ?: return false
+        return secondOctet in 16..31
     }
 }

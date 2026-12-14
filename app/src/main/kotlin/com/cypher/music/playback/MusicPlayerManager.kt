@@ -131,6 +131,7 @@ class MusicPlayerManager(private val context: Context) {
     private var consecutiveFailures = 0
     private var localRetryTrackId: String? = null
     private var iframeRetryTrackId: String? = null
+    private var exoFallbackTrackId: String? = null
 
     // Queue order kept while shuffle is on, so turning it off restores the playlist.
     private var shuffleBackup: List<Track>? = null
@@ -166,6 +167,9 @@ class MusicPlayerManager(private val context: Context) {
     // True when the user paused while the track was still loading.
     @Volatile
     private var userPausedDuringLoad = false
+    // True once the current track has actually emitted PLAYING or advanced audio.
+    @Volatile
+    private var hasStartedPlayingCurrentTrack = false
 
     // A spurious PAUSED during a track change must never leave the new song stopped:
     // the IFrame is nudged back into play, at most twice per track.
@@ -1150,6 +1154,10 @@ class MusicPlayerManager(private val context: Context) {
                             attempt++
                         }
                         if (_state.value.currentTrack?.id != track.id) return@launch
+                        if (exoFallbackTrackId == track.id) {
+                            onTrackLoadFailed(track, "IFrame and ExoPlayer 403 failed")
+                            return@launch
+                        }
                         Log.w("MusicPlayerManager", "Direct stream unavailable. Switching to official IFrame player engine.")
                         val fallbackMeta = MediaMetadata.Builder()
                             .setTitle(track.title)
@@ -1162,6 +1170,10 @@ class MusicPlayerManager(private val context: Context) {
                 } else if (track != null && streamingViaExo &&
                     track.sourceType == AudioSourceType.YOUTUBE && !isPlayingOffline
                 ) {
+                    if (exoFallbackTrackId == track.id) {
+                        onTrackLoadFailed(track, "IFrame and ExoPlayer ${error.errorCodeName} failed")
+                        return
+                    }
                     // The resolved URL was rejected: drop it and hand the song to the
                     // IFrame engine instead of failing the track.
                     val videoId = extractVideoId(track.streamUrl.ifEmpty { track.id })
@@ -1284,6 +1296,7 @@ class MusicPlayerManager(private val context: Context) {
                     if (_state.value.currentTrack?.sourceType == AudioSourceType.YOUTUBE) {
                         when (state) {
                             PlayerConstants.PlayerState.PLAYING -> {
+                                hasStartedPlayingCurrentTrack = true
                                 bufferingWatchdogJob?.cancel()
                                 consecutiveFailures = 0
                                 localRetryTrackId = null
@@ -1293,16 +1306,17 @@ class MusicPlayerManager(private val context: Context) {
                                 precacheNextTrack()
                             }
                             PlayerConstants.PlayerState.PAUSED -> {
-                                if (TrackTransitionGuard.shouldIgnorePause(
+                                val isSpuriousInitialPause = !userPausedDuringLoad && !hasStartedPlayingCurrentTrack
+                                if (isSpuriousInitialPause || TrackTransitionGuard.shouldIgnorePause(
                                         loadedVideoId = loadedYouTubeVideoId,
                                         requestedVideoId = requestedYouTubeVideoId,
                                         userPaused = userPausedDuringLoad
                                     )
                                 ) {
-                                    Log.d("AppleMusicPlayer", "PAUSED ignored: IFrame still on $loadedYouTubeVideoId, requested $requestedYouTubeVideoId")
+                                    Log.d("AppleMusicPlayer", "PAUSED ignored (initial=$isSpuriousInitialPause, loaded=$loadedYouTubeVideoId, requested=$requestedYouTubeVideoId)")
                                     // Spurious pause from the previous video teardown or from the
-                                    // gap before the new one loads. Nudge the IFrame so the new
-                                    // song cannot stay cued while the queue believes it plays.
+                                    // gap before the new one starts playing. Nudge the IFrame so
+                                    // the new song cannot stay cued/unstarted while the queue plays.
                                     if (_state.value.isPlaying && ignoredPauseRecoveries < 2) {
                                         ignoredPauseRecoveries++
                                         youTubePlayer?.play()
@@ -1344,21 +1358,31 @@ class MusicPlayerManager(private val context: Context) {
 
                 override fun onError(youTubePlayer: YouTubePlayer, error: PlayerConstants.PlayerError) {
                     Log.e("AppleMusicPlayer", "YouTubePlayer onError: $error")
-                    // Every IFrame error goes through the same path: the track is
-                    // marked stopped and the queue advances, instead of only two
-                    // specific error codes being handled and the rest hanging.
                     val failed = _state.value.currentTrack
                     if (failed != null) {
+                        val videoId = extractVideoId(failed.streamUrl.ifEmpty { failed.id })
+                        val isEmbedBlocked = error == PlayerConstants.PlayerError.VIDEO_NOT_PLAYABLE_IN_EMBEDDED_PLAYER
                         // A fresh embed sometimes answers error 2 for a video that works
-                        // on the next load. Retry once before losing the song.
-                        if (iframeRetryTrackId != failed.id) {
+                        // on the next load. Retry once unless embedding is explicitly blocked.
+                        if (!isEmbedBlocked && iframeRetryTrackId != failed.id) {
                             iframeRetryTrackId = failed.id
-                            val videoId = extractVideoId(failed.streamUrl.ifEmpty { failed.id })
                             Log.w("AppleMusicPlayer", "IFrame error $error; retrying once for $videoId")
                             requestedYouTubeVideoId = videoId
                             loadedYouTubeVideoId = null
                             _state.update { it.copy(isBuffering = true) }
-                            youTubePlayer?.loadVideo(videoId, 0f)
+                            youTubePlayer.loadVideo(videoId, 0f)
+                            return
+                        }
+                        if (exoFallbackTrackId != failed.id) {
+                            exoFallbackTrackId = failed.id
+                            Log.w("AppleMusicPlayer", "IFrame error $error for $videoId; falling back to ExoPlayer stream")
+                            val meta = MediaMetadata.Builder()
+                                .setTitle(failed.title)
+                                .setArtist(failed.artist)
+                                .setAlbumTitle(failed.album)
+                                .setArtworkUri(failed.artworkUrl?.let { Uri.parse(it) })
+                                .build()
+                            startStreamingViaExo(failed, videoId, loadAttemptToken, meta, _playbackPositionMs.value)
                             return
                         }
                         onTrackLoadFailed(failed, "IFrame error: $error")
@@ -1481,42 +1505,9 @@ class MusicPlayerManager(private val context: Context) {
     }
 
     private fun precacheNextTrack() {
-        if (isVoiceCallActive()) return
-        val q = _state.value.queue
-        val curIdx = _state.value.queueIndex
-        val nextIdx = curIdx + 1
-        if (nextIdx !in q.indices) return
-        val nextTrack = q[nextIdx]
-        if (nextTrack.sourceType == AudioSourceType.YOUTUBE) {
-            val videoId = extractVideoId(nextTrack.streamUrl.ifEmpty { nextTrack.id })
-            if (com.cypher.music.network.streaming.YouTubeStreamResolver.isTemporarilyBlocked(videoId)) return
-            val cached = streamUrlPrecacheMap[videoId]
-            val hasFreshUrl = cached != null &&
-                StreamUrlPolicy.isFresh(cached.resolvedAtMs, System.currentTimeMillis())
-            if (videoId.isNotEmpty() && !hasFreshUrl) {
-                precacheJob?.cancel()
-                precacheJob = scope.launch(Dispatchers.IO) {
-                    try {
-                        // Let the active track resolve and start buffering first without contention.
-                        delay(3000L)
-                        Log.d("AppleMusicPlayer", "Gapless Pre-cache: Resolving next track stream: '${nextTrack.title}' ($videoId)")
-                        val resolved = com.cypher.music.network.streaming.StreamResolvers.resolve(videoId)
-                        val url = resolved?.url
-                        if (!url.isNullOrEmpty()) {
-                            MediaCacheManager.registerStreamUserAgent(url, resolved.userAgent)
-                            streamUrlPrecacheMap[videoId] = CachedStreamUrl(url, System.currentTimeMillis())
-                            MediaCacheManager.prefetchStreamChunk(context, url)
-                            Log.i("AppleMusicPlayer", "Gapless Pre-cache: Stream + 512KB buffer ready for $videoId (tier=${com.cypher.music.network.StreamingTelemetry.lastTierFor(videoId)})")
-                        }
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        // A newer track replaced this pre-cache: not a failure.
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w("AppleMusicPlayer", "Gapless Pre-cache failed for $videoId", e)
-                    }
-                }
-            }
-        }
+        // IFrame-first playback streams directly via YouTubePlayerView, so resolving
+        // direct URLs with InnerTube/yt-dlp in the background is unnecessary.
+        return
     }
 
     /**
@@ -1599,6 +1590,7 @@ class MusicPlayerManager(private val context: Context) {
 
         Log.d("AppleMusicPlayer", "playTrack: '${track.title}' (${track.sourceType}) startAt=${safeStartMs}ms")
         userPausedDuringLoad = false
+        hasStartedPlayingCurrentTrack = false
         ignoredPauseRecoveries = 0
         playCountTracker.startSession(track.id)
 
@@ -1630,6 +1622,7 @@ class MusicPlayerManager(private val context: Context) {
         stalledTicks = 0
         lastSecondReportAt = System.currentTimeMillis()
         iframeRetryTrackId = null
+        exoFallbackTrackId = null
         lastStatePositionPushAt = 0L
         if (newQueue.map { it.id } != previousQueueIds) shuffleBackup = null
 
@@ -1646,30 +1639,13 @@ class MusicPlayerManager(private val context: Context) {
             val started = awaitTrackStart(loadToken, deadline)
             if (!started && !userPausedDuringLoad && loadToken == loadAttemptToken) {
                 if (streaming) {
-                    // A slow network is not a broken engine. While ExoPlayer is still
-                    // loading, keep it: swapping engines here cut the sound of songs
-                    // that only needed a few more seconds.
-                    val stillLoading = streamingViaExo &&
-                        exoPlayer.playerError == null &&
-                        exoPlayer.playbackState == Player.STATE_BUFFERING &&
-                        exoPlayer.isLoading
-                    if (stillLoading) {
-                        Log.i(
-                            "AppleMusicPlayer",
-                            "'${track.title}' still loading after ${deadline}ms; keeping the current engine"
-                        )
-                        return@launch
-                    }
-                    // The engine is stopped, idle or failed: one retry with the
-                    // IFrame engine, then skip the song honestly.
                     val videoId = extractVideoId(track.streamUrl.ifEmpty { track.id })
                     if (iframeRetryTrackId != track.id) {
                         iframeRetryTrackId = track.id
                         Log.w(
                             "AppleMusicPlayer",
-                            "No start event for '${track.title}' in ${deadline}ms; retrying with the IFrame engine"
+                            "No start event for '${track.title}' in ${deadline}ms; retrying IFrame load"
                         )
-                        streamUrlPrecacheMap.remove(videoId)
                         startStreamingViaIframe(
                             track,
                             videoId,
@@ -1681,8 +1657,26 @@ class MusicPlayerManager(private val context: Context) {
                                 .build(),
                             _playbackPositionMs.value
                         )
+                    } else if (exoFallbackTrackId != track.id) {
+                        exoFallbackTrackId = track.id
+                        Log.w(
+                            "AppleMusicPlayer",
+                            "IFrame did not start for '${track.title}'; falling back to ExoPlayer stream"
+                        )
+                        startStreamingViaExo(
+                            track,
+                            videoId,
+                            loadToken,
+                            MediaMetadata.Builder()
+                                .setTitle(track.title)
+                                .setArtist(track.artist)
+                                .setAlbumTitle(track.album)
+                                .setArtworkUri(track.artworkUrl?.let { Uri.parse(it) })
+                                .build(),
+                            _playbackPositionMs.value
+                        )
                     } else {
-                        Log.w("AppleMusicPlayer", "No start event for '${track.title}' after both engines")
+                        Log.w("AppleMusicPlayer", "No start event for '${track.title}' after IFrame + ExoPlayer")
                         onTrackLoadFailed(track, "stream did not start in ${deadline}ms")
                     }
                 } else {
@@ -1747,17 +1741,15 @@ class MusicPlayerManager(private val context: Context) {
             } else {
                 stopLocalProgressTracker()
                 // Start the foreground service immediately while the app is still in the
-                // foreground from the user's tap; waiting 10s for stream resolution causes
-                // ForegroundServiceStartNotAllowedException if the user locks the screen.
+                // foreground from the user's tap; waiting causes ForegroundServiceStartNotAllowedException
+                // if the user locks the screen.
                 ensurePlaybackService()
                 val videoId = extractVideoId(track.streamUrl.ifEmpty { track.id })
                 requestedYouTubeVideoId = videoId
                 loadedYouTubeVideoId = null
-                Log.d("AppleMusicPlayer", "Target YouTube videoId: $videoId")
-                // Streams are rendered by ExoPlayer from a resolved direct URL: the
-                // WebView IFrame hangs on BUFFERING on several devices, which left the
-                // app showing a playing song while only the silent carrier advanced.
-                startStreamingViaExo(track, videoId, loadToken, metadata, safeStartMs)
+                Log.d("AppleMusicPlayer", "Target YouTube videoId: $videoId (IFrame-first)")
+                silencePreviousAudio()
+                startStreamingViaIframe(track, videoId, metadata, safeStartMs)
             }
         } catch (e: Exception) {
             Log.e("AppleMusicPlayer", "Error in playTrack", e)
@@ -1838,6 +1830,11 @@ class MusicPlayerManager(private val context: Context) {
             val directUrl = cachedUrl ?: resolved?.url
             if (token != loadAttemptToken || userPausedDuringLoad) return@launch
             if (directUrl.isNullOrBlank()) {
+                if (exoFallbackTrackId == track.id) {
+                    Log.w("AppleMusicPlayer", "No direct stream for $videoId after IFrame fallback; failing track")
+                    onTrackLoadFailed(track, "IFrame failed and no direct stream available")
+                    return@launch
+                }
                 Log.w("AppleMusicPlayer", "No direct stream for $videoId; using the IFrame engine")
                 startStreamingViaIframe(track, videoId, metadata, startPositionMs)
                 return@launch

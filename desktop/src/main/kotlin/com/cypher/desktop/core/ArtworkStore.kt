@@ -83,6 +83,12 @@ object ArtworkStore {
             entries.remove(key)?.let { bytes -= it.bytes() }
         }
 
+        @Synchronized
+        fun clear() {
+            entries.clear()
+            bytes = 0L
+        }
+
         private fun Load.bytes(): Long =
             bitmap?.let { it.width.toLong() * it.height.toLong() * 4L } ?: 0L
     }
@@ -145,6 +151,36 @@ object ArtworkStore {
             return source.takeIf { File(it).isFile }
         }
         return cacheFile(source).takeIf { it.isFile }?.absolutePath
+    }
+
+    /** Clears the in-memory decoded bitmap cache (e.g. when the UI window is closed to tray). */
+    fun clearMemory() {
+        memory.clear()
+    }
+
+    /**
+     * Ensures [source] is available as a local file on disk, downloading http(s) URLs into
+     * `artwork-cache/` if needed without decoding an [ImageBitmap] into UI memory.
+     */
+    suspend fun ensureCachedFile(source: String?): String? {
+        if (source.isNullOrBlank()) return null
+        cachedFile(source)?.let { return it }
+        if (!source.startsWith("http://") && !source.startsWith("https://")) return null
+        val lock = locks.getOrPut(source) { kotlinx.coroutines.sync.Mutex() }
+        return lock.withLock {
+            try {
+                cachedFile(source)?.let { return@withLock it }
+                withContext(Dispatchers.IO) {
+                    val bytes = runCatching { download(source) }.getOrNull() ?: return@withContext null
+                    if (bytes.isEmpty()) return@withContext null
+                    val target = cacheFile(source)
+                    store(target, bytes)
+                    target.takeIf { it.isFile }?.absolutePath
+                }
+            } finally {
+                locks.remove(source)
+            }
+        }
     }
 
     /** Removes a cached copy so the next request can fetch a fresh one. */

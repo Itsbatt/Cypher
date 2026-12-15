@@ -107,6 +107,17 @@ object WindowsChrome {
         }
     }
 
+    /** Releases per-window WndProc and listener references when a window is disposed. */
+    fun cleanup(window: Window) {
+        if (!isWindows) return
+        val hwndKey = installedParents.remove(window)
+            ?: hwndOf(window)?.let { Pointer.nativeValue(it.pointer) }
+            ?: return
+        parentProcs.remove(hwndKey)
+        headerRegions.remove(hwndKey)
+        maximizeListeners.remove(hwndKey)
+    }
+
     fun applyBorderlessFrame(window: Window, onMaximizedChanged: ((Boolean) -> Unit)? = null) {
         if (!isWindows) return
         val attempting = intArrayOf(0)

@@ -1,6 +1,12 @@
 package com.cypher.desktop.player
 
+import com.cypher.desktop.core.ArtworkStore
 import com.cypher.desktop.core.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
@@ -49,6 +55,10 @@ class SmtcBridge {
     private var pendingPosition = 0L
     private var pendingDuration = 0L
     private var lastTimelineAt = 0L
+
+    private val artScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlightArt = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val failedArt = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     val available: Boolean
         get() = synchronized(lock) { ready && process?.isAlive == true }
@@ -116,10 +126,7 @@ class SmtcBridge {
             return
         }
 
-        val artwork = track.artwork?.let { path ->
-            val file = runCatching { File(path) }.getOrNull()
-            if (file != null && file.isFile) file.absolutePath else ""
-        } ?: ""
+        val artwork = resolveArtworkPath(track.artwork)
 
         val meta = "meta|${clean(track.title)}|${clean(track.artist)}|${clean(track.album)}|$artwork"
         val status = when {
@@ -146,6 +153,28 @@ class SmtcBridge {
             lastTimelineAt = now
             write(out, "timeline|${pendingPosition.coerceAtLeast(0)}|$pendingDuration")
         }
+    }
+
+    private fun resolveArtworkPath(source: String?): String {
+        val raw = source?.takeIf { it.isNotBlank() } ?: return ""
+        ArtworkStore.cachedFile(raw)?.let { return it }
+        if ((raw.startsWith("http://") || raw.startsWith("https://")) && !failedArt.contains(raw)) {
+            if (inFlightArt.add(raw)) {
+                artScope.launch {
+                    try {
+                        val cached = ArtworkStore.ensureCachedFile(raw)
+                        if (cached == null) {
+                            failedArt.add(raw)
+                        } else if (pendingTrack?.artwork == raw) {
+                            push(forceTimeline = false)
+                        }
+                    } finally {
+                        inFlightArt.remove(raw)
+                    }
+                }
+            }
+        }
+        return ""
     }
 
     private fun sendStatus(out: BufferedWriter, status: String) {
@@ -188,6 +217,7 @@ class SmtcBridge {
 
     /** Stops the helper so Windows removes the session when Cypher closes. */
     fun close() {
+        artScope.cancel()
         synchronized(lock) {
             runCatching {
                 writer?.let { out ->

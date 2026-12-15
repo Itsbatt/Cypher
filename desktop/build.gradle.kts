@@ -133,7 +133,14 @@ compose.desktop {
             // Windows gives every JVM a quarter of the RAM as max heap, and Cypher used to
             // grow into it while browsing covers. A music player this size fits in 768 MB
             // of heap; the rest is native (Skia, JavaFX media).
-            jvmArgs += listOf("-Xmx768m", "-XX:MaxMetaspaceSize=192m", "-XX:+UseG1GC")
+            jvmArgs += listOf(
+                "-Xmx768m",
+                "-XX:MaxMetaspaceSize=192m",
+                "-XX:+UseG1GC",
+                "-XX:+ExplicitGCInvokesConcurrent",
+                "-XX:MinHeapFreeRatio=10",
+                "-XX:MaxHeapFreeRatio=25"
+            )
             packageName = "CypherMusic"
             packageVersion = "1.7.0"
             description = "Cypher Music Desktop"

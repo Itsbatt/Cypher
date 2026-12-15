@@ -7,7 +7,7 @@
 [![Owner: itsbatt](https://img.shields.io/badge/Owner-itsbatt-7952b3.svg)](https://github.com/Itsbatt)
 [![Web](https://img.shields.io/badge/Web-itsbatt.github.io%2FCypher-9D7BB0.svg)](https://itsbatt.github.io/Cypher/)
 [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B%20%7C%20Windows-green.svg)](https://github.com/Itsbatt/Cypher)
-[![Android Version](https://img.shields.io/badge/Android-v1.7.1-purple.svg)](https://github.com/Itsbatt/Cypher/releases/tag/v1.7.1)
+[![Android Version](https://img.shields.io/badge/Android-v1.7.2-purple.svg)](https://github.com/Itsbatt/Cypher/releases/tag/v1.7.2)
 [![PC Version](https://img.shields.io/badge/PC-v1.7.0-informational.svg)](https://github.com/Itsbatt/Cypher/releases/tag/pc-v1.7.0)
 [![Language](https://img.shields.io/badge/Language-Kotlin%20%7C%20Java%2017-orange.svg)](https://kotlinlang.org)
 
@@ -47,7 +47,8 @@
 - **Letras sincronizadas y tarjetas:** Letras en vivo vía LRCLIB con caché local y estudio para exportar versos en 1080 px.
 - **Sin nube ni cuentas obligatorias:** Respaldo portátil en ZIP / `.cypherpack` 100 % compatible entre móvil y PC (conservando orden y canciones), importación inteligente desde Spotify y **Cypher Wrapped** anual.
 
-### 📱 Android (`v1.7.1`)
+### 📱 Android (`v1.7.2`)
+- **Streaming IFrame-first + Resiliencia:** Reproducción principal mediante IFrame oficial con respaldo automático a `ExoPlayer` / InnerTube y proxies, además de recuperación de estado en playlists.
 - **Interfaz *Liquid Glass* (AGSL):** Shaders en tiempo real adaptados a la carátula con congelado inteligente en pausa/segundo plano y soporte para *Reduced Motion*.
 - **Audio DSP, estabilidad y control:** Normalización -14 LUFS, ecualizador de 5 bandas, *Bass Boost*, *Crossfade* (0–10 s), temporizador *fade-out*, **Android Auto** y mando remoto completo de PC desde la notificación (**Cypher Connect**).
 
@@ -61,7 +62,7 @@
 
 Descarga los binarios oficiales desde la **[Web oficial](https://itsbatt.github.io/Cypher/#descargas)** o directamente en **[GitHub Releases](https://github.com/Itsbatt/Cypher/releases)**:
 
-- **Android (`v1.7.1`):** [`app-arm64-v8a-release.apk`](https://github.com/Itsbatt/Cypher/releases/tag/v1.7.1) (recomendado) · [`app-universal-release.apk`](https://github.com/Itsbatt/Cypher/releases/tag/v1.7.1) · `SHA256SUMS.txt`
+- **Android (`v1.7.2`):** [`app-arm64-v8a-release.apk`](https://github.com/Itsbatt/Cypher/releases/tag/v1.7.2) (recomendado) · [`app-universal-release.apk`](https://github.com/Itsbatt/Cypher/releases/tag/v1.7.2) · `SHA256SUMS.txt`
 - **Windows (`v1.7.0`):** [`CypherMusic-1.7.0.msi`](https://github.com/Itsbatt/Cypher/releases/tag/pc-v1.7.0) (instalador con auto-updater) · [`CypherMusic-1.7.0-windows-portable.zip`](https://github.com/Itsbatt/Cypher/releases/tag/pc-v1.7.0)
 
 ### Compilación rápida desde el código fuente (JDK 17+)
@@ -79,6 +80,7 @@ Descarga los binarios oficiales desde la **[Web oficial](https://itsbatt.github.
 ## 📖 Documentación, web y arquitectura
 
 - 🌐 **[Web oficial (GitHub Pages)](https://itsbatt.github.io/Cypher/)** ([`web/`](web/)) — Landing page del proyecto con sincronización automática de lanzamientos.
+- [`desktop/README.md`](desktop/README.md) — Guía de compilación, pruebas y arquitectura específica de Cypher PC.
 - [`docs/PROJECT_DOCUMENTATION.md`](docs/PROJECT_DOCUMENTATION.md) — Arquitectura interna, persistencia, motor de red/streaming y guía avanzada de compilación.
 - [`docs/releases/`](docs/releases/) — Notas de versión de cada lanzamiento publicado (Android y PC).
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Cómo compilar, ejecutar tests y flujo de contribuciones.

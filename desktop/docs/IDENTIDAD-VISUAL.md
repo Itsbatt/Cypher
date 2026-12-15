@@ -1,7 +1,6 @@
 # Identidad visual de Cypher Desktop
 
-Referencia: tema Compose de Android (`ui/theme/Color.kt`, `Type.kt`) y las capturas del
-OPPO guardadas en `build-output/1.4.1/` (ajustes, acentos, tarjetas, píldoras).
+Referencia: tema Compose de Android (`ui/theme/Color.kt`, `Type.kt`).
 
 ## Paleta (idéntica a Android)
 

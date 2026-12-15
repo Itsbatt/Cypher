@@ -18,8 +18,7 @@ enviar cambios sin fricción.
 | `desktop/` | Cypher PC. Es el modulo `:desktop` del mismo build que Android. |
 | `shared/` | Codigo comun a Android y PC (modulo `:shared`, Kotlin Multiplatform). |
 | `web/` | Web oficial del proyecto (desplegada en GitHub Pages). |
-| `experimental/` | Código congelado o en exploración; no forma parte de los builds. |
-| `docs/` | Documentación técnica, auditorías y notas de release. |
+| `docs/` | Documentación técnica, arquitectura y notas de release. |
 
 ## Compilar y probar
 
@@ -47,7 +46,7 @@ también fallará.
 - `main` es el código estable publicado.
 - Los cambios se hacen en ramas cortas: `feature/...`, `fix/...`, `docs/...`.
 - Se integran mediante Pull Request; el PR explica el *por qué*, no solo el *qué*.
-- Las ramas se borran al integrarse. Un release se etiqueta desde `main` (`v1.7.1`,
+- Las ramas se borran al integrarse. Un release se etiqueta desde `main` (`v1.7.2`,
   `pc-v1.7.0`), nunca desde una rama de funcionalidad.
 
 ## Estilo

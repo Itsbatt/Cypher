@@ -1,45 +1,19 @@
-# Android CI
+# CI / CD (GitHub Actions)
 
-`android.yml` es el workflow completo de GitHub Actions: tests JVM, compilación
-de los APK y publicación firmada en los tags.
+Los flujos de integración continua están activos en `.github/workflows/`:
 
-Vive en esta carpeta porque el token con el que se sube este repositorio (una
-OAuth App) no tiene el scope `workflow`, y GitHub rechaza cualquier push que cree
-`.github/workflows/*` sin ese permiso:
+| Workflow | Archivo | Qué ejecuta |
+|---|---|---|
+| **Android CI & Release** | [`.github/workflows/android.yml`](../.github/workflows/android.yml) | `:app:testDebugUnitTest`, `:app:lintDebug`, `:app:assembleRelease`, firma de APKs y subida con `SHA256SUMS.txt` en tags `v*`. |
+| **Desktop CI & Release** | [`.github/workflows/desktop.yml`](../.github/workflows/desktop.yml) | Tests de `:desktop` y `:shared`, empaquetado MSI y ZIP portable en Windows, y publicación en tags `pc-v*`. |
+| **Web (GitHub Pages)** | [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) | Despliegue automático de `web/` en GitHub Pages (`https://itsbatt.github.io/Cypher/`). |
 
-```
-! [remote rejected] main -> main (refusing to allow an OAuth App to create or
-update workflow `.github/workflows/android.yml` without `workflow` scope)
-```
+## Secretos de firma (Android)
 
-## Activarlo
+Para firmar los APK de release en CI se utilizan los secretos del repositorio:
+- `CYPHER_KEYSTORE_BASE64`
+- `CYPHER_KEYSTORE_PASSWORD`
+- `CYPHER_KEY_ALIAS`
+- `CYPHER_KEY_PASSWORD`
 
-En esta máquina ya está copiado en `.github/workflows/android.yml` (sin commitear).
-Con un token o una sesión que tenga el scope `workflow`:
-
-```bash
-git add .github/workflows/android.yml
-git rm ci/android.yml
-git commit -m "ci: activate the android workflow"
-git push
-```
-
-## Qué ejecuta
-
-- En cada push a `main`, en cada pull request y a mano: `:app:testDebugUnitTest`
-  y `:app:assembleRelease`. Los APK quedan como artefacto `cypher-release-apks`.
-- Al empujar un tag `v*`: además calcula `SHA256SUMS.txt` y sube los APK y las
-  sumas a la release de ese tag (`gh release upload --clobber`).
-
-## Firma
-
-El workflow toma el keystore de los secretos `CYPHER_KEYSTORE_BASE64`,
-`CYPHER_KEYSTORE_PASSWORD`, `CYPHER_KEY_ALIAS` y `CYPHER_KEY_PASSWORD`. Sin
-ellos los tests y la compilación siguen corriendo, pero los APK quedan sin firmar
-y no se publican en la release.
-
-Con los secretos configurados, publicar una versión es:
-
-```bash
-git tag v1.4.0 && git push origin v1.4.0
-```
+Sin estos secretos, las compilaciones de verificación siguen ejecutándose pero no publican binarios firmados.

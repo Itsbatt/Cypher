@@ -27,9 +27,9 @@ disponible.
 
 Incluye, cuando puedas:
 
-- Plataforma y versión exacta (`1.7.1`, `versionCode 35`, `PC 1.7.0`).
+- Plataforma y versión exacta (`1.7.2`, `versionCode 36`, `PC 1.7.0`).
 - Si afecta a reproducción local, streaming, descargas, importación (ZIP/CSV/JSON/enlace),
-  letras (LRCLIB), actualizaciones o el backend de sincronización archivado.
+  letras (LRCLIB), Cypher Connect (LAN) o actualizaciones.
 - Una prueba de concepto mínima, sin datos personales ni contenido con derechos de autor.
 
 ## Qué esperar

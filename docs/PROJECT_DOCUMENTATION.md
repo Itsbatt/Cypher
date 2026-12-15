@@ -4,7 +4,7 @@
 > **Propietario / Autor:** itsbatt ([@Itsbatt](https://github.com/Itsbatt))  
 > **Web Oficial:** [itsbatt.github.io/Cypher](https://itsbatt.github.io/Cypher/) (código en [`web/`](../web/))  
 > **Identificador de Paquete (Package Name):** `com.cypher.music`  
-> **Versión Actual Android:** **1.7.1** (`versionCode 35`)  
+> **Versión Actual Android:** **1.7.2** (`versionCode 36`)  
 > **Versión Actual Cypher PC:** **1.7.0** (`CypherMusic-1.7.0.msi` / Portable)  
 > **Licencia:** Código Abierto (GNU General Public License v3.0 — GPL-3.0)  
 > **Compatibilidad Android:** Android 10+ (API 29 a API 36) | `minSdk = 29`, `targetSdk = 36`, `compileSdk = 36`  
@@ -117,7 +117,7 @@ El proyecto nace con el objetivo de unificar en una experiencia visualmente cuid
 - **Resolución Robusta de Carátulas:** Carga de imágenes con `HttpClient`, seguimiento de redirecciones entre protocolos y fallback de alta fidelidad para carátulas de YouTube.
 - **Modo Portable Autónomo:** Detección de portabilidad con guardado estricto de todos los datos en `data/` sin tocar `%APPDATA%`.
 - **Actualizaciones Automáticas para MSI:** Motor de comprobación y actualización nativo (`DesktopUpdater`) vía GitHub Releases, exclusivo para instalaciones MSI.
-- **Higiene del Repositorio:** Archivado formal de Supabase en `experimental/supabase/`, incorporación de `CONTRIBUTING.md`, `SECURITY.md` y plantillas de issues y Pull Requests.
+- **Higiene del Repositorio:** Incorporación de `CONTRIBUTING.md`, `SECURITY.md` y plantillas de issues y Pull Requests, consolidando el modelo 100 % local-first sin backend externo.
 
 ### Fase 17: Cypher Android 1.6.0–1.6.8 y PC 1.4.0–1.5.5 — Artistas, Mando Remoto Completo y Estabilidad
 - **Perfiles de Artista y Discografía (`v1.6.0` / `PC 1.4.0`):** Fichas completas de artista con oyentes, biografía, top canciones, álbumes/singles navegables con guardado directo en playlists y artistas relacionados.
@@ -129,10 +129,10 @@ El proyecto nace con el objetivo de unificar en una experiencia visualmente cuid
 - **Sincronización de YouTube Music (`PC 1.6.0`–`1.7.0`):** Paginación completa de listas, soporte de «Canciones que te gustan», renovación silenciosa de sesión y nuevo cliente `YouTubeMusicAccount` en escritorio.
 - **Ahorro de Batería y Fusión de Playlists (`v1.6.9`–`1.7.0`):** Congelado de shaders *Liquid Glass* en pausa/segundo plano, mejoras de estabilidad de reproducción, fusión de playlists y preservación íntegra de canciones en paquetes `.cypherpack`.
 
-### Fase 19: Cypher Android 1.7.1 y Web Oficial (`web/`)
+### Fase 19: Cypher Android 1.7.1–1.7.2 y Web Oficial (`web/`)
 - **Estabilidad Multi-hilo y Calidad de Audio (`v1.7.1`):** Corrección de concurrencia al recuperar cortes de YouTube, restauración de sesión sin saltos, crossfade fiable, selección del stream `audio/mp4` de mayor bitrate en InnerTube y soporte para playlists `FEmusic_`.
-- **Protección de Biblioteca y Descargas:** Preservación del orden personalizado de playlists y favoritos al recargar/exportar, eliminación de filtros amplios en música clásica y protección frente a descargas duplicadas o truncadas.
-- **Interfaz Fluida:** Importación de respaldos y generación de QR en segundo plano, cierre limpio del `WebView` de inicio de sesión y búsqueda por voz sin cierres accidentales.
+- **Protección de Biblioteca y Descargas (`v1.7.1`):** Preservación del orden personalizado de playlists y favoritos al recargar/exportar, eliminación de filtros amplios en música clásica y protección frente a descargas duplicadas o truncadas.
+- **Reproducción IFrame-first y Resiliencia (`v1.7.2`):** Restauración del reproductor oficial IFrame como motor principal para evitar bloqueos `403` / `PO-token`, respaldo automático a `ExoPlayer` sin bucles entre motores y filtrado de eventos `PAUSED` espurios al iniciar pistas en playlists.
 - **Web Oficial en GitHub Pages (`web/`):** Lanzamiento de la landing page oficial (`https://itsbatt.github.io/Cypher/`) con diseño *Liquid Glass*, galería interactiva para Android y Desktop, FAQ y sincronización automática con la API de GitHub Releases mediante `.github/workflows/pages.yml`.
 
 ---
@@ -160,20 +160,25 @@ Navigation 3 (Runtime & UI)                              Ventana con DWM Oscuro 
                        ▼                                              ▼
 ┌──────────────────────────────────────────────┐        ┌───────────────────────────┐
 │         MOTOR MULTIMEDIA Y REPRODUCCIÓN      │        │      MOTOR DE AUDIO PC    │
-│ MusicPlayerManager (Singleton)               │        │ DesktopPlayerManager      │
-│ - AndroidX Media3 (ExoPlayer) para Local     │        │ - JavaFX Media (Local)    │
-│ - IFrame Embebido + Streaming Resiliente     │        │ - JCEF Chromium (YouTube) │
-│ - PlaybackService (Android Auto / Notif.)    │        │ - Sincronizador de Letras │
-│ - Suite DSP: -14 LUFS, Ecualizador, Fade     │        │                           │
+│ MusicPlayerManager (Singleton)               │        │ AudioPlayer               │
+│ - IFrame-first + Fallback a ExoPlayer/Media3 │        │ - JavaFX Media + libVLC   │
+│ - PlaybackService (Android Auto / Notif.)    │        │ - JCEF Chromium (YouTube) │
+│ - Suite DSP: -14 LUFS, Ecualizador, Fade     │        │ - SMTC, Discord RPC, Tray │
 └──────────────────────┬───────────────────────┘        └─────────────┬─────────────┘
                        │                                              │
-                       ▼                                              ▼
+                       └──────────────┬───────────────────────────────┘
+                                      ▼
+                       ┌──────────────────────────────┐
+                       │     MÓDULO :shared (KMP)     │
+                       │ LrcParser · StatsSync (JSON) │
+                       └──────────────┬───────────────┘
+                                      ▼
 ┌──────────────────────────────────────────────┐        ┌───────────────────────────┐
 │                CAPA DE DATOS                 │        │      DATOS DE PC          │
 │ - Room Database v9 (cypher_room.db)          │        │ - %APPDATA%\Cypher Desktop│
 │ - Scoped Storage (MicroSD / .nomedia)        │        │   library.json (Local)    │
-│ - LyricsStore (LRCLIB caché persistente)     │        │ - Importador ZIP Android  │
-│ - YouTubeRepository (InnerTube, yt-dlp, DoH) │        │ - Generador QR (ZXing)    │
+│ - LyricsStore (LRCLIB caché persistente)     │        │ - Cypher Connect (LAN)    │
+│ - Cypher Connect (LAN) + .cypherpack / ZIP   │        │ - .cypherpack / ZIP + QR  │
 └──────────────────────────────────────────────┘        └───────────────────────────┘
 ```
 
@@ -229,7 +234,7 @@ La landing page estática se encuentra en `web/` (`index.html`, `styles.css`, `s
 
 ## 5. Detalle Funcional, Red y Módulos Complementarios
 
-### 📱 Capacidades Técnicas en Android (v1.7.1)
+### 📱 Capacidades Técnicas en Android (v1.7.2)
 - **Perfiles de artista y discografía:** Consulta de perfiles de YouTube Music (oyentes mensuales, suscriptores, biografía, top canciones con duración real, álbumes/singles clicables, artistas relacionados *"A los fans también les gusta"* y guardado directo de álbumes completos en playlists).
 - **Motor híbrido de streaming y local:** Reproducción local sin pérdidas (FLAC, WAV, ALAC, MP3, AAC, Ogg Opus) y streaming desacoplado (`StreamResolver`) con InnerTube, DoH y fallback mediante proxies (Piped / Invidious) ante bloqueos de red o HTTP 403.
 - **Suite de Audio DSP y Crossfade:** Normalización calibrada a -14 LUFS (`LoudnessEnhancer`), ecualizador de 5 bandas, *Bass Boost*, crossfade configurable (0–10 s) y temporizador de sueño con rampa *fade-out* de 30 s.
@@ -244,10 +249,9 @@ La landing page estática se encuentra en `web/` (`index.html`, `styles.css`, `s
 
 ### 📚 Índice de Documentación Adicional
 - 🌐 **[Web oficial de Cypher](https://itsbatt.github.io/Cypher/)** ([`web/index.html`](../web/index.html)) — Sitio web público con descargas, capturas y preguntas frecuentes.
-- [`docs/PROYECTO_COMPLETO.md`](PROYECTO_COMPLETO.md) — Ficha maestra histórica de componentes, dependencias, persistencia y estado funcional.
-- [`docs/MAPEO_ARCHIVOS.md`](MAPEO_ARCHIVOS.md) — Índice y mapa rápido de archivos fuente y módulos del proyecto.
-- [`docs/AUDIT_REPORT.md`](AUDIT_REPORT.md) — Informes de auditoría y pruebas de estabilidad en dispositivos reales.
-- [`docs/INFORME_REPARACION_REPRODUCCION.md`](INFORME_REPARACION_REPRODUCCION.md) — Informe técnico sobre la resiliencia del motor de streaming.
+- [`desktop/README.md`](../desktop/README.md) — Guía de compilación, pruebas y empaquetado de Cypher PC.
+- [`desktop/docs/ARQUITECTURA.md`](../desktop/docs/ARQUITECTURA.md) — Arquitectura interna del cliente de escritorio.
+- [`desktop/docs/SINCRONIZACION.md`](../desktop/docs/SINCRONIZACION.md) — Cypher Connect (LAN), paquetes `.cypherpack` y sincronización YouTube Music.
 - [`docs/releases/`](releases/) — Notas de versión detalladas de cada lanzamiento publicado (Android y PC).
 - [`docs/liquid-glass/`](liquid-glass/) — Especificaciones técnicas de los shaders AGSL/SkSL.
 

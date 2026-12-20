@@ -2,6 +2,7 @@ package com.cypher.music.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +35,8 @@ data class ThemePreferences(
         customColor3 = 0xFF352244L
     )
 )
+
+val LocalThemePreferences = staticCompositionLocalOf { ThemePreferences() }
 
 // Curated vibrant accent palette for Settings
 val AccentPalette = listOf(

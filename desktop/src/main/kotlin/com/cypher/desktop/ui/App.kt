@@ -3,10 +3,17 @@
 package com.cypher.desktop.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -347,11 +354,17 @@ fun CypherApp(
                     wideRight -> 56.dp
                     else -> 16.dp
                 }
+                val dockAlpha by animateFloatAsState(
+                    targetValue = if (ui.playerExpanded) 0f else 1f,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    label = "DesktopDockAlpha"
+                )
                 FloatingPlayer(
                     playback, ui, accent, state,
                     queueEndPadding = queueEndPadding,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .graphicsLayer { alpha = dockAlpha }
                         // Like the PDF: the dock runs from the rail to the right panel
                         // instead of floating in the middle as a small pill.
                         // Geometry from the reference: 26 dp above the bottom edge and
@@ -360,7 +373,22 @@ fun CypherApp(
                 )
 
                 // The expanded screen sits above the shell: same player, more room.
-                if (ui.playerExpanded) {
+                AnimatedVisibility(
+                    visible = ui.playerExpanded,
+                    enter = fadeIn(tween(durationMillis = 260, easing = FastOutSlowInEasing)) +
+                        slideInVertically(
+                            animationSpec = spring(
+                                stiffness = Spring.StiffnessMediumLow,
+                                dampingRatio = Spring.DampingRatioNoBouncy
+                            ),
+                            initialOffsetY = { it / 8 }
+                        ),
+                    exit = fadeOut(tween(durationMillis = 220, easing = FastOutSlowInEasing)) +
+                        slideOutVertically(
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            targetOffsetY = { it / 8 }
+                        )
+                ) {
                     ExpandedPlayer(playback, ui, accent, state)
                 }
 
@@ -1016,35 +1044,51 @@ private fun AppTopBar(
                     Spacer(Modifier.width(4.dp))
                     Icon(Lucide.ChevronDown, "Opciones del perfil", tint = CypherColors.TextTertiary, modifier = Modifier.size(16.dp))
                 }
-                androidx.compose.material3.DropdownMenu(expanded = profileMenu, onDismissRequest = { profileMenu = false }) {
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("Cambiar nombre", fontSize = 13.sp) },
-                        onClick = { profileMenu = false; state.openProfileSetup() }
-                    )
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(if (ui.data.profile.avatarPath.isNullOrBlank()) "Añadir foto" else "Cambiar foto", fontSize = 13.sp) },
-                        onClick = {
-                            profileMenu = false
-                            state.openFilePicker(
-                                FilePickerConfig(
-                                    title = "Elige tu foto de perfil",
-                                    subtitle = "Imagen PNG, JPG o WEBP para tu avatar.",
-                                    extensions = setOf("png", "jpg", "jpeg", "webp"),
-                                    onPick = { files -> files.firstOrNull()?.let { state.setProfileAvatar(it) } }
+                androidx.compose.material3.DropdownMenu(
+                    expanded = profileMenu,
+                    onDismissRequest = { profileMenu = false },
+                    shape = RoundedCornerShape(14.dp),
+                    containerColor = Color.Transparent,
+                    border = null,
+                    shadowElevation = 14.dp
+                ) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .cypherGlass(accent = accent, cornerRadiusDp = 14f, opacity = 0.78f, density = 0.70f, strength = 0.85f)
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                    ) {
+                        Column {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Cambiar nombre", fontSize = 13.sp) },
+                                onClick = { profileMenu = false; state.openProfileSetup() }
+                            )
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(if (ui.data.profile.avatarPath.isNullOrBlank()) "Añadir foto" else "Cambiar foto", fontSize = 13.sp) },
+                                onClick = {
+                                    profileMenu = false
+                                    state.openFilePicker(
+                                        FilePickerConfig(
+                                            title = "Elige tu foto de perfil",
+                                            subtitle = "Imagen PNG, JPG o WEBP para tu avatar.",
+                                            extensions = setOf("png", "jpg", "jpeg", "webp"),
+                                            onPick = { files -> files.firstOrNull()?.let { state.setProfileAvatar(it) } }
+                                        )
+                                    )
+                                }
+                            )
+                            if (!ui.data.profile.avatarPath.isNullOrBlank()) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Quitar foto", fontSize = 13.sp) },
+                                    onClick = { profileMenu = false; state.setProfileAvatar(null) }
                                 )
+                            }
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Ajustes", fontSize = 13.sp) },
+                                onClick = { profileMenu = false; state.select(Screen.SETTINGS) }
                             )
                         }
-                    )
-                    if (!ui.data.profile.avatarPath.isNullOrBlank()) {
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text("Quitar foto", fontSize = 13.sp) },
-                            onClick = { profileMenu = false; state.setProfileAvatar(null) }
-                        )
                     }
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("Ajustes", fontSize = 13.sp) },
-                        onClick = { profileMenu = false; state.select(Screen.SETTINGS) }
-                    )
                 }
             }
             if (showWindowControls) {
@@ -1356,8 +1400,9 @@ private fun RightInfoPanel(ui: UiState, playback: PlaybackState, accent: Color, 
         modifier
             .fillMaxHeight()
             .padding(end = 12.dp)
-            .background(CypherColors.Surface, RoundedCornerShape(20.dp))
-            .border(1.dp, CypherColors.Border, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .cypherGlass(accent = accent, cornerRadiusDp = 20f, opacity = 0.72f, density = 0.58f, strength = 0.90f)
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1840,8 +1885,9 @@ private fun FloatingPlayer(
                     .padding(start = 16.dp, end = queueEndPadding, bottom = 104.dp)
                     .widthIn(max = 320.dp)
                     .fillMaxWidth()
-                    .background(CypherColors.Surface, RoundedCornerShape(16.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .cypherGlass(accent = accent, cornerRadiusDp = 16f, opacity = 0.74f, density = 0.60f, strength = 0.95f)
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
                     .padding(vertical = 10.dp)
             ) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -1,6 +1,7 @@
 package com.cypher.music.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import com.cypher.music.data.LocalThemePreferences
 import com.cypher.music.model.Track
 import com.cypher.music.playback.RepeatMode
 import com.cypher.music.ui.theme.AppleMusicRed
@@ -83,53 +86,53 @@ fun CypherQueueSheet(
     onClearQueue: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val themePrefs = LocalThemePreferences.current
+    val glassConfig = themePrefs.liquidGlassConfig
+    val blurRadiusDp = if (glassConfig.isEnabled) (24f * glassConfig.distortionScale.coerceIn(0.6f, 1.8f)).dp else 0.dp
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var query by remember { mutableStateOf("") }
-    val density = LocalDensity.current
-    val rowHeightPx = with(density) { 58.dp.toPx() }
-    var showClearConfirm by remember { mutableStateOf(false) }
-    var draggingIndex by remember { mutableIntStateOf(-1) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    val latestQueue by rememberUpdatedState(queue)
-    val latestQueueIndex by rememberUpdatedState(queueIndex)
-    val latestOnMove by rememberUpdatedState(onMoveIndex)
-
-    val visible = remember(queue, queueIndex, query) {
-        queue.withIndex().filter { (index, track) ->
-            index != queueIndex && (query.isBlank() || track.matches(query))
-        }
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xF21C1C1E),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 10.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(alpha = 0.25f))
-            )
-        },
+        containerColor = cypherSheetContainerColor(themePrefs),
+        dragHandle = null,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
-        CypherQueueContent(
-            queue = queue,
-            queueIndex = queueIndex,
-            currentTrack = currentTrack,
-            isShuffle = isShuffle,
-            repeatMode = repeatMode,
-            onToggleShuffle = onToggleShuffle,
-            onToggleRepeat = onToggleRepeat,
-            onSelectIndex = onSelectIndex,
-            onRemoveIndex = onRemoveIndex,
-            onMoveIndex = onMoveIndex,
-            onClearQueue = onClearQueue,
-            onDismiss = onDismiss
-        )
+        ApplySheetWindowBlur(enabled = glassConfig.isEnabled, blurRadiusDp = blurRadiusDp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .cypherGlassSheetSurface(themePrefs)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.25f))
+                )
+            }
+            CypherQueueContent(
+                queue = queue,
+                queueIndex = queueIndex,
+                currentTrack = currentTrack,
+                isShuffle = isShuffle,
+                repeatMode = repeatMode,
+                onToggleShuffle = onToggleShuffle,
+                onToggleRepeat = onToggleRepeat,
+                onSelectIndex = onSelectIndex,
+                onRemoveIndex = onRemoveIndex,
+                onMoveIndex = onMoveIndex,
+                onClearQueue = onClearQueue,
+                onDismiss = onDismiss
+            )
+        }
     }
 }
 
@@ -218,7 +221,7 @@ fun CypherQueueContent(
                 }
             }
 
-            // Current Playing Track Card
+            // Current Playing Track Card (visually larger at the top)
             if (currentTrack != null) {
                 Text(
                     text = "EN REPRODUCCIÓN",
@@ -232,9 +235,10 @@ fun CypherQueueContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .padding(10.dp),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.11f))
+                        .border(1.dp, AppleMusicRed.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AsyncImage(
@@ -242,26 +246,26 @@ fun CypherQueueContent(
                         contentDescription = currentTrack.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(IosDarkCard)
                     )
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = currentTrack.title,
                             color = AppleMusicRed,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = currentTrack.artist,
                             color = IosDarkTextSecondary,
-                            fontSize = 13.sp,
+                            fontSize = 13.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

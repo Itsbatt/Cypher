@@ -5,9 +5,14 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.Crossfade
@@ -114,7 +119,7 @@ import com.cypher.music.ui.theme.IosDarkTextSecondary
 import com.cypher.music.ui.utils.AppHaptics
 import com.cypher.music.ui.theme.PaletteExtractor
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun CypherNowPlayingModal(
     playerState: PlayerState,
@@ -149,8 +154,12 @@ fun CypherNowPlayingModal(
     accentColor: Color = Color(0xFFFA243C),
     playbackProgress: Float = playerState.progress,
     currentPositionMs: Long = playerState.currentPositionMs,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    onDismissProgress: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val softEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
     val track = playerState.currentTrack ?: return
     val context = LocalContext.current
 
@@ -196,15 +205,30 @@ fun CypherNowPlayingModal(
     var modalHeightPx by remember { mutableFloatStateOf(0f) }
     var dismissDragActive by remember { mutableStateOf(false) }
     var dismissDragAllow by remember { mutableStateOf(false) }
+    var isDismissing by remember { mutableStateOf(false) }
     var dismissDragOffsetPx by remember { mutableFloatStateOf(0f) }
     var dismissLastDeltaPx by remember { mutableFloatStateOf(0f) }
     val dismissThresholdPx = with(LocalDensity.current) { 100.dp.toPx() }
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val animatedDismissOffset by animateFloatAsState(
-        targetValue = if (dismissDragActive) dismissDragOffsetPx else 0f,
-        animationSpec = if (dismissDragActive) tween(0) else spring(dampingRatio = 0.72f, stiffness = 480f),
+        targetValue = if (dismissDragActive || isDismissing) dismissDragOffsetPx else 0f,
+        animationSpec = if (dismissDragActive || isDismissing) tween(0) else spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
         label = "ModalDismissOffset"
     )
+    val dragProgress = if (modalHeightPx > 0f) {
+        (animatedDismissOffset / (modalHeightPx * 0.45f)).coerceIn(0f, 1f)
+    } else {
+        (animatedDismissOffset / 540f).coerceIn(0f, 1f)
+    }
+    LaunchedEffect(dragProgress) {
+        onDismissProgress(dragProgress)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onDismissProgress(0f) }
+    }
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -214,12 +238,12 @@ fun CypherNowPlayingModal(
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { modalHeightPx = it.height.toFloat() }
-                .offset { IntOffset(0, animatedDismissOffset.roundToInt()) }
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = { startOffset ->
                             dismissDragAllow = modalHeightPx <= 0f || startOffset.y <= modalHeightPx * 0.52f
                             dismissDragActive = dismissDragAllow
+                            isDismissing = false
                             dismissDragOffsetPx = 0f
                             dismissLastDeltaPx = 0f
                         },
@@ -234,11 +258,13 @@ fun CypherNowPlayingModal(
                                 (dismissDragOffsetPx >= dismissThresholdPx || (dismissDragOffsetPx > 32f && dismissLastDeltaPx > 14f))
                             dismissDragAllow = false
                             dismissDragActive = false
-                            dismissDragOffsetPx = 0f
                             dismissLastDeltaPx = 0f
                             if (shouldDismiss) {
+                                isDismissing = true
                                 AppHaptics.actionClick(themePrefs.hapticsEnabled)
                                 latestOnDismiss()
+                            } else {
+                                dismissDragOffsetPx = 0f
                             }
                         },
                         onVerticalDrag = { change, dragAmount ->
@@ -253,14 +279,20 @@ fun CypherNowPlayingModal(
                     )
                 }
         ) {
-            // Ambient AGSL Liquid Glass Background
+            // Ambient AGSL Liquid Glass Background (fades out as user drags down)
             val effectiveOpacity = if (themePrefs.ambientGlowEnabled) liquidGlassConfig.overallOpacity else 0f
-            LiquidGlassBackground(
-                config = liquidGlassConfig.copy(overallOpacity = effectiveOpacity),
-                dynamicColors = ambientColors,
-                // A paused song freezes the shader: no 60 Hz repaint while nothing plays.
-                animate = playerState.isPlaying
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = (1f - dragProgress).coerceIn(0f, 1f) }
+            ) {
+                LiquidGlassBackground(
+                    config = liquidGlassConfig.copy(overallOpacity = effectiveOpacity),
+                    dynamicColors = ambientColors,
+                    // A paused song freezes the shader: no 60 Hz repaint while nothing plays.
+                    animate = playerState.isPlaying
+                )
+            }
 
             val downloadProgressMap by MediaCacheManager.downloadProgressMap.collectAsState()
             val downloadedTrackIds by MediaCacheManager.downloadedTrackIds.collectAsState()
@@ -597,9 +629,7 @@ fun CypherNowPlayingModal(
                                     modifier = Modifier
                                         .weight(0.60f)
                                         .fillMaxHeight()
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(Color.Black.copy(alpha = 0.25f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(20.dp))
+                                        .cypherGlassSheetSurface(themePrefs, shape = RoundedCornerShape(20.dp))
                                         .padding(top = 8.dp)
                                 ) {
                                     CypherQueueContent(
@@ -806,7 +836,34 @@ fun CypherNowPlayingModal(
                                         animate = playerState.isPlaying
                                     )
                                 } else {
-                                    heroArtwork(Modifier.fillMaxWidth(0.92f).aspectRatio(1f))
+                                    val artSharedMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+                                        with(sharedTransitionScope) {
+                                            Modifier.sharedElement(
+                                                sharedContentState = rememberSharedContentState(key = "player_artwork"),
+                                                animatedVisibilityScope = animatedVisibilityScope,
+                                                boundsTransform = { _, _ ->
+                                                    tween(
+                                                        durationMillis = 240,
+                                                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    } else Modifier
+                                    heroArtwork(
+                                        Modifier
+                                            .fillMaxWidth(0.92f)
+                                            .aspectRatio(1f)
+                                            .graphicsLayer {
+                                                val s = 1f - dragProgress * 0.55f
+                                                scaleX = s
+                                                scaleY = s
+                                                translationY = animatedDismissOffset * 0.72f
+                                                translationX = -dragProgress * 84f
+                                                alpha = (1f - dragProgress * 0.85f).coerceIn(0f, 1f)
+                                            }
+                                            .then(artSharedMod)
+                                    )
                                 }
                             }
                         }
@@ -814,22 +871,58 @@ fun CypherNowPlayingModal(
                         Spacer(modifier = Modifier.height(14.dp))
 
                         // Track Title, Artist, Quality Badge & Heart/Options
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    translationY = animatedDismissOffset * 0.58f
+                                    alpha = (1f - dragProgress * 0.75f).coerceIn(0f, 1f)
+                                }
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
+                                    val titleSharedMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+                                        with(sharedTransitionScope) {
+                                            Modifier.sharedBounds(
+                                                sharedContentState = rememberSharedContentState(key = "player_title"),
+                                                animatedVisibilityScope = animatedVisibilityScope,
+                                                boundsTransform = { _, _ ->
+                                                    tween(
+                                                        durationMillis = 240,
+                                                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    } else Modifier
                                     Text(
                                         text = track.title,
                                         color = IosDarkTextPrimary,
                                         fontSize = 22.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = titleSharedMod
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
+                                    val artistSharedMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+                                        with(sharedTransitionScope) {
+                                            Modifier.sharedBounds(
+                                                sharedContentState = rememberSharedContentState(key = "player_artist"),
+                                                animatedVisibilityScope = animatedVisibilityScope,
+                                                boundsTransform = { _, _ ->
+                                                    tween(
+                                                        durationMillis = 240,
+                                                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    } else Modifier
                                     Text(
                                         text = track.artist,
                                         color = IosDarkTextSecondary,
@@ -837,7 +930,7 @@ fun CypherNowPlayingModal(
                                         fontWeight = FontWeight.Normal,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.clickable {
+                                        modifier = artistSharedMod.clickable {
                                             onDismiss()
                                             onViewArtist(track.artist)
                                         }
@@ -901,6 +994,23 @@ fun CypherNowPlayingModal(
                             }
                         }
 
+                        val controlsRevealMod = if (animatedVisibilityScope != null) {
+                            with(animatedVisibilityScope) {
+                                Modifier.animateEnterExit(
+                                    enter = fadeIn(tween(durationMillis = 440, delayMillis = 180, easing = softEase)) +
+                                        slideInVertically(tween(durationMillis = 540, delayMillis = 140, easing = softEase)) { it / 8 },
+                                    exit = fadeOut(tween(durationMillis = 220, easing = softEase))
+                                )
+                            }
+                        } else Modifier
+                        Column(
+                            modifier = controlsRevealMod
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    alpha = (1f - dragProgress * 2.2f).coerceIn(0f, 1f)
+                                    translationY = dragProgress * 48f
+                                }
+                        ) {
                         Spacer(modifier = Modifier.height(14.dp))
 
                         CypherScrubber(
@@ -944,6 +1054,7 @@ fun CypherNowPlayingModal(
                         }
 
                         bottomPill(false)
+                        }
                     }
                 }
             }

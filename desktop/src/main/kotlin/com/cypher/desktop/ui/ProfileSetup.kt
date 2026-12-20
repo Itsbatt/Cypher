@@ -58,7 +58,21 @@ fun ProfileSetupDialog(
 ) {
     var name by remember(initialName) { mutableStateOf(if (initialName == "Cypher") "" else initialName) }
     var selectedAvatarFile by remember(initialAvatarPath) { mutableStateOf<File?>(null) }
+    var pendingCropFile by remember { mutableStateOf<File?>(null) }
     var clearAvatar by remember(initialAvatarPath) { mutableStateOf(false) }
+
+    pendingCropFile?.let { cropSource ->
+        DesktopAvatarCropDialog(
+            sourceFile = cropSource,
+            accent = accent,
+            onConfirm = { croppedFile ->
+                selectedAvatarFile = croppedFile
+                clearAvatar = false
+                pendingCropFile = null
+            },
+            onDismiss = { pendingCropFile = null }
+        )
+    }
     val trimmed = name.trim()
     val preview = trimmed.ifBlank { "Tú" }
     val previewAvatarPath = when {
@@ -97,8 +111,7 @@ fun ProfileSetupDialog(
                             .clip(CircleShape)
                             .clickable {
                                 onPickAvatar { file ->
-                                    selectedAvatarFile = file
-                                    clearAvatar = false
+                                    pendingCropFile = file
                                 }
                             }
                     ) {
@@ -120,8 +133,7 @@ fun ProfileSetupDialog(
                             .clip(RoundedCornerShape(6.dp))
                             .clickable {
                                 onPickAvatar { file ->
-                                    selectedAvatarFile = file
-                                    clearAvatar = false
+                                    pendingCropFile = file
                                 }
                             }
                             .padding(horizontal = 6.dp, vertical = 2.dp)

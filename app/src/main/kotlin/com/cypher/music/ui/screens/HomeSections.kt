@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -112,21 +113,37 @@ fun HomeRecommendationsSection(
                         .height(230.dp)
                         .shadow(elevation = 6.dp, shape = cardShape)
                         .clip(cardShape)
-                        .background(Brush.verticalGradient(colors))
+                        .background(IosDarkCard)
                         .border(1.dp, Color.White.copy(alpha = 0.12f), cardShape)
                         .clickable {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onPlayTrack(track, topTracks)
                         }
                 ) {
+                    if (!track.displayArtworkUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = track.displayArtworkUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .blur(20.dp)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.verticalGradient(colors))
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.Transparent,
-                                        Color.Black.copy(alpha = 0.25f),
+                                        Color.Black.copy(alpha = 0.20f),
+                                        Color.Black.copy(alpha = 0.44f),
                                         Color.Black.copy(alpha = 0.88f)
                                     )
                                 )

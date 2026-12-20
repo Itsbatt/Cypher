@@ -16,8 +16,18 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,8 +51,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -50,6 +63,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cypher.music.R
 import com.cypher.music.network.YouTubeDns
 import com.cypher.music.ui.components.AddToPlaylistSheet
+import com.cypher.music.ui.components.BackdropBlurController
+import com.cypher.music.ui.components.LocalBackdropBlurController
 import com.cypher.music.ui.components.LiquidGlassSettingsSheet
 import com.cypher.music.ui.components.CypherEqualizerSheet
 import com.cypher.music.ui.components.CypherSleepTimerSheet
@@ -63,6 +78,7 @@ import com.cypher.music.ui.components.CypherDeviceSheet
 import com.cypher.music.ui.components.CypherMiniPlayer
 import com.cypher.music.ui.components.CypherNavBar
 import com.cypher.music.ui.components.CypherNowPlayingModal
+import com.cypher.music.data.LocalThemePreferences
 import com.cypher.music.ui.components.CypherTab
 import com.cypher.music.ui.components.CreatePlaylistDialog
 import com.cypher.music.ui.components.YouTubeLoginDialog
@@ -262,10 +278,36 @@ fun MainScreen(
         }
     }
 
+    val backdropBlurController = remember { BackdropBlurController() }
+    val targetBackdropBlur = if (backdropBlurController.activeCount > 0 && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+        backdropBlurController.blurRadiusDp
+    } else {
+        0.dp
+    }
+    val animatedBackdropBlur by androidx.compose.animation.core.animateDpAsState(
+        targetValue = targetBackdropBlur,
+        animationSpec = tween(durationMillis = 220),
+        label = "MainBackdropBlur"
+    )
+
+    CompositionLocalProvider(
+        LocalThemePreferences provides themePrefs,
+        LocalBackdropBlurController provides backdropBlurController
+    ) {
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(themeColors.background)
+            .let { base ->
+                if (animatedBackdropBlur > 0.5.dp) {
+                    base.blur(
+                        radius = animatedBackdropBlur,
+                        edgeTreatment = BlurredEdgeTreatment.Rectangle
+                    )
+                } else {
+                    base
+                }
+            }
     ) {
         // YouTube Audio Engine: Positioned within screen coordinates with minimal alpha
         AndroidView(
@@ -475,107 +517,124 @@ fun MainScreen(
             }
         }
 
-        // Bottom Controls: Floating MiniPlayer + Solid Capsule Dock
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .widthIn(max = contentMaxWidth)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Floating Mini Player (shown when a track is active)
-            if (playerState.currentTrack != null) {
-                CypherMiniPlayer(
-                    playerState = playerState,
-                    onTogglePlayPause = { viewModel.togglePlayPause() },
-                    onSkipNext = { viewModel.playNext() },
-                    onPrevious = { viewModel.playPrevious() },
-                    onExpand = { viewModel.setNowPlayingExpanded(true) },
-                    isRemoteActive = isRemoteActive,
-                    themePrefs = themePrefs,
-                    accentColor = themeColors.accent,
-                    currentPositionProvider = { viewModel.playbackProgress.value }
-                )
+        var modalDragProgress by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        val miniPlayerVisible = !isNowPlayingExpanded && playerState.currentTrack != null
+        @OptIn(ExperimentalSharedTransitionApi::class)
+        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+            val sharedTransitionScope = this
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Bottom Controls: Floating MiniPlayer + Solid Capsule Dock
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .widthIn(max = contentMaxWidth)
+                        .navigationBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Floating Mini Player (shown when collapsed)
+                    AnimatedVisibility(
+                        visible = miniPlayerVisible,
+                        enter = fadeIn(tween(durationMillis = 240, easing = FastOutSlowInEasing)),
+                        exit = fadeOut(tween(durationMillis = 200, easing = FastOutSlowInEasing))
+                    ) {
+                        CypherMiniPlayer(
+                            playerState = playerState,
+                            onTogglePlayPause = { viewModel.togglePlayPause() },
+                            onSkipNext = { viewModel.playNext() },
+                            onPrevious = { viewModel.playPrevious() },
+                            onExpand = { viewModel.setNowPlayingExpanded(true) },
+                            isRemoteActive = isRemoteActive,
+                            themePrefs = themePrefs,
+                            accentColor = themeColors.accent,
+                            currentPositionProvider = { viewModel.playbackProgress.value },
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = this
+                        )
+                    }
+
+                    // Solid Floating Capsule Navigation Dock (Inicio, Biblioteca, Buscar)
+                    CypherNavBar(
+                        currentTab = currentTab,
+                        onTabSelected = { tab ->
+                            if (currentTab == tab && tab == CypherTab.LIBRARY) {
+                                viewModel.setLibrarySection(null)
+                                viewModel.selectPlaylist(null)
+                            }
+                            viewModel.selectTab(tab)
+                        },
+                        themePrefs = themePrefs,
+                        accentColor = themeColors.accent
+                    )
+                }
+
+                // Fullscreen Now Playing Sheet (synchronized shared-element transition from/to MiniPlayer)
+                AnimatedVisibility(
+                    visible = isNowPlayingExpanded && playerState.currentTrack != null,
+                    enter = fadeIn(tween(durationMillis = 280, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(durationMillis = 240, easing = FastOutSlowInEasing))
+                ) {
+                    // Collected inside the sheet so the 250 ms progress ticks recompose the
+                    // modal only, not the whole app.
+                    val playbackProgress by viewModel.playbackProgress.collectAsState()
+                    val playbackPositionMs by viewModel.playbackPositionMs.collectAsState()
+                    CypherNowPlayingModal(
+                        playerState = playerState,
+                        isFavorite = viewModel.isFavorite(playerState.currentTrack?.id ?: ""),
+                        volumeFraction = volumeFraction,
+                        playbackProgress = playbackProgress,
+                        currentPositionMs = playbackPositionMs,
+                        onDismiss = { viewModel.setNowPlayingExpanded(false) },
+                        onTogglePlayPause = { viewModel.togglePlayPause() },
+                        onPrevious = { viewModel.playPrevious() },
+                        onNext = { viewModel.playNext() },
+                        onSeek = { viewModel.seekToProgress(it) },
+                        onToggleShuffle = { viewModel.toggleShuffle() },
+                        onToggleRepeat = { viewModel.toggleRepeat() },
+                        onToggleFavorite = { viewModel.toggleFavorite(it) },
+                        onSetVolume = { viewModel.setVolume(it) },
+                        isRemoteActive = isRemoteActive,
+                        onOpenDevicePicker = { showDeviceSheet = true },
+                        onSelectQueueIndex = { viewModel.jumpToQueueIndex(it) },
+                        onRemoveQueueIndex = { viewModel.removeFromQueue(it) },
+                        onClearQueue = { viewModel.clearQueue() },
+                        onMoveQueueIndex = { from, to -> viewModel.moveQueueItem(from, to) },
+                        onViewArtist = { artist ->
+                            viewModel.setNowPlayingExpanded(false)
+                            navigateToArtist(artist)
+                        },
+                        onViewAlbum = { album ->
+                            viewModel.setNowPlayingExpanded(false)
+                            navigateToAlbum(album)
+                        },
+                        onAddToPlaylist = { viewModel.openAddToPlaylistSheet(it) },
+                        onPlayNext = { viewModel.enqueueNext(it) },
+                        onAddToQueue = { viewModel.addToQueue(it) },
+                        onOpenSleepTimer = { viewModel.setSleepTimerSheetOpen(true) },
+                        onOpenEqualizer = { viewModel.setEqualizerSheetOpen(true) },
+                        onDownload = { track ->
+                            Toast.makeText(context, "Descargando \"${track.title}\" para escuchar sin conexión...", Toast.LENGTH_SHORT).show()
+                            viewModel.downloadTrack(track) { success ->
+                                if (success) {
+                                    Toast.makeText(context, "Descargado: \"${track.title}\"", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Error al descargar \"${track.title}\"", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        onDeleteDownload = { track ->
+                            viewModel.deleteDownloadedTrack(track.id) {
+                                Toast.makeText(context, "Descarga eliminada: \"${track.title}\"", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        themePrefs = themePrefs,
+                        accentColor = themeColors.accent,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = this,
+                        onDismissProgress = { modalDragProgress = it }
+                    )
+                }
             }
-
-            // Solid Floating Capsule Navigation Dock (Inicio, Biblioteca, Buscar)
-            CypherNavBar(
-                currentTab = currentTab,
-                onTabSelected = { tab ->
-                    if (currentTab == tab && tab == CypherTab.LIBRARY) {
-                        viewModel.setLibrarySection(null)
-                        viewModel.selectPlaylist(null)
-                    }
-                    viewModel.selectTab(tab)
-                },
-                themePrefs = themePrefs,
-                accentColor = themeColors.accent
-            )
-        }
-
-        // Fullscreen Now Playing Sheet
-        AnimatedVisibility(
-            visible = isNowPlayingExpanded && playerState.currentTrack != null,
-            enter = slideInVertically(initialOffsetY = { it }),
-            exit = slideOutVertically(targetOffsetY = { it })
-        ) {
-            // Collected inside the sheet so the 250 ms progress ticks recompose the
-            // modal only, not the whole app.
-            val playbackProgress by viewModel.playbackProgress.collectAsState()
-            val playbackPositionMs by viewModel.playbackPositionMs.collectAsState()
-            CypherNowPlayingModal(
-                playerState = playerState,
-                isFavorite = viewModel.isFavorite(playerState.currentTrack?.id ?: ""),
-                volumeFraction = volumeFraction,
-                playbackProgress = playbackProgress,
-                currentPositionMs = playbackPositionMs,
-                onDismiss = { viewModel.setNowPlayingExpanded(false) },
-                onTogglePlayPause = { viewModel.togglePlayPause() },
-                onPrevious = { viewModel.playPrevious() },
-                onNext = { viewModel.playNext() },
-                onSeek = { viewModel.seekToProgress(it) },
-                onToggleShuffle = { viewModel.toggleShuffle() },
-                onToggleRepeat = { viewModel.toggleRepeat() },
-                onToggleFavorite = { viewModel.toggleFavorite(it) },
-                onSetVolume = { viewModel.setVolume(it) },
-                isRemoteActive = isRemoteActive,
-                onOpenDevicePicker = { showDeviceSheet = true },
-                onSelectQueueIndex = { viewModel.jumpToQueueIndex(it) },
-                onRemoveQueueIndex = { viewModel.removeFromQueue(it) },
-                            onClearQueue = { viewModel.clearQueue() },
-                onMoveQueueIndex = { from, to -> viewModel.moveQueueItem(from, to) },
-                onViewArtist = { artist ->
-                    viewModel.setNowPlayingExpanded(false)
-                    navigateToArtist(artist)
-                },
-                onViewAlbum = { album ->
-                    viewModel.setNowPlayingExpanded(false)
-                    navigateToAlbum(album)
-                },
-                onAddToPlaylist = { viewModel.openAddToPlaylistSheet(it) },
-                onPlayNext = { viewModel.enqueueNext(it) },
-                onAddToQueue = { viewModel.addToQueue(it) },
-                onOpenSleepTimer = { viewModel.setSleepTimerSheetOpen(true) },
-                onOpenEqualizer = { viewModel.setEqualizerSheetOpen(true) },
-                onDownload = { track ->
-                    Toast.makeText(context, "Descargando \"${track.title}\" para escuchar sin conexión...", Toast.LENGTH_SHORT).show()
-                    viewModel.downloadTrack(track) { success ->
-                        if (success) {
-                            Toast.makeText(context, "Descargado: \"${track.title}\"", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "Error al descargar \"${track.title}\"", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                },
-                onDeleteDownload = { track ->
-                    viewModel.deleteDownloadedTrack(track.id) {
-                        Toast.makeText(context, "Descarga eliminada: \"${track.title}\"", Toast.LENGTH_SHORT).show()
-                    }
-                },
-                themePrefs = themePrefs,
-                accentColor = themeColors.accent
-            )
         }
 
         // Settings Screen
@@ -868,5 +927,6 @@ fun MainScreen(
                 onDismiss = { showRemoteSheet = false }
             )
         }
+    }
     }
 }

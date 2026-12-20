@@ -5,6 +5,7 @@ package com.cypher.desktop.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +58,7 @@ import com.cypher.desktop.app.AppState
 import com.cypher.desktop.app.UiState
 import com.cypher.desktop.core.LyricsProvider
 import com.cypher.desktop.player.PlaybackState
+import com.cypher.desktop.ui.glass.cypherGlass
 import kotlin.math.roundToInt
 
 /**
@@ -298,33 +300,55 @@ fun ExpandedPlayer(playback: PlaybackState, ui: UiState, accent: Color, state: A
                             androidx.compose.material3.DropdownMenu(
                                 expanded = sleepTimerMenuOpen,
                                 onDismissRequest = { sleepTimerMenuOpen = false },
-                                modifier = Modifier.background(Color(0xFF1A1424))
+                                shape = RoundedCornerShape(14.dp),
+                                containerColor = Color.Transparent,
+                                border = null,
+                                shadowElevation = 14.dp
                             ) {
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text("15 minutos", color = Color.White, fontSize = 12.sp) },
-                                    onClick = { state.setSleepTimer(15); sleepTimerMenuOpen = false }
-                                )
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text("30 minutos", color = Color.White, fontSize = 12.sp) },
-                                    onClick = { state.setSleepTimer(30); sleepTimerMenuOpen = false }
-                                )
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text("45 minutos", color = Color.White, fontSize = 12.sp) },
-                                    onClick = { state.setSleepTimer(45); sleepTimerMenuOpen = false }
-                                )
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text("60 minutos", color = Color.White, fontSize = 12.sp) },
-                                    onClick = { state.setSleepTimer(60); sleepTimerMenuOpen = false }
-                                )
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text("Al terminar la canción", color = Color.White, fontSize = 12.sp) },
-                                    onClick = { state.setSleepTimer(0); sleepTimerMenuOpen = false }
-                                )
-                                if (ui.sleepTimerRemainingSeconds != null || ui.sleepTimerMinutes != null) {
-                                    androidx.compose.material3.DropdownMenuItem(
-                                        text = { Text("Desactivar temporizador", color = CypherColors.Danger, fontSize = 12.sp) },
-                                        onClick = { state.setSleepTimer(null); sleepTimerMenuOpen = false }
-                                    )
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .cypherGlass(
+                                            accent = accent,
+                                            cornerRadiusDp = 14f,
+                                            opacity = 0.78f,
+                                            density = 0.70f,
+                                            strength = 0.85f
+                                        )
+                                        .border(
+                                            1.dp,
+                                            Color.White.copy(alpha = 0.16f),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                ) {
+                                    Column {
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("15 minutos", color = Color.White, fontSize = 12.sp) },
+                                            onClick = { state.setSleepTimer(15); sleepTimerMenuOpen = false }
+                                        )
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("30 minutos", color = Color.White, fontSize = 12.sp) },
+                                            onClick = { state.setSleepTimer(30); sleepTimerMenuOpen = false }
+                                        )
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("45 minutos", color = Color.White, fontSize = 12.sp) },
+                                            onClick = { state.setSleepTimer(45); sleepTimerMenuOpen = false }
+                                        )
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("60 minutos", color = Color.White, fontSize = 12.sp) },
+                                            onClick = { state.setSleepTimer(60); sleepTimerMenuOpen = false }
+                                        )
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("Al terminar la canción", color = Color.White, fontSize = 12.sp) },
+                                            onClick = { state.setSleepTimer(0); sleepTimerMenuOpen = false }
+                                        )
+                                        if (ui.sleepTimerRemainingSeconds != null || ui.sleepTimerMinutes != null) {
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = { Text("Desactivar temporizador", color = CypherColors.Danger, fontSize = 12.sp) },
+                                                onClick = { state.setSleepTimer(null); sleepTimerMenuOpen = false }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

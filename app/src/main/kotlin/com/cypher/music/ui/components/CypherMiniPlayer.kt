@@ -1,6 +1,12 @@
 package com.cypher.music.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -60,6 +66,7 @@ import com.cypher.music.ui.theme.IosDarkPlayerGlass
 import com.cypher.music.ui.theme.IosDarkTextSecondary
 import com.cypher.music.ui.utils.AppHaptics
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun CypherMiniPlayer(
     playerState: PlayerState,
@@ -71,6 +78,8 @@ fun CypherMiniPlayer(
     themePrefs: ThemePreferences = ThemePreferences(),
     accentColor: Color = Color(0xFFFA243C),
     currentPositionProvider: (() -> Float)? = null,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     modifier: Modifier = Modifier
 ) {
     val track = playerState.currentTrack ?: return
@@ -85,7 +94,7 @@ fun CypherMiniPlayer(
         animationSpec = if (isDraggingContent) {
             androidx.compose.animation.core.tween(0)
         } else {
-            androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 520f)
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
         },
         label = "MiniFollow"
     )
@@ -175,10 +184,27 @@ fun CypherMiniPlayer(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // Proportional Album Artwork with rounded corners
+                        val artworkBaseMod = Modifier
+                            .size(44.dp)
+                            .let { base ->
+                                if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+                                    with(sharedTransitionScope) {
+                                        base.sharedElement(
+                                            sharedContentState = rememberSharedContentState(key = "player_artwork"),
+                                            animatedVisibilityScope = animatedVisibilityScope,
+                                            boundsTransform = { _, _ ->
+                                                tween(
+                                                    durationMillis = 240,
+                                                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                                )
+                                            }
+                                        )
+                                    }
+                                } else base
+                            }
+                            .clip(RoundedCornerShape(8.dp))
                         Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(8.dp)),
+                            modifier = artworkBaseMod,
                             contentAlignment = Alignment.Center
                         ) {
                             ArtworkPlaceholder(modifier = Modifier.fillMaxSize())
@@ -197,13 +223,28 @@ fun CypherMiniPlayer(
 
                         // High-legibility Title & Artist
                         Column(modifier = Modifier.weight(1f)) {
+                            val titleMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+                                with(sharedTransitionScope) {
+                                    Modifier.sharedBounds(
+                                        sharedContentState = rememberSharedContentState(key = "player_title"),
+                                        animatedVisibilityScope = animatedVisibilityScope,
+                                        boundsTransform = { _, _ ->
+                                            tween(
+                                                durationMillis = 240,
+                                                easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                            )
+                                        }
+                                    )
+                                }
+                            } else Modifier
                             Text(
                                 text = shownTrack.title,
                                 color = Color.White,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = titleMod
                             )
                             Spacer(modifier = Modifier.height(1.dp))
                             if (isRemoteActive) {
@@ -225,13 +266,28 @@ fun CypherMiniPlayer(
                                     )
                                 }
                             } else {
+                                val artistMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+                                    with(sharedTransitionScope) {
+                                        Modifier.sharedBounds(
+                                            sharedContentState = rememberSharedContentState(key = "player_artist"),
+                                            animatedVisibilityScope = animatedVisibilityScope,
+                                            boundsTransform = { _, _ ->
+                                                tween(
+                                                    durationMillis = 240,
+                                                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                                )
+                                            }
+                                        )
+                                    }
+                                } else Modifier
                                 Text(
                                     text = shownTrack.artist,
                                     color = IosDarkTextSecondary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Normal,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = artistMod
                                 )
                             }
                         }

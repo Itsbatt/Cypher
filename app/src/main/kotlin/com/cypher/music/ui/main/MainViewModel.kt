@@ -1798,8 +1798,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // 6. Smart Recommendations based on the user's real artists and genres.
-            if (targetArtists.isNotEmpty()) {
+            // 6. Smart Recommendations based on the user's real artists, related artists, and genres.
+            if (targetArtists.isNotEmpty() || favoriteGenres.isNotEmpty()) {
                 val smartTracks = try {
                     youTubeRepository.getSmartRecommendations(targetArtists, favoriteGenres)
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1807,13 +1807,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (e: Exception) {
                     emptyList()
                 }
-                val smartPicks = smartTracks.filter { it.id !in usedTrackIds }.take(8)
+                val smartPicks = smartTracks.filter { it.id !in usedTrackIds }.take(14)
                 if (smartPicks.isNotEmpty()) {
                     sections.add(
                         RecommendationSection(
                             id = "rec_smart_mix",
                             title = "Mix personalizado para ti",
-                            subtitle = "Basado en tus artistas más escuchados",
+                            subtitle = "Artistas afines, similares y géneros variados",
                             tracks = smartPicks
                         )
                     )

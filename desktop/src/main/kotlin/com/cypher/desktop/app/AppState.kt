@@ -1874,8 +1874,14 @@ class AppState {
             }
             val existingVids = _state.value.onlineQueue.map { it.videoId }.toSet() + vid
             val radioHits = withContext(Dispatchers.IO) {
-                YouTubeMusic.radio(vid, limit = 15, configured = configured)
+                val rawHits = YouTubeMusic.radio(vid, limit = 15, configured = configured)
                     .filterNot { it.videoId in existingVids }
+                com.cypher.shared.recommendations.RecommendationDiversifier.diversifySequence(
+                    tracks = rawHits,
+                    idOf = { it.videoId },
+                    artistOf = { it.artist },
+                    seedArtist = seed.artist
+                )
             }
             if (radioHits.isEmpty()) {
                 _state.update { it.copy(onlineBusy = false) }

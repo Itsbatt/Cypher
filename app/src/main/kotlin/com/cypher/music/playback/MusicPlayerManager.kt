@@ -21,14 +21,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.session.LibraryResult
-import androidx.media3.session.SessionError
-import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import com.google.common.collect.ImmutableList
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
 import com.cypher.music.MainActivity
 import com.cypher.music.data.room.toDomain
 import com.cypher.music.model.AudioSourceType
@@ -112,17 +106,7 @@ class MusicPlayerManager(private val context: Context) {
     private var progressJob: Job? = null
     private var bufferingWatchdogJob: Job? = null
     private var listeningTrackerJob: Job? = null
-    private var sleepTimerJob: Job? = null
-    private var fadeInJob: Job? = null
     private var exoResolveJob: Job? = null
-
-    // Master volume when the countdown timer started, so cancelling mid-fade puts
-    // back exactly what was there instead of a hard-coded value.
-    private var sleepFadeBaseline: Float = 1f
-
-    // Last value pushed by setMasterPlaybackVolume, whichever engine owns the audio.
-    @Volatile
-    private var lastAppliedVolume: Float = 1f
 
     // Load supervision: the token invalidates late timeouts from a previous track,
     // and the counters let a broken stream be retried once instead of freezing.
@@ -133,9 +117,6 @@ class MusicPlayerManager(private val context: Context) {
     private var iframeRetryTrackId: String? = null
     private var exoFallbackTrackId: String? = null
 
-    // Queue order kept while shuffle is on, so turning it off restores the playlist.
-    private var shuffleBackup: List<Track>? = null
-
     // State only carries the position once per second: the 250 ms ticks feed the
     // dedicated progress flows and must not recompose the whole screen.
     private var lastStatePositionPushAt = 0L
@@ -144,14 +125,6 @@ class MusicPlayerManager(private val context: Context) {
     private var lastStallPositionMs = -1L
     private var stalledTicks = 0
     private var stallReloadTrackId: String? = null
-
-    // Native DSP Loudness Enhancer (ReplayGain / Loudness Normalization)
-    // Disabled by default so Bluetooth A2DP/AAC/SBC codecs do not clip or lose offload.
-    private val audioPrefs = context.getSharedPreferences("cypher_audio_prefs", Context.MODE_PRIVATE)
-    private var loudnessEnhancer: android.media.audiofx.LoudnessEnhancer? = null
-    private var isLoudnessEnhancerEnabled: Boolean = audioPrefs.getBoolean("loudness_normalization", false)
-    private val _isLoudnessNormalizationEnabled = MutableStateFlow(isLoudnessEnhancerEnabled)
-    val isLoudnessNormalizationEnabled: StateFlow<Boolean> = _isLoudnessNormalizationEnabled.asStateFlow()
 
     // Intelligent Pre-caching / Gapless Playback Map (url + resolution timestamp)
     private val streamUrlPrecacheMap = java.util.concurrent.ConcurrentHashMap<String, CachedStreamUrl>()
@@ -181,9 +154,6 @@ class MusicPlayerManager(private val context: Context) {
     // Play-count policy: 30 s (or half of a short track) per session.
     private val playCountTracker = PlayCountTracker()
 
-    // Native DSP Equalizer Manager
-    val equalizerManager = EqualizerManager(context)
-
     // A song that cannot start is announced instead of vanishing silently.
     private val _playbackNotice = MutableStateFlow<String?>(null)
     val playbackNotice: StateFlow<String?> = _playbackNotice.asStateFlow()
@@ -192,15 +162,6 @@ class MusicPlayerManager(private val context: Context) {
         _playbackNotice.value = null
     }
 
-    // Sleep Timer states
-    private val _sleepTimerMode = MutableStateFlow(SleepTimerMode.OFF)
-    val sleepTimerMode: StateFlow<SleepTimerMode> = _sleepTimerMode.asStateFlow()
-
-    private val _sleepTimerRemainingSeconds = MutableStateFlow<Long?>(null)
-    val sleepTimerRemainingSeconds: StateFlow<Long?> = _sleepTimerRemainingSeconds.asStateFlow()
-
-    // Crossfade setting (0 = disabled, 2, 4, 6, 8 seconds)
-    private var crossfadeSeconds: Int = 0
     private var autoplayEnabled: Boolean = true
     private var isAutoplayFetching: Boolean = false
     private val radioRepository by lazy { com.cypher.music.network.YouTubeRepository() }
@@ -210,6 +171,43 @@ class MusicPlayerManager(private val context: Context) {
 
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
+
+    private val effectsController = PlaybackAudioEffectsController(
+        context = context,
+        scope = scope,
+        isExoOwningAudio = { exoOwnsAudio },
+        getExoVolume = { exoPlayer.volume },
+        getExoAudioSessionId = { exoPlayer.audioSessionId },
+        applyVolumeToEngine = { clamped ->
+            if (exoOwnsAudio) {
+                exoPlayer.volume = clamped
+            } else {
+                youTubePlayer?.setVolume((clamped * 100).toInt())
+            }
+        },
+        onSleepTimerExpired = { pause() }
+    )
+
+    val equalizerManager: EqualizerManager get() = effectsController.equalizerManager
+    val isLoudnessNormalizationEnabled: StateFlow<Boolean> = effectsController.isLoudnessNormalizationEnabled
+    val sleepTimerMode: StateFlow<SleepTimerMode> = effectsController.sleepTimerMode
+    val sleepTimerRemainingSeconds: StateFlow<Long?> = effectsController.sleepTimerRemainingSeconds
+
+    private val queueController = PlaybackQueueController(
+        state = _state,
+        onPlayTrack = { track, queue -> playTrack(track, queue) },
+        onStopEmptyQueue = {
+            bufferingWatchdogJob?.cancel()
+            youTubePlayer?.pause()
+            if (exoPlayer.isPlaying) exoPlayer.pause()
+            _playbackProgress.value = 0f
+            _playbackPositionMs.value = 0L
+        },
+        onQueueMutated = {
+            PlaybackService.updateService(context)
+            persistSession(force = true)
+        }
+    )
 
     // 120Hz Isolated Playback Progress Streams
     private val _playbackProgress = MutableStateFlow(0f)
@@ -243,10 +241,10 @@ class MusicPlayerManager(private val context: Context) {
             if (addedDevices.any { isBluetoothOutputDevice(it) }) {
                 Log.i("AppleMusicPlayer", "Bluetooth audio output connected; refreshing effects and volume")
                 equalizerManager.reattach()
-                if (isLoudnessEnhancerEnabled) {
-                    attachLoudnessEnhancer(exoPlayer.audioSessionId)
+                if (effectsController.isLoudnessEnhancerEnabledValue) {
+                    effectsController.attachLoudnessEnhancer(exoPlayer.audioSessionId)
                 }
-                restoreVolumeIfSilenced()
+                effectsController.restoreVolumeIfSilenced()
             }
         }
     }
@@ -508,553 +506,11 @@ class MusicPlayerManager(private val context: Context) {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val libraryCallback = object : MediaLibrarySession.Callback {
-            private fun createMediaItemFromTrack(t: Track): MediaItem {
-                val uri = if (t.sourceType == AudioSourceType.LOCAL && !t.path.isNullOrEmpty() && File(t.path).exists()) {
-                    Uri.fromFile(File(t.path))
-                } else if (!t.streamUrl.isNullOrEmpty() && (t.streamUrl.startsWith("content://") || t.streamUrl.startsWith("http"))) {
-                    Uri.parse(t.streamUrl)
-                } else {
-                    Uri.parse("cypher://track/${t.id}")
-                }
-                return MediaItem.Builder()
-                    .setMediaId(t.id)
-                    .setUri(uri)
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(t.title)
-                            .setArtist(t.artist)
-                            .setAlbumTitle(t.album)
-                            .setArtworkUri(if (!t.artworkUrl.isNullOrEmpty()) Uri.parse(t.artworkUrl) else null)
-                            .setIsBrowsable(false)
-                            .setIsPlayable(true)
-                            .setFolderType(MediaMetadata.FOLDER_TYPE_NONE)
-                            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                            .build()
-                    ).build()
-            }
-
-            override fun onGetLibraryRoot(
-                session: MediaLibrarySession,
-                browser: MediaSession.ControllerInfo,
-                params: MediaLibraryService.LibraryParams?
-            ): ListenableFuture<LibraryResult<MediaItem>> {
-                android.util.Log.e("CypherAA", ">>> onGetLibraryRoot from ${browser.packageName}")
-                val rootExtras = android.os.Bundle().apply {
-                    putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED", true)
-                    putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT", 1) // List
-                    putInt("android.media.browse.CONTENT_STYLE_PLAYABLE_HINT", 1) // List
-                }
-                val libraryParams = MediaLibraryService.LibraryParams.Builder()
-                    .setExtras(rootExtras)
-                    .build()
-                val rootItem = MediaItem.Builder()
-                    .setMediaId("root")
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle("Cypher")
-                            .setIsBrowsable(true)
-                            .setIsPlayable(false)
-                            .setFolderType(MediaMetadata.FOLDER_TYPE_MIXED)
-                            .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
-                            .build()
-                    )
-                    .build()
-                return Futures.immediateFuture(LibraryResult.ofItem(rootItem, libraryParams))
-            }
-
-            override fun onSubscribe(
-                session: MediaLibrarySession,
-                browser: MediaSession.ControllerInfo,
-                parentId: String,
-                params: MediaLibraryService.LibraryParams?
-            ): ListenableFuture<LibraryResult<Void>> {
-                android.util.Log.e("CypherAA", ">>> onSubscribe: parentId='$parentId' from ${browser.packageName}")
-                scope.launch(Dispatchers.Main) {
-                    try {
-                        session.notifyChildrenChanged(browser, parentId, 100, params)
-                    } catch (e: Exception) {
-                        // ignore
-                    }
-                }
-                return Futures.immediateFuture(LibraryResult.ofVoid(params))
-            }
-
-            override fun onUnsubscribe(
-                session: MediaLibrarySession,
-                browser: MediaSession.ControllerInfo,
-                parentId: String
-            ): ListenableFuture<LibraryResult<Void>> {
-                android.util.Log.e("CypherAA", ">>> onUnsubscribe: parentId='$parentId' from ${browser.packageName}")
-                return Futures.immediateFuture(LibraryResult.ofVoid())
-            }
-
-            override fun onGetChildren(
-                session: MediaLibrarySession,
-                browser: MediaSession.ControllerInfo,
-                parentId: String,
-                page: Int,
-                pageSize: Int,
-                params: MediaLibraryService.LibraryParams?
-            ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-                android.util.Log.e("CypherAA", ">>> onGetChildren: parentId='$parentId' page=$page pageSize=$pageSize")
-                val allMatchedItems = mutableListOf<MediaItem>()
-                try {
-                    val roomDb = com.cypher.music.data.room.CypherDatabase.getInstance(context)
-
-                    when (parentId) {
-                        "root" -> {
-                            // 1. Playlists folder tab
-                            allMatchedItems.add(
-                                MediaItem.Builder()
-                                    .setMediaId("cat_playlists")
-                                    .setMediaMetadata(
-                                        MediaMetadata.Builder()
-                                            .setTitle("Tus Playlists")
-                                            .setSubtitle("Tus listas de reproducción")
-                                            .setIsBrowsable(true)
-                                            .setIsPlayable(false)
-                                            .setFolderType(MediaMetadata.FOLDER_TYPE_PLAYLISTS)
-                                            .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
-                                            .build()
-                                    ).build()
-                            )
-                            // 2. Favorites tab
-                            allMatchedItems.add(
-                                MediaItem.Builder()
-                                    .setMediaId("cat_favorites")
-                                    .setMediaMetadata(
-                                        MediaMetadata.Builder()
-                                            .setTitle("Canciones Favoritas")
-                                            .setSubtitle("Tus temas guardados")
-                                            .setIsBrowsable(true)
-                                            .setIsPlayable(false)
-                                            .setFolderType(MediaMetadata.FOLDER_TYPE_PLAYLISTS)
-                                            .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
-                                            .build()
-                                    ).build()
-                            )
-                            // 3. Local music on device tab
-                            allMatchedItems.add(
-                                MediaItem.Builder()
-                                    .setMediaId("cat_local")
-                                    .setMediaMetadata(
-                                        MediaMetadata.Builder()
-                                            .setTitle("Música en el Dispositivo")
-                                            .setSubtitle("Canciones locales del almacenamiento")
-                                            .setIsBrowsable(true)
-                                            .setIsPlayable(false)
-                                            .setFolderType(MediaMetadata.FOLDER_TYPE_PLAYLISTS)
-                                            .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
-                                            .build()
-                                    ).build()
-                            )
-                            // 4. Recently played tab
-                            allMatchedItems.add(
-                                MediaItem.Builder()
-                                    .setMediaId("cat_recents")
-                                    .setMediaMetadata(
-                                        MediaMetadata.Builder()
-                                            .setTitle("Escuchadas Recientemente")
-                                            .setSubtitle("Últimas pistas reproducidas")
-                                            .setIsBrowsable(true)
-                                            .setIsPlayable(false)
-                                            .setFolderType(MediaMetadata.FOLDER_TYPE_PLAYLISTS)
-                                            .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
-                                            .build()
-                                    ).build()
-                            )
-                        }
-                        "cat_playlists" -> {
-                            val allPlaylists = com.cypher.music.data.room.dbRead {
-                                roomDb.playlistDao().getAllPlaylistsWithTracks().map { it.toDomain() }
-                            }
-                            // Sort playlists with tracks first so empty playlists don't show at the top
-                            val sortedPlaylists = allPlaylists.sortedByDescending { it.tracks.size }
-                            for (pl in sortedPlaylists) {
-                                val trackCount = pl.tracks.size
-                                allMatchedItems.add(
-                                    MediaItem.Builder()
-                                        .setMediaId("pl_${pl.id}")
-                                        .setMediaMetadata(
-                                            MediaMetadata.Builder()
-                                                .setTitle(pl.name)
-                                                .setSubtitle("$trackCount canciones")
-                                                .setArtworkUri(if (!pl.coverUri.isNullOrEmpty()) Uri.parse(pl.coverUri) else null)
-                                                .setIsBrowsable(true)
-                                                .setIsPlayable(false)
-                                                .setFolderType(MediaMetadata.FOLDER_TYPE_TITLES)
-                                                .setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
-                                                .build()
-                                        ).build()
-                                )
-                            }
-                        }
-                        "cat_favorites" -> {
-                            val favs = com.cypher.music.data.room.dbRead {
-                                roomDb.trackDao().getFavoriteTracks().map { it.toDomain() }
-                            }
-                            for (t in favs) {
-                                allMatchedItems.add(createMediaItemFromTrack(t))
-                            }
-                        }
-                        "cat_local" -> {
-                            try {
-                                val projection = arrayOf(
-                                    android.provider.MediaStore.Audio.Media._ID,
-                                    android.provider.MediaStore.Audio.Media.TITLE,
-                                    android.provider.MediaStore.Audio.Media.ARTIST,
-                                    android.provider.MediaStore.Audio.Media.ALBUM,
-                                    android.provider.MediaStore.Audio.Media.DURATION,
-                                    android.provider.MediaStore.Audio.Media.ALBUM_ID,
-                                    android.provider.MediaStore.Audio.Media.DATA
-                                )
-                                val selection = "${android.provider.MediaStore.Audio.Media.IS_MUSIC} != 0"
-                                val sortOrder = "${android.provider.MediaStore.Audio.Media.TITLE} ASC"
-                                val cursor = context.contentResolver.query(
-                                    android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                                    projection,
-                                    selection,
-                                    null,
-                                    sortOrder
-                                )
-                                cursor?.use { c ->
-                                    val idCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media._ID)
-                                    val titleCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.TITLE)
-                                    val artistCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.ARTIST)
-                                    val albumCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.ALBUM)
-                                    val durCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.DURATION)
-                                    val albumIdCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.ALBUM_ID)
-                                    val dataCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.DATA)
-
-                                    while (c.moveToNext()) {
-                                        val id = c.getLong(idCol)
-                                        val title = c.getString(titleCol) ?: "Pista local"
-                                        val artist = c.getString(artistCol) ?: "Artista desconocido"
-                                        val album = c.getString(albumCol) ?: "Álbum local"
-                                        val dur = c.getLong(durCol)
-                                        val albumId = c.getLong(albumIdCol)
-                                        val filePath = c.getString(dataCol)
-                                        val contentUri = android.content.ContentUris.withAppendedId(
-                                            android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id
-                                        )
-                                        val artUri = android.content.ContentUris.withAppendedId(
-                                            Uri.parse("content://media/external/audio/albumart"), albumId
-                                        ).toString()
-
-                                        val track = Track(
-                                            id = "local_$id",
-                                            title = title,
-                                            artist = if (artist == "<unknown>") "Artista desconocido" else artist,
-                                            album = album,
-                                            durationMs = dur,
-                                            artworkUrl = artUri,
-                                            streamUrl = contentUri.toString(),
-                                            sourceType = AudioSourceType.LOCAL,
-                                            path = filePath
-                                        )
-                                        allMatchedItems.add(createMediaItemFromTrack(track))
-                                    }
-                                }
-                            } catch (e: Exception) {
-                                android.util.Log.e("CypherAA", "Error querying local audio", e)
-                            }
-                        }
-                        "cat_recents" -> {
-                            val recents = com.cypher.music.data.room.dbRead {
-                                roomDb.recentlyPlayedDao().getRecentlyPlayed(30).map { it.toDomain() }
-                            }
-                            for (r in recents) {
-                                val track = com.cypher.music.data.room.dbRead {
-                                    roomDb.trackDao().getTrackById(r.extraId ?: r.id)?.toDomain()
-                                }
-                                    ?: Track(
-                                        id = r.extraId ?: r.id,
-                                        title = r.title,
-                                        artist = r.subtitle,
-                                        album = "",
-                                        durationMs = 0L,
-                                        artworkUrl = r.artworkUrl,
-                                        streamUrl = r.streamUrl ?: "",
-                                        sourceType = r.sourceType
-                                    )
-                                allMatchedItems.add(createMediaItemFromTrack(track))
-                            }
-                        }
-                        else -> {
-                            val plId = if (parentId.startsWith("pl_")) parentId.removePrefix("pl_") else parentId
-                            val tracks = com.cypher.music.data.room.dbRead {
-                                roomDb.playlistDao().getOrderedTracks(plId).map { it.toDomain() }
-                            }
-                            for (t in tracks) {
-                                allMatchedItems.add(createMediaItemFromTrack(t))
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e("CypherAA", "Error onGetChildren for $parentId", e)
-                }
-
-                // If non-root and non-cat_playlists category has 0 items, provide an informative placeholder
-                // so Android Auto UI stops spinning and shows an empty indicator
-                if (parentId != "root" && parentId != "cat_playlists" && allMatchedItems.isEmpty()) {
-                    allMatchedItems.add(
-                        MediaItem.Builder()
-                            .setMediaId("empty_${parentId}")
-                            .setMediaMetadata(
-                                MediaMetadata.Builder()
-                                    .setTitle("Sin canciones")
-                                    .setSubtitle("Esta sección o lista no tiene canciones aún")
-                                    .setIsBrowsable(false)
-                                    .setIsPlayable(false)
-                                    .setFolderType(MediaMetadata.FOLDER_TYPE_NONE)
-                                    .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                                    .build()
-                            ).build()
-                    )
-                }
-
-                // Strict Media3 pagination constraint: never return more items than pageSize!
-                val pagedItems = if (pageSize > 0 && pageSize != Int.MAX_VALUE) {
-                    val from = (page * pageSize).coerceIn(0, allMatchedItems.size)
-                    val to = (from + pageSize).coerceIn(0, allMatchedItems.size)
-                    allMatchedItems.subList(from, to)
-                } else {
-                    allMatchedItems
-                }
-
-                android.util.Log.e("CypherAA", "<<< onGetChildren returning ${pagedItems.size} items (total ${allMatchedItems.size}) for '$parentId'")
-                return Futures.immediateFuture(
-                    LibraryResult.ofItemList(ImmutableList.copyOf(pagedItems), params)
-                )
-            }
-
-            override fun onGetItem(
-                session: MediaLibrarySession,
-                browser: MediaSession.ControllerInfo,
-                mediaId: String
-            ): ListenableFuture<LibraryResult<MediaItem>> {
-                android.util.Log.e("CypherAA", ">>> onGetItem: mediaId='$mediaId'")
-                return try {
-                    val roomDb = com.cypher.music.data.room.CypherDatabase.getInstance(context)
-                    val plId = if (mediaId.startsWith("pl_")) mediaId.removePrefix("pl_") else mediaId
-                    val matchedPlaylist = if (mediaId != "root" && !mediaId.startsWith("cat_")) {
-                        com.cypher.music.data.room.dbRead {
-                            roomDb.playlistDao().getPlaylistWithTracks(plId)?.toDomain()
-                                ?: roomDb.playlistDao().getPlaylistWithTracks(mediaId)?.toDomain()
-                        }
-                    } else null
-
-                    val item: MediaItem = when {
-                        mediaId == "root" -> {
-                            MediaItem.Builder()
-                                .setMediaId("root")
-                                .setMediaMetadata(
-                                    MediaMetadata.Builder()
-                                        .setTitle("Cypher")
-                                        .setIsBrowsable(true)
-                                        .setIsPlayable(false)
-                                        .setFolderType(MediaMetadata.FOLDER_TYPE_MIXED)
-                                        .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
-                                        .build()
-                                )
-                                .build()
-                        }
-                        mediaId == "cat_playlists" -> {
-                            MediaItem.Builder()
-                                .setMediaId("cat_playlists")
-                                .setMediaMetadata(
-                                    MediaMetadata.Builder()
-                                        .setTitle("Tus Playlists")
-                                        .setSubtitle("Tus listas de reproducción")
-                                        .setIsBrowsable(true)
-                                        .setIsPlayable(false)
-                                        .setFolderType(MediaMetadata.FOLDER_TYPE_PLAYLISTS)
-                                        .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
-                                        .build()
-                                ).build()
-                        }
-                        mediaId == "cat_favorites" -> {
-                            MediaItem.Builder()
-                                .setMediaId("cat_favorites")
-                                .setMediaMetadata(
-                                    MediaMetadata.Builder()
-                                        .setTitle("Canciones Favoritas")
-                                        .setSubtitle("Tus temas guardados")
-                                        .setIsBrowsable(true)
-                                        .setIsPlayable(false)
-                                        .setFolderType(MediaMetadata.FOLDER_TYPE_PLAYLISTS)
-                                        .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
-                                        .build()
-                                ).build()
-                        }
-                        mediaId == "cat_local" -> {
-                            MediaItem.Builder()
-                                .setMediaId("cat_local")
-                                .setMediaMetadata(
-                                    MediaMetadata.Builder()
-                                        .setTitle("Música en el Dispositivo")
-                                        .setSubtitle("Canciones locales del almacenamiento")
-                                        .setIsBrowsable(true)
-                                        .setIsPlayable(false)
-                                        .setFolderType(MediaMetadata.FOLDER_TYPE_PLAYLISTS)
-                                        .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
-                                        .build()
-                                ).build()
-                        }
-                        mediaId == "cat_recents" -> {
-                            MediaItem.Builder()
-                                .setMediaId("cat_recents")
-                                .setMediaMetadata(
-                                    MediaMetadata.Builder()
-                                        .setTitle("Escuchadas Recientemente")
-                                        .setSubtitle("Últimas pistas reproducidas")
-                                        .setIsBrowsable(true)
-                                        .setIsPlayable(false)
-                                        .setFolderType(MediaMetadata.FOLDER_TYPE_PLAYLISTS)
-                                        .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
-                                        .build()
-                                ).build()
-                        }
-                        matchedPlaylist != null -> {
-                            MediaItem.Builder()
-                                .setMediaId(mediaId)
-                                .setMediaMetadata(
-                                    MediaMetadata.Builder()
-                                        .setTitle(matchedPlaylist.name)
-                                        .setSubtitle("${matchedPlaylist.tracks.size} canciones")
-                                        .setArtworkUri(if (!matchedPlaylist.coverUri.isNullOrEmpty()) Uri.parse(matchedPlaylist.coverUri) else null)
-                                        .setIsBrowsable(true)
-                                        .setIsPlayable(false)
-                                        .setFolderType(MediaMetadata.FOLDER_TYPE_TITLES)
-                                        .setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
-                                        .build()
-                                ).build()
-                        }
-                        mediaId.startsWith("pl_") -> {
-                            MediaItem.Builder()
-                                .setMediaId(mediaId)
-                                .setMediaMetadata(
-                                    MediaMetadata.Builder()
-                                        .setTitle("Playlist")
-                                        .setIsBrowsable(true)
-                                        .setIsPlayable(false)
-                                        .setFolderType(MediaMetadata.FOLDER_TYPE_TITLES)
-                                        .setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
-                                        .build()
-                                ).build()
-                        }
-                        else -> {
-                            val entity = com.cypher.music.data.room.dbRead {
-                                roomDb.trackDao().getTrackById(mediaId)
-                            }
-                            if (entity != null) {
-                                createMediaItemFromTrack(entity.toDomain())
-                            } else {
-                                MediaItem.Builder()
-                                    .setMediaId(mediaId)
-                                    .setMediaMetadata(
-                                        MediaMetadata.Builder()
-                                            .setTitle("Pista de audio")
-                                            .setIsBrowsable(false)
-                                            .setIsPlayable(true)
-                                            .setFolderType(MediaMetadata.FOLDER_TYPE_NONE)
-                                            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                                            .build()
-                                    ).build()
-                            }
-                        }
-                    }
-                    Futures.immediateFuture(LibraryResult.ofItem(item, null))
-                } catch (e: Exception) {
-                    android.util.Log.e("CypherAA", "Error onGetItem for $mediaId", e)
-                    Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
-                }
-            }
-
-            override fun onConnect(
-                session: MediaSession,
-                controller: MediaSession.ControllerInfo
-            ): MediaSession.ConnectionResult {
-                android.util.Log.e("CypherAA", ">>> onConnect from ${controller.packageName}")
-                val connectionResult = super.onConnect(session, controller)
-                val availableSessionCommands = connectionResult.availableSessionCommands.buildUpon()
-                    .add(androidx.media3.session.SessionCommand(androidx.media3.session.SessionCommand.COMMAND_CODE_LIBRARY_GET_LIBRARY_ROOT))
-                    .add(androidx.media3.session.SessionCommand(androidx.media3.session.SessionCommand.COMMAND_CODE_LIBRARY_SUBSCRIBE))
-                    .add(androidx.media3.session.SessionCommand(androidx.media3.session.SessionCommand.COMMAND_CODE_LIBRARY_UNSUBSCRIBE))
-                    .add(androidx.media3.session.SessionCommand(androidx.media3.session.SessionCommand.COMMAND_CODE_LIBRARY_GET_CHILDREN))
-                    .add(androidx.media3.session.SessionCommand(androidx.media3.session.SessionCommand.COMMAND_CODE_LIBRARY_GET_ITEM))
-                    .add(androidx.media3.session.SessionCommand(androidx.media3.session.SessionCommand.COMMAND_CODE_LIBRARY_SEARCH))
-                    .build()
-                // The system media panel (Samsung One UI, Android Auto, Bluetooth) builds
-                // its buttons from the commands the session exposes. Without them the
-                // exported PlaybackState only carried COMMAND_SET_RATING, which is why the
-                // notification had no play/pause or skip buttons on Samsung.
-                val availablePlayerCommands = connectionResult.availablePlayerCommands.buildUpon()
-                    .addAll(
-                        Player.COMMAND_PLAY_PAUSE,
-                        Player.COMMAND_SEEK_TO_NEXT,
-                        Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                        Player.COMMAND_SEEK_TO_PREVIOUS,
-                        Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                        Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
-                        Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
-                        Player.COMMAND_GET_TIMELINE
-                    )
-                    .build()
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                    .setAvailableSessionCommands(availableSessionCommands)
-                    .setAvailablePlayerCommands(availablePlayerCommands)
-                    .build()
-            }
-
-            override fun onAddMediaItems(
-                mediaSession: MediaSession,
-                controller: MediaSession.ControllerInfo,
-                mediaItems: MutableList<MediaItem>
-            ): ListenableFuture<MutableList<MediaItem>> {
-                android.util.Log.e("CypherAA", ">>> onAddMediaItems: ${mediaItems.map { it.mediaId }}")
-                val roomDb = com.cypher.music.data.room.CypherDatabase.getInstance(context)
-                val updatedList = mediaItems.map { item ->
-                    try {
-                        val plId = if (item.mediaId.startsWith("pl_")) item.mediaId.removePrefix("pl_") else item.mediaId
-                        val pl = com.cypher.music.data.room.dbRead {
-                            roomDb.playlistDao().getPlaylistWithTracks(plId)?.toDomain()
-                                ?: roomDb.playlistDao().getPlaylistWithTracks(item.mediaId)?.toDomain()
-                        }
-                        if (pl != null && pl.tracks.isNotEmpty()) {
-                            scope.launch(Dispatchers.Main) {
-                                playTrack(pl.tracks.first(), pl.tracks)
-                            }
-                            createMediaItemFromTrack(pl.tracks.first())
-                        } else {
-                            val track = com.cypher.music.data.room.dbRead {
-                                roomDb.trackDao().getTrackById(item.mediaId)?.toDomain()
-                            }
-
-                            if (track != null) {
-                                scope.launch(Dispatchers.Main) {
-                                    val allPlaylists = com.cypher.music.data.room.dbRead {
-                                roomDb.playlistDao().getAllPlaylistsWithTracks().map { it.toDomain() }
-                            }
-                                    val containingPlaylist = allPlaylists.firstOrNull { p ->
-                                        p.tracks.any { it.id == track.id }
-                                    }
-                                    val queue = containingPlaylist?.tracks ?: listOf(track)
-                                    playTrack(track, queue)
-                                }
-                                createMediaItemFromTrack(track)
-                            } else {
-                                item
-                            }
-                        }
-                    } catch (e: Exception) {
-                        item
-                    }
-                }.toMutableList()
-                return Futures.immediateFuture(updatedList)
-            }
-        }
+        val libraryCallback = CypherMediaLibraryCallback(
+            context = context,
+            scope = scope,
+            onPlayTracks = { track, queue -> playTrack(track, queue) }
+        )
 
         mediaLibrarySession = MediaLibrarySession.Builder(context, forwardingPlayer, libraryCallback)
             .setSessionActivity(sessionActivity)
@@ -1087,13 +543,13 @@ class MusicPlayerManager(private val context: Context) {
         // Attach Equalizer and LoudnessEnhancer to initial session if available
         if (exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
             equalizerManager.attachAudioSession(exoPlayer.audioSessionId)
-            attachLoudnessEnhancer(exoPlayer.audioSessionId)
+            effectsController.attachLoudnessEnhancer(exoPlayer.audioSessionId)
         }
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 equalizerManager.attachAudioSession(audioSessionId)
-                attachLoudnessEnhancer(audioSessionId)
+                effectsController.attachLoudnessEnhancer(audioSessionId)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -1213,7 +669,7 @@ class MusicPlayerManager(private val context: Context) {
                         consecutiveFailures = 0
                         localRetryTrackId = null
                         startLocalProgressTracker()
-                        restoreVolumeIfSilenced()
+                        effectsController.restoreVolumeIfSilenced()
                     } else {
                         stopLocalProgressTracker()
                     }
@@ -1261,7 +717,7 @@ class MusicPlayerManager(private val context: Context) {
                             precacheNextTrack()
                         }
                         Player.STATE_ENDED -> {
-                            if (_sleepTimerMode.value == SleepTimerMode.END_OF_TRACK) {
+                            if (sleepTimerMode.value == SleepTimerMode.END_OF_TRACK) {
                                 pause()
                                 setSleepTimer(SleepTimerMode.OFF)
                             } else {
@@ -1281,7 +737,7 @@ class MusicPlayerManager(private val context: Context) {
 
         pendingYouTubeVideoId?.let { vid ->
             Log.d("AppleMusicPlayer", "Loading pending video: $vid at ${pendingYouTubeStartSeconds}s")
-            val targetVol = ((lastAppliedVolume.takeIf { it > 0.01f } ?: 1f) * 100).toInt()
+            val targetVol = ((effectsController.lastAppliedVolumeValue.takeIf { it > 0.01f } ?: 1f) * 100).toInt()
             ytPlayer.setVolume(targetVol)
             ytPlayer.loadVideo(vid, pendingYouTubeStartSeconds)
             pendingYouTubeVideoId = null
@@ -1339,7 +795,7 @@ class MusicPlayerManager(private val context: Context) {
                             }
                             PlayerConstants.PlayerState.ENDED -> {
                                 bufferingWatchdogJob?.cancel()
-                                if (_sleepTimerMode.value == SleepTimerMode.END_OF_TRACK) {
+                                if (sleepTimerMode.value == SleepTimerMode.END_OF_TRACK) {
                                     pause()
                                     setSleepTimer(SleepTimerMode.OFF)
                                 } else {
@@ -1406,7 +862,7 @@ class MusicPlayerManager(private val context: Context) {
                         _playbackProgress.value = frac
                         _state.update { it.copy(currentPositionMs = pos) }
 
-                        checkVolumeTransitions(pos, dur)
+                        effectsController.checkVolumeTransitions(pos, dur)
                         if (dur > 0 && (dur - pos) in 1000L..25000L) {
                             precacheNextTrack()
                         }
@@ -1624,7 +1080,7 @@ class MusicPlayerManager(private val context: Context) {
         iframeRetryTrackId = null
         exoFallbackTrackId = null
         lastStatePositionPushAt = 0L
-        if (newQueue.map { it.id } != previousQueueIds) shuffleBackup = null
+        if (newQueue.map { it.id } != previousQueueIds) queueController.clearShuffleBackup()
 
         // Load supervisor. The old watchdog forced "isPlaying" after four seconds,
         // which is how the UI ended up showing playback that had never started: the
@@ -1737,7 +1193,7 @@ class MusicPlayerManager(private val context: Context) {
                 exoPlayer.play()
                 Log.i("AppleMusicPlayer", "Playing '${track.title}' via ExoPlayer (offlineVault=$isPlayingOffline)")
                 ensurePlaybackService()
-                startFadeIn()
+                effectsController.startFadeIn()
             } else {
                 stopLocalProgressTracker()
                 // Start the foreground service immediately while the app is still in the
@@ -1870,7 +1326,7 @@ class MusicPlayerManager(private val context: Context) {
                 "Playing '${track.title}' via ExoPlayer (stream, tier=" +
                     "${com.cypher.music.network.StreamingTelemetry.lastTierFor(videoId)})"
             )
-            startFadeIn()
+            effectsController.startFadeIn()
         }
     }
 
@@ -1918,7 +1374,7 @@ class MusicPlayerManager(private val context: Context) {
 
         val player = youTubePlayer
         val startSeconds = (startPositionMs / 1000f).coerceAtLeast(0f)
-        val targetVol = ((lastAppliedVolume.takeIf { it > 0.01f } ?: 1f) * 100).toInt()
+        val targetVol = ((effectsController.lastAppliedVolumeValue.takeIf { it > 0.01f } ?: 1f) * 100).toInt()
         if (player != null) {
             Log.d("AppleMusicPlayer", "Calling youTubePlayer.loadVideo($videoId, $startSeconds)")
             player.setVolume(targetVol)
@@ -2160,317 +1616,36 @@ class MusicPlayerManager(private val context: Context) {
         playTrack(q[prevIdx], q)
     }
 
-    fun toggleShuffle() {
-        val nextShuffle = !_state.value.isShuffle
-        val q = _state.value.queue
-        val curTrack = _state.value.currentTrack
-        if (nextShuffle && q.size > 2 && curTrack != null) {
-            shuffleBackup = q
-            val remaining = q.filter { it.id != curTrack.id }.shuffled()
-            val newQ = listOf(curTrack) + remaining
-            _state.update { it.copy(isShuffle = true, queue = newQ, queueIndex = 0) }
-        } else if (!nextShuffle) {
-            // Turning shuffle off returns the queue to the order the user had.
-            val backup = shuffleBackup
-            shuffleBackup = null
-            if (backup != null && backup.isNotEmpty()) {
-                val restoredIndex = backup.indexOfFirst { it.id == curTrack?.id }.coerceAtLeast(0)
-                _state.update {
-                    it.copy(isShuffle = false, queue = backup, queueIndex = restoredIndex)
-                }
-            } else {
-                _state.update { it.copy(isShuffle = false) }
-            }
-        } else {
-            _state.update { it.copy(isShuffle = nextShuffle) }
-        }
-        PlaybackService.updateService(context)
-        persistSession(force = true)
-    }
+    fun toggleShuffle() = queueController.toggleShuffle()
 
-    fun toggleRepeat() {
-        val nextMode = when (_state.value.repeatMode) {
-            RepeatMode.OFF -> RepeatMode.ALL
-            RepeatMode.ALL -> RepeatMode.ONE
-            RepeatMode.ONE -> RepeatMode.OFF
-        }
-        _state.update { it.copy(repeatMode = nextMode) }
-        PlaybackService.updateService(context)
-        persistSession(force = true)
-    }
+    fun toggleRepeat() = queueController.toggleRepeat()
 
     /** Same song from the same source, so a local file never shadows a YouTube track. */
-    fun isTrackInQueue(track: Track): Boolean =
-        _state.value.queue.any { it.id == track.id && it.sourceType == track.sourceType }
+    fun isTrackInQueue(track: Track): Boolean = queueController.isTrackInQueue(track)
 
     /** Adds the song right after the current one. Returns false when it is already queued. */
-    fun enqueueNext(track: Track): Boolean {
-        if (isTrackInQueue(track)) return false
-        val q = _state.value.queue.toMutableList()
-        val insertIdx = if (_state.value.queueIndex >= 0) _state.value.queueIndex + 1 else 0
-        q.add(insertIdx.coerceAtMost(q.size), track)
-        _state.update { it.copy(queue = q) }
-        PlaybackService.updateService(context)
-        persistSession(force = true)
-        return true
-    }
+    fun enqueueNext(track: Track): Boolean = queueController.enqueueNext(track)
 
     /** Appends at the end of the queue. Returns false when it is already queued. */
-    fun addToQueue(track: Track): Boolean {
-        if (isTrackInQueue(track)) return false
-        val q = _state.value.queue.toMutableList()
-        q.add(track)
-        _state.update { it.copy(queue = q) }
-        PlaybackService.updateService(context)
-        persistSession(force = true)
-        return true
-    }
+    fun addToQueue(track: Track): Boolean = queueController.addToQueue(track)
 
     /** Empties the queue but keeps playing the current song. Library and files untouched. */
-    fun clearQueue() {
-        val current = _state.value.currentTrack
-        val remaining = if (current != null) listOf(current) else emptyList()
-        _state.update {
-            it.copy(queue = remaining, queueIndex = if (remaining.isEmpty()) -1 else 0)
-        }
-        PlaybackService.updateService(context)
-        persistSession(force = true)
-    }
+    fun clearQueue() = queueController.clearQueue()
 
-    fun removeFromQueue(index: Int) {
-        val snapshot = _state.value
-        val q = snapshot.queue.toMutableList()
-        if (index !in q.indices) return
-        val wasCurrent = index == snapshot.queueIndex
-        q.removeAt(index)
-        if (wasCurrent) {
-            if (q.isEmpty()) {
-                bufferingWatchdogJob?.cancel()
-                youTubePlayer?.pause()
-                if (exoPlayer.isPlaying) exoPlayer.pause()
-                _playbackProgress.value = 0f
-                _playbackPositionMs.value = 0L
-                _state.update {
-                    it.copy(queue = emptyList(), queueIndex = -1, isPlaying = false, isBuffering = false)
-                }
-                PlaybackService.updateService(context)
-                persistSession(force = true)
-                return
-            }
-            // Removing the playing song must jump to the next one instead of leaving the
-            // player pointing at an item that no longer exists.
-            val nextIndex = index.coerceAtMost(q.size - 1)
-            _state.update { it.copy(queue = q, queueIndex = nextIndex) }
-            playTrack(q[nextIndex], q)
-            return
-        }
-        val newIdx = when {
-            index < snapshot.queueIndex -> snapshot.queueIndex - 1
-            else -> snapshot.queueIndex
-        }
-        _state.update {
-            it.copy(queue = q, queueIndex = newIdx.coerceIn(-1, (q.size - 1).coerceAtLeast(-1)))
-        }
-        PlaybackService.updateService(context)
-        persistSession(force = true)
-    }
+    fun removeFromQueue(index: Int) = queueController.removeFromQueue(index)
 
-    fun moveQueueItem(from: Int, to: Int) {
-        val q = _state.value.queue.toMutableList()
-        if (from !in q.indices || to !in q.indices || from == to) return
-        val moved = q.removeAt(from)
-        q.add(to, moved)
-        val current = _state.value.queueIndex
-        val newIndex = when {
-            current == from -> to
-            from < current && to >= current -> current - 1
-            from > current && to <= current -> current + 1
-            else -> current
-        }
-        _state.update { it.copy(queue = q, queueIndex = newIndex.coerceIn(0, (q.size - 1).coerceAtLeast(0))) }
-        PlaybackService.updateService(context)
-        persistSession(force = true)
-    }
+    fun moveQueueItem(from: Int, to: Int) = queueController.moveQueueItem(from, to)
 
-    fun jumpToQueueIndex(index: Int) {
-        val q = _state.value.queue
-        if (index in q.indices) {
-            playTrack(q[index], q)
-        }
-    }
+    fun jumpToQueueIndex(index: Int) = queueController.jumpToQueueIndex(index)
 
     // Master volume setter handling both Local ExoPlayer and YouTube WebView. The
     // applied value is remembered because the IFrame player exposes no volume getter.
-    fun setMasterPlaybackVolume(volume: Float, rememberAsUserVolume: Boolean = true) {
-        val clamped = volume.coerceIn(0f, 1f)
-        if (rememberAsUserVolume) {
-            lastAppliedVolume = clamped
-        }
-        // Local files, downloads and streams rendered by ExoPlayer share one volume
-        // knob; only the IFrame fallback needs the WebView volume instead.
-        if (exoOwnsAudio) {
-            exoPlayer.volume = clamped
-        } else {
-            youTubePlayer?.setVolume((clamped * 100).toInt())
-        }
-    }
+    fun setMasterPlaybackVolume(volume: Float, rememberAsUserVolume: Boolean = true) =
+        effectsController.setMasterPlaybackVolume(volume, rememberAsUserVolume)
 
-    fun setCrossfadeDuration(seconds: Int) {
-        crossfadeSeconds = seconds
-    }
+    fun setCrossfadeDuration(seconds: Int) = effectsController.setCrossfadeDuration(seconds)
 
-    /**
-     * Fraction the countdown sleep timer is currently applying, or null when no
-     * timer is inside its fade window. The crossfade ramp and the fade-in must not
-     * fight it: they would push the volume back up mid-fade.
-     */
-    private fun sleepTimerFadeFraction(): Float? {
-        val mode = _sleepTimerMode.value
-        if (mode == SleepTimerMode.OFF || mode == SleepTimerMode.END_OF_TRACK) return null
-        val remaining = _sleepTimerRemainingSeconds.value ?: return null
-        val fraction = SleepFade.volumeFraction(remaining)
-        return fraction.takeIf { it < 1f }
-    }
-
-    /**
-     * A cancelled fade ramp, a silent carrier or an old volume write could leave the
-     * player near zero while the queue says it plays. Put the user's volume back.
-     */
-    private fun restoreVolumeIfSilenced() {
-        if (sleepTimerFadeFraction() != null) return
-        if (fadeInJob?.isActive == true) return
-        if (!exoOwnsAudio) return
-        if (lastAppliedVolume <= 0.01f) return
-        if (kotlin.math.abs(exoPlayer.volume - lastAppliedVolume) < 0.01f) return
-        Log.w(
-            "AppleMusicPlayer",
-            "Volumen restaurado a %.2f (estaba en %.2f)".format(lastAppliedVolume, exoPlayer.volume)
-        )
-        setMasterPlaybackVolume(lastAppliedVolume)
-    }
-
-    private fun startFadeIn() {
-        fadeInJob?.cancel()
-        // A track starting inside the sleep fade keeps the faded volume instead of
-        // jumping to full: the timer is still running.
-        sleepTimerFadeFraction()?.let { fraction ->
-            setMasterPlaybackVolume(sleepFadeBaseline * fraction)
-            return
-        }
-        val targetVol = lastAppliedVolume.takeIf { it > 0.01f } ?: 1f
-        if (crossfadeSeconds <= 0) {
-            setMasterPlaybackVolume(targetVol)
-            return
-        }
-        fadeInJob = scope.launch {
-            setMasterPlaybackVolume(0f, rememberAsUserVolume = false)
-            val steps = (crossfadeSeconds * 10).coerceAtLeast(10)
-            val stepDelay = (crossfadeSeconds * 1000L) / steps
-            for (i in 0..steps) {
-                val vol = (i.toFloat() / steps) * targetVol
-                setMasterPlaybackVolume(vol, rememberAsUserVolume = false)
-                delay(stepDelay)
-            }
-            setMasterPlaybackVolume(targetVol)
-        }
-    }
-
-    private fun checkVolumeTransitions(currentPosMs: Long, totalDurationMs: Long) {
-        if (totalDurationMs <= 0) return
-        // The countdown timer owns the volume once its fade window starts.
-        if (sleepTimerFadeFraction() != null) return
-        val remainingMs = totalDurationMs - currentPosMs
-
-        // Check Sleep Timer "Al finalizar la canción" fade-out (last 10s)
-        if (_sleepTimerMode.value == SleepTimerMode.END_OF_TRACK) {
-            if (remainingMs in 0..10000L) {
-                val fade = (remainingMs / 10000f).coerceIn(0f, 1f)
-                setMasterPlaybackVolume(fade, rememberAsUserVolume = false)
-                return
-            }
-        }
-
-        // Check Crossfade ramp down
-        if (crossfadeSeconds > 0) {
-            val crossfadeMs = crossfadeSeconds * 1000L
-            if (remainingMs in 0..crossfadeMs) {
-                val fade = (remainingMs.toFloat() / crossfadeMs.toFloat()).coerceIn(0f, 1f)
-                setMasterPlaybackVolume(fade, rememberAsUserVolume = false)
-            }
-        }
-    }
-
-    fun setSleepTimer(mode: SleepTimerMode) {
-        val previousMode = _sleepTimerMode.value
-        val hadCountdown = previousMode != SleepTimerMode.OFF &&
-            previousMode != SleepTimerMode.END_OF_TRACK
-        sleepTimerJob?.cancel()
-
-        if (mode == SleepTimerMode.OFF) {
-            // Cancelling, possibly mid-fade: put the volume back where it started.
-            setMasterPlaybackVolume(sleepFadeBaseline)
-            if (previousMode != SleepTimerMode.OFF) {
-                Log.i(
-                    "AppleMusicPlayer",
-                    "Sleep timer cancelled: volumen restaurado a %.2f".format(sleepFadeBaseline)
-                )
-            }
-        } else {
-            // A second timer started while the first was fading would otherwise save
-            // a half-faded value as its baseline.
-            sleepFadeBaseline = if (hadCountdown) {
-                sleepFadeBaseline
-            } else {
-                lastAppliedVolume.takeIf { it > 0.01f } ?: currentMasterVolume()
-            }
-            setMasterPlaybackVolume(sleepFadeBaseline)
-        }
-        _sleepTimerMode.value = mode
-
-        when (mode) {
-            SleepTimerMode.OFF -> {
-                _sleepTimerRemainingSeconds.value = null
-            }
-            SleepTimerMode.END_OF_TRACK -> {
-                _sleepTimerRemainingSeconds.value = null
-            }
-            else -> {
-                val totalSeconds = mode.minutes * 60L
-                val baseline = sleepFadeBaseline
-                sleepTimerJob = scope.launch {
-                    var remaining = totalSeconds
-                    while (remaining > 0 && isActive) {
-                        _sleepTimerRemainingSeconds.value = remaining
-                        delay(1000)
-                        remaining--
-                        // Gradual 30 s ramp before pausing, on the same master volume
-                        // the fade-in uses, so it also covers downloads.
-                        val fraction = SleepFade.volumeFraction(remaining)
-                        if (fraction < 1f) {
-                            setMasterPlaybackVolume(baseline * fraction)
-                            Log.i(
-                                "AppleMusicPlayer",
-                                "Sleep fade: ${remaining}s restantes, volumen %.2f"
-                                    .format(baseline * fraction)
-                            )
-                        }
-                    }
-                    // Stop playback and restore the volume the timer found.
-                    setMasterPlaybackVolume(0f)
-                    pause()
-                    setMasterPlaybackVolume(baseline)
-                    _sleepTimerMode.value = SleepTimerMode.OFF
-                    _sleepTimerRemainingSeconds.value = null
-                }
-            }
-        }
-    }
-
-    /**
-     * Master volume the player is applying right now (1.0 unless a fade is running).
-     * Used as the baseline the sleep fade returns to.
-     */
-    private fun currentMasterVolume(): Float = lastAppliedVolume
+    fun setSleepTimer(mode: SleepTimerMode) = effectsController.setSleepTimer(mode)
 
     private fun startLocalProgressTracker() {
         progressJob?.cancel()
@@ -2488,7 +1663,7 @@ class MusicPlayerManager(private val context: Context) {
                         _state.update { it.copy(currentPositionMs = pos) }
                     }
 
-                    checkVolumeTransitions(pos, dur)
+                    effectsController.checkVolumeTransitions(pos, dur)
                     if (dur > 0 && (dur - pos) in 1000L..25000L) {
                         precacheNextTrack()
                     }
@@ -2503,50 +1678,16 @@ class MusicPlayerManager(private val context: Context) {
         progressJob = null
     }
 
-    fun attachLoudnessEnhancer(sessionId: Int) {
-        try {
-            loudnessEnhancer?.release()
-            loudnessEnhancer = null
-            if (!isLoudnessEnhancerEnabled) return
-            if (sessionId != C.AUDIO_SESSION_ID_UNSET && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.KITKAT) {
-                val enhancer = android.media.audiofx.LoudnessEnhancer(sessionId)
-                enhancer.setTargetGain(300) // +3 dB gentle boost without clipping Bluetooth codecs
-                enhancer.enabled = true
-                loudnessEnhancer = enhancer
-                Log.d("MusicPlayerManager", "Attached LoudnessEnhancer to audioSessionId: $sessionId")
-            }
-        } catch (e: Exception) {
-            Log.w("MusicPlayerManager", "Could not attach LoudnessEnhancer", e)
-        }
-    }
+    fun attachLoudnessEnhancer(sessionId: Int) = effectsController.attachLoudnessEnhancer(sessionId)
 
-    fun setLoudnessEnhancerEnabled(enabled: Boolean) {
-        isLoudnessEnhancerEnabled = enabled
-        audioPrefs.edit().putBoolean("loudness_normalization", enabled).apply()
-        _isLoudnessNormalizationEnabled.value = enabled
-        if (enabled) {
-            attachLoudnessEnhancer(exoPlayer.audioSessionId)
-        } else {
-            try {
-                loudnessEnhancer?.enabled = false
-                loudnessEnhancer?.release()
-            } catch (e: Exception) {
-                Log.w("MusicPlayerManager", "Error releasing LoudnessEnhancer", e)
-            }
-            loudnessEnhancer = null
-        }
-    }
+    fun setLoudnessEnhancerEnabled(enabled: Boolean) = effectsController.setLoudnessEnhancerEnabled(enabled)
 
     fun release() {
         runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
-        sleepTimerJob?.cancel()
-        fadeInJob?.cancel()
         listeningTrackerJob?.cancel()
         bufferingWatchdogJob?.cancel()
         stopLocalProgressTracker()
-        equalizerManager.release()
-        loudnessEnhancer?.release()
-        loudnessEnhancer = null
+        effectsController.release()
         attachedYouTubePlayer = null
         youTubePlayer = null
         if (activeInstance == this) activeInstance = null

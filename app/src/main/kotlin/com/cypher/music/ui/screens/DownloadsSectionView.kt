@@ -80,14 +80,19 @@ fun DownloadsSectionView(
     val trackProgress by MediaCacheManager.downloadProgressMap.collectAsState()
     val playlistProgress by MediaCacheManager.playlistProgressMap.collectAsState()
 
-    val groupedIds = remember(downloadedPlaylists) {
-        downloadedPlaylists.flatMap { entry -> entry.playlist.tracks.map { it.id } }.toSet()
+    val uniquePlaylists = remember(downloadedPlaylists) {
+        downloadedPlaylists.distinctBy { it.playlist.id }
+    }
+    val groupedIds = remember(uniquePlaylists) {
+        uniquePlaylists.flatMap { entry -> entry.playlist.tracks.map { it.id } }.toSet()
     }
     val individualTracks = remember(downloadedTracks, groupedIds) {
-        downloadedTracks.filter { it.id !in groupedIds }
+        downloadedTracks.distinctBy { it.id }.filter { it.id !in groupedIds }
     }
     val failedItems = remember(failedDownloads, knownTracks) {
-        failedDownloads.map { (id, reason) -> knownTracks.firstOrNull { it.id == id } to reason }
+        failedDownloads.map { (id, reason) ->
+            Triple(id, knownTracks.firstOrNull { it.id == id } ?: MediaCacheManager.getFailedTrack(id), reason)
+        }
     }
 
     LazyColumn(
@@ -160,7 +165,7 @@ fun DownloadsSectionView(
             }
         }
 
-        if (downloadedPlaylists.isNotEmpty()) {
+        if (uniquePlaylists.isNotEmpty()) {
             item {
                 Text(
                     text = "PLAYLISTS DESCARGADAS",
@@ -171,7 +176,7 @@ fun DownloadsSectionView(
                     modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 8.dp)
                 )
             }
-            items(downloadedPlaylists, key = { it.playlist.id }) { entry ->
+            items(uniquePlaylists, key = { it.playlist.id }) { entry ->
                 val progress = playlistProgress[entry.playlist.id]
                 Row(
                     modifier = Modifier
@@ -238,9 +243,9 @@ fun DownloadsSectionView(
                     modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp)
                 )
             }
-            items(failedItems, key = { it.first?.id ?: "desconocida" }) { entry ->
-                val track = entry.first
-                val reason = entry.second
+            items(failedItems, key = { "failed_${it.first}" }) { entry ->
+                val track = entry.second
+                val reason = entry.third
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

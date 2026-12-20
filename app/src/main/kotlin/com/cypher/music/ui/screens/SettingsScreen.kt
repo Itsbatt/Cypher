@@ -123,6 +123,8 @@ import com.cypher.music.ui.components.LegalNoticeDialog
 import com.cypher.music.utils.DiagnosticsLog
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Gavel
+import com.cypher.music.BuildConfig
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -185,10 +187,23 @@ fun SettingsScreen(
     // The recap only exists inside its end-of-year window; outside it there is no
     // entry here at all, so nothing can open an empty or off-season recap.
     val wrappedYear = WrappedAvailability.activeYear()
+    var pendingAvatarCropUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val avatarPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) onUpdateAvatar(uri)
+        if (uri != null) pendingAvatarCropUri = uri
+    }
+
+    pendingAvatarCropUri?.let { cropSource ->
+        com.cypher.music.ui.components.AvatarCropDialog(
+            sourceUri = cropSource,
+            themeColors = themeColors,
+            onConfirm = { croppedUri ->
+                pendingAvatarCropUri = null
+                onUpdateAvatar(croppedUri)
+            },
+            onDismiss = { pendingAvatarCropUri = null }
+        )
     }
     var isUsernameDialogOpen by remember { mutableStateOf(false) }
     var showHomeCustomization by remember { mutableStateOf(false) }
@@ -390,6 +405,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(14.dp))
         }
 
+        // === 1. Perfil y Actividad ===
         // Section: Cuenta y Sesión Local
         item {
             SettingsSectionHeader(
@@ -512,11 +528,7 @@ fun SettingsScreen(
 
         // Section: Estadísticas y Horas de Reproducción
         item {
-            SettingsSectionHeader(
-                title = "Estadísticas y Tiempo de Escucha",
-                icon = Icons.Filled.BarChart,
-                tint = themeColors.accent
-            )
+            SettingsSubheader(title = "Estadísticas y Tiempo de Escucha", icon = Icons.Filled.BarChart, themeColors = themeColors)
 
             SettingsCard(themeColors = themeColors) {
                 Row(
@@ -677,667 +689,11 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
 
-        // Section: Vinculación con YouTube Music & Google
-        item {
-            SettingsSectionHeader(
-                title = "Sincronización YouTube Music (Google)",
-                icon = Icons.Filled.CloudSync,
-                tint = themeColors.accent
-            )
-
-            SettingsCard(themeColors = themeColors) {
-                if (!ytSession.isLoggedIn) {
-                    Text(
-                        text = "Vincula tu cuenta de Google para sincronizar tus playlists, biblioteca remota y canciones con 'Me gusta' de YouTube Music.",
-                        color = themeColors.textSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Button(
-                        onClick = {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            onOpenYouTubeLogin()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Link,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Iniciar sesión con Google",
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            tint = Color(0xFF10B981),
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Conectado a YouTube Music",
-                                color = themeColors.textPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = ytSession.accountEmail ?: "Sesión InnerTube activa",
-                                color = themeColors.textSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-
-                    if (syncStatusMsg != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = syncStatusMsg,
-                            color = themeColors.accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                                onSyncYouTube()
-                            },
-                            enabled = !isSyncingYouTube,
-                            colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                        ) {
-                            if (isSyncingYouTube) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Sync,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Sincronizar", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-
-                        Button(
-                            onClick = {
-                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                                onUnlinkYouTube()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = themeColors.background),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .border(1.dp, themeColors.separator, RoundedCornerShape(12.dp))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.LinkOff,
-                                contentDescription = null,
-                                tint = Color(0xFFFF453A),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Desvincular", color = Color(0xFFFF453A), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-        }
-
-        // Section: Migración desde Spotify (archivo o enlace)
-        item {
-            SettingsSectionHeader(
-                title = "Migrar desde Spotify",
-                icon = Icons.Filled.MusicNote,
-                tint = themeColors.accent
-            )
-
-            SettingsCard(themeColors = themeColors) {
-                Text(
-                    text = "Importa toda tu biblioteca con un ZIP que contenga todas tus playlists, o con un único CSV o JSON exportado gratis desde Spotify. Incluye playlists privadas y «Me gusta», sin cuenta ni Premium.",
-                    color = themeColors.textSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Button(
-                    onClick = {
-                        AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                        onImportSpotifyFile()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.FileUpload,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Importar ZIP, CSV o JSON",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
-
-                TextButton(
-                    onClick = {
-                        AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                        onOpenSpotifyImport()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Importar con un enlace de playlist",
-                        color = themeColors.accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-        }
-
-        // Section: Color de Acento Principal
-        item {
-            SettingsSectionHeader(
-                title = "Color de Acento Principal",
-                icon = Icons.Filled.Palette,
-                tint = themeColors.accent
-            )
-
-            SettingsCard(themeColors = themeColors) {
-                Text(
-                    text = "Elige tu color distintivo favorito",
-                    color = themeColors.textSecondary,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(bottom = 14.dp)
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            hexColorTarget = "accent"
-                        }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Color HEX personalizado",
-                        color = themeColors.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = HexColor.toHex(themePrefs.accentColor),
-                        color = themeColors.accent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AccentPalette.forEach { (colorHex, name) ->
-                        val isSelected = themePrefs.accentColor == colorHex
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color(colorHex))
-                                .border(
-                                    width = if (isSelected) 3.dp else 1.dp,
-                                    color = if (isSelected) Color.White else Color.Transparent,
-                                    shape = CircleShape
-                                )
-                                .clickable {
-                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                                    onUpdatePrefs { it.copy(accentColor = colorHex) }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = name,
-                                    tint = if (colorHex == 0xFFFFFFFFL) Color.Black else Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-        }
-
-        // Section: Color de Fondo Base (OLED / Oscuro)
-        item {
-            SettingsSectionHeader(
-                title = "Color de Fondo Base",
-                icon = Icons.Filled.Tune,
-                tint = themeColors.accent
-            )
-
-            SettingsCard(themeColors = themeColors) {
-                Text(
-                    text = "Tonalidad base del sistema (OLED puro u oscuros profundos)",
-                    color = themeColors.textSecondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(bottom = 12.dp)
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            hexColorTarget = "background"
-                        }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Color HEX personalizado",
-                        color = themeColors.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = HexColor.toHex(themePrefs.customBackground),
-                        color = themeColors.accent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    BackgroundTones.forEach { (bgHex, title) ->
-                        val isSelected = themePrefs.customBackground == bgHex
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isSelected) themeColors.accent else themeColors.background)
-                                .border(1.dp, if (isSelected) themeColors.accent else themeColors.separator, RoundedCornerShape(12.dp))
-                                .clickable {
-                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                                    onUpdatePrefs { it.copy(customBackground = bgHex) }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = title,
-                                color = if (isSelected) Color.White else themeColors.textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-        }
-
-        // Section: Tono de Tarjetas y Contenedores
-        item {
-            SettingsSectionHeader(
-                title = "Tono de Tarjetas y Superficies",
-                icon = Icons.Filled.Tune,
-                tint = themeColors.accent
-            )
-
-            SettingsCard(themeColors = themeColors) {
-                Text(
-                    text = "Nivel de elevación de las tarjetas sobre el fondo",
-                    color = themeColors.textSecondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(bottom = 12.dp)
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            hexColorTarget = "card"
-                        }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Color HEX personalizado",
-                        color = themeColors.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = HexColor.toHex(themePrefs.customCard),
-                        color = themeColors.accent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CardTones.forEach { (cardHex, title) ->
-                        val isSelected = themePrefs.customCard == cardHex
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isSelected) themeColors.accent else themeColors.background)
-                                .border(1.dp, if (isSelected) themeColors.accent else themeColors.separator, RoundedCornerShape(12.dp))
-                                .clickable {
-                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                                    onUpdatePrefs { it.copy(customCard = cardHex) }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = title,
-                                color = if (isSelected) Color.White else themeColors.textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-
-                HorizontalDivider(
-                    color = themeColors.separator,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-
-                // Bordes discretos de 1 dp
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Bordes discretos de 1 dp",
-                            color = themeColors.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Líneas de separación suave en tarjetas y dock",
-                            color = themeColors.textSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Switch(
-                        checked = themePrefs.hasBorder,
-                        onCheckedChange = { chk -> onUpdatePrefs { it.copy(hasBorder = chk) } },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = themeColors.accent
-                        )
-                    )
-                }
-
-                HorizontalDivider(
-                    color = themeColors.separator,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-
-                // Respuesta háptica
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Respuesta háptica",
-                            color = themeColors.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Micro-ticks táctiles al pulsar botones y controles",
-                            color = themeColors.textSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Switch(
-                        checked = themePrefs.hapticsEnabled,
-                        onCheckedChange = { chk -> onUpdatePrefs { it.copy(hapticsEnabled = chk) } },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = themeColors.accent
-                        )
-                    )
-                }
-
-                HorizontalDivider(color = themeColors.separator, modifier = Modifier.padding(vertical = 12.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            onOpenLiquidGlassSettings()
-                        }
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "Shader AGSL Liquid Glass",
-                            color = themeColors.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = if (themePrefs.liquidGlassConfig.isEnabled) "Activo • Modo ${themePrefs.liquidGlassConfig.colorMode.label}" else "Desactivado",
-                            color = themeColors.textSecondary,
-                            fontSize = 13.sp
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Filled.Tune,
-                        contentDescription = "Personalizar Shader",
-                        tint = themeColors.accent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                HorizontalDivider(color = themeColors.separator, modifier = Modifier.padding(vertical = 12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Movimiento reducido",
-                            color = themeColors.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = if (reducedMotion) {
-                                "Activo • shaders AGSL desactivados"
-                            } else {
-                                "Desactiva los shaders AGSL y el movimiento ambiental (sigue la preferencia del sistema)"
-                            },
-                            color = themeColors.textSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = reducedMotion,
-                        onCheckedChange = { checked ->
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            onToggleReducedMotion(checked)
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = themeColors.accent
-                        )
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-        }
-
-        // Section: Pantalla de inicio personalizable
-        item {
-            SettingsSectionHeader(
-                title = "Pantalla de inicio",
-                icon = Icons.Filled.Home,
-                tint = themeColors.accent
-            )
-
-            SettingsCard(themeColors = themeColors) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            showHomeCustomization = true
-                        }
-                        .padding(vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(themeColors.accent.copy(alpha = 0.15f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Home,
-                                contentDescription = null,
-                                tint = themeColors.accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Secciones de inicio",
-                                color = themeColors.textPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Elige qué aparece y en qué orden",
-                                color = themeColors.textSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Abrir",
-                        color = themeColors.accent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            if (showHomeCustomization) {
-                HomeCustomizationSheet(
-                    preferences = homePreferences,
-                    playlists = appPlaylists,
-                    favoritePlaylistIds = favoritePlaylistIds,
-                    themeColors = themeColors,
-                    onMove = onMoveHomeSection,
-                    onToggle = onToggleHomeSection,
-                    onReset = onResetHomeSections,
-                    onToggleFavoritePlaylist = onToggleFavoritePlaylist,
-                    onDismiss = { showHomeCustomization = false }
-                )
-            }
-        }
-
+        // === 2. Reproducción y Audio ===
         // Section: Audio y Reproducción (Crossfade, Ecualizador DSP & Temporizador)
         item {
             SettingsSectionHeader(
-                title = "Audio y Reproducción",
+                title = "Reproducción y Audio",
                 icon = Icons.Filled.GraphicEq,
                 tint = themeColors.accent
             )
@@ -1730,15 +1086,9 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
 
-        // Section: Datos y Almacenamiento (Copia de Seguridad y Restauración)
-        
         // Section: Personalización de Letras Sincronizadas
         item {
-            SettingsSectionHeader(
-                title = "Personalización de Letras",
-                icon = Icons.Filled.FormatQuote,
-                tint = themeColors.accent
-            )
+            SettingsSubheader(title = "Personalización de Letras", icon = Icons.Filled.FormatQuote, themeColors = themeColors)
 
             SettingsCard(themeColors = themeColors) {
                 // Live Preview Card
@@ -1991,10 +1341,448 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
 
+        // === 3. Interfaz y Aspecto ===
+        // Section: Color de Acento Principal
+        item {
+            SettingsSectionHeader(
+                title = "Interfaz y Aspecto",
+                icon = Icons.Filled.Palette,
+                tint = themeColors.accent
+            )
+
+            SettingsCard(themeColors = themeColors) {
+                Text(
+                    text = "Elige tu color distintivo favorito",
+                    color = themeColors.textSecondary,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(bottom = 14.dp)
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            hexColorTarget = "accent"
+                        }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Color HEX personalizado",
+                        color = themeColors.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = HexColor.toHex(themePrefs.accentColor),
+                        color = themeColors.accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AccentPalette.forEach { (colorHex, name) ->
+                        val isSelected = themePrefs.accentColor == colorHex
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color(colorHex))
+                                .border(
+                                    width = if (isSelected) 3.dp else 1.dp,
+                                    color = if (isSelected) Color.White else Color.Transparent,
+                                    shape = CircleShape
+                                )
+                                .clickable {
+                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                    onUpdatePrefs { it.copy(accentColor = colorHex) }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = name,
+                                    tint = if (colorHex == 0xFFFFFFFFL) Color.Black else Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+
+        // Section: Color de Fondo Base (OLED / Oscuro)
+        item {
+            SettingsSubheader(title = "Color de Fondo Base", icon = Icons.Filled.Tune, themeColors = themeColors)
+
+            SettingsCard(themeColors = themeColors) {
+                Text(
+                    text = "Tonalidad base del sistema (OLED puro u oscuros profundos)",
+                    color = themeColors.textSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            hexColorTarget = "background"
+                        }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Color HEX personalizado",
+                        color = themeColors.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = HexColor.toHex(themePrefs.customBackground),
+                        color = themeColors.accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BackgroundTones.forEach { (bgHex, title) ->
+                        val isSelected = themePrefs.customBackground == bgHex
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isSelected) themeColors.accent else themeColors.background)
+                                .border(1.dp, if (isSelected) themeColors.accent else themeColors.separator, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                    onUpdatePrefs { it.copy(customBackground = bgHex) }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+
+        // Section: Tono de Tarjetas y Contenedores
+        item {
+            SettingsSubheader(title = "Tono de Tarjetas y Superficies", icon = Icons.Filled.Tune, themeColors = themeColors)
+
+            SettingsCard(themeColors = themeColors) {
+                Text(
+                    text = "Nivel de elevación de las tarjetas sobre el fondo",
+                    color = themeColors.textSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            hexColorTarget = "card"
+                        }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Color HEX personalizado",
+                        color = themeColors.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = HexColor.toHex(themePrefs.customCard),
+                        color = themeColors.accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CardTones.forEach { (cardHex, title) ->
+                        val isSelected = themePrefs.customCard == cardHex
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isSelected) themeColors.accent else themeColors.background)
+                                .border(1.dp, if (isSelected) themeColors.accent else themeColors.separator, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                    onUpdatePrefs { it.copy(customCard = cardHex) }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    color = themeColors.separator,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+
+                // Bordes discretos de 1 dp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Bordes discretos de 1 dp",
+                            color = themeColors.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Líneas de separación suave en tarjetas y dock",
+                            color = themeColors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Switch(
+                        checked = themePrefs.hasBorder,
+                        onCheckedChange = { chk -> onUpdatePrefs { it.copy(hasBorder = chk) } },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = themeColors.accent
+                        )
+                    )
+                }
+
+                HorizontalDivider(
+                    color = themeColors.separator,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+
+                // Respuesta háptica
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Respuesta háptica",
+                            color = themeColors.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Micro-ticks táctiles al pulsar botones y controles",
+                            color = themeColors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Switch(
+                        checked = themePrefs.hapticsEnabled,
+                        onCheckedChange = { chk -> onUpdatePrefs { it.copy(hapticsEnabled = chk) } },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = themeColors.accent
+                        )
+                    )
+                }
+
+                HorizontalDivider(color = themeColors.separator, modifier = Modifier.padding(vertical = 12.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            onOpenLiquidGlassSettings()
+                        }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Shader AGSL Liquid Glass",
+                            color = themeColors.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = if (themePrefs.liquidGlassConfig.isEnabled) "Activo • Modo ${themePrefs.liquidGlassConfig.colorMode.label}" else "Desactivado",
+                            color = themeColors.textSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = "Personalizar Shader",
+                        tint = themeColors.accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                HorizontalDivider(color = themeColors.separator, modifier = Modifier.padding(vertical = 12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Movimiento reducido",
+                            color = themeColors.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = if (reducedMotion) {
+                                "Activo • shaders AGSL desactivados"
+                            } else {
+                                "Desactiva los shaders AGSL y el movimiento ambiental (sigue la preferencia del sistema)"
+                            },
+                            color = themeColors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = reducedMotion,
+                        onCheckedChange = { checked ->
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            onToggleReducedMotion(checked)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = themeColors.accent
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+
+        // Section: Pantalla de inicio personalizable
+        item {
+            SettingsSubheader(title = "Pantalla de inicio", icon = Icons.Filled.Home, themeColors = themeColors)
+
+            SettingsCard(themeColors = themeColors) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            showHomeCustomization = true
+                        }
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(themeColors.accent.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Home,
+                                contentDescription = null,
+                                tint = themeColors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Secciones de inicio",
+                                color = themeColors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Elige qué aparece y en qué orden",
+                                color = themeColors.textSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Abrir",
+                        color = themeColors.accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            if (showHomeCustomization) {
+                HomeCustomizationSheet(
+                    preferences = homePreferences,
+                    playlists = appPlaylists,
+                    favoritePlaylistIds = favoritePlaylistIds,
+                    themeColors = themeColors,
+                    onMove = onMoveHomeSection,
+                    onToggle = onToggleHomeSection,
+                    onReset = onResetHomeSections,
+                    onToggleFavoritePlaylist = onToggleFavoritePlaylist,
+                    onDismiss = { showHomeCustomization = false }
+                )
+            }
+        }
+
+        // === 4. Conectividad (Cypher Connect) ===
         // Section: Cypher Connect (Control Remoto)
         item {
             SettingsSectionHeader(
-                title = "Cypher Connect",
+                title = "Conectividad (Cypher Connect)",
                 icon = Icons.Filled.Dns,
                 tint = themeColors.accent
             )
@@ -2032,82 +1820,140 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
 
-        // Section: Datos y Sincronización (.cypherpack)
+        // Section: Vinculación con YouTube Music & Google
         item {
-            SettingsSectionHeader(
-                title = "Sincronización y Datos (.cypherpack)",
-                icon = Icons.Filled.Storage,
-                tint = themeColors.accent
-            )
+            SettingsSubheader(title = "Sincronización YouTube Music (Google)", icon = Icons.Filled.CloudSync, themeColors = themeColors)
 
             SettingsCard(themeColors = themeColors) {
-                Text(
-                    text = "Sincronización Universal (.cypherpack)",
-                    color = themeColors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-                Text(
-                    text = "Empaqueta toda tu biblioteca, playlists y ajustes en un archivo .cypherpack universal compatible entre este móvil y el PC. Al abrirlo o importarlo en cualquier dispositivo se sincroniza todo al instante.",
-                    color = themeColors.textSecondary,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    modifier = Modifier.padding(bottom = 14.dp)
-                )
+                if (!ytSession.isLoggedIn) {
+                    Text(
+                        text = "Vincula tu cuenta de Google para sincronizar tus playlists, biblioteca remota y canciones con 'Me gusta' de YouTube Music.",
+                        color = themeColors.textSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                    Spacer(modifier = Modifier.height(14.dp))
+
                     Button(
                         onClick = {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            scope.launch {
-                                val path = withContext(Dispatchers.IO) { onExportZip() }
-                                Toast.makeText(
-                                    context,
-                                    if (path != null) "Paquete guardado en $path" else "No se pudo exportar el paquete",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
+                            onOpenYouTubeLogin()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .height(44.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.FileDownload,
+                            imageVector = Icons.Filled.Link,
                             contentDescription = null,
-                            tint = Color(0xFF14101A),
-                            modifier = Modifier.size(16.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Exportar .cypherpack", color = Color(0xFF14101A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Iniciar sesión con Google",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = Color(0xFF10B981),
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Conectado a YouTube Music",
+                                color = themeColors.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = ytSession.accountEmail ?: "Sesión InnerTube activa",
+                                color = themeColors.textSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
 
-                    Button(
-                        onClick = {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            importLauncher.launch(arrayOf("*/*"))
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = themeColors.background),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .border(1.dp, themeColors.separator, RoundedCornerShape(12.dp))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.FileUpload,
-                            contentDescription = null,
-                            tint = themeColors.accent,
-                            modifier = Modifier.size(16.dp)
+                    if (syncStatusMsg != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = syncStatusMsg,
+                            color = themeColors.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Importar", color = themeColors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                onSyncYouTube()
+                            },
+                            enabled = !isSyncingYouTube,
+                            colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                        ) {
+                            if (isSyncingYouTube) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Sync,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Sincronizar", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                onUnlinkYouTube()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = themeColors.background),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .border(1.dp, themeColors.separator, RoundedCornerShape(12.dp))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LinkOff,
+                                contentDescription = null,
+                                tint = Color(0xFFFF453A),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Desvincular", color = Color(0xFFFF453A), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -2115,11 +1961,72 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
 
+        // Section: Migración desde Spotify (archivo o enlace)
+        item {
+            SettingsSubheader(title = "Migrar desde Spotify", icon = Icons.Filled.MusicNote, themeColors = themeColors)
+
+            SettingsCard(themeColors = themeColors) {
+                Text(
+                    text = "Importa toda tu biblioteca con un ZIP que contenga todas tus playlists, o con un único CSV o JSON exportado gratis desde Spotify. Incluye playlists privadas y «Me gusta», sin cuenta ni Premium.",
+                    color = themeColors.textSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Button(
+                    onClick = {
+                        AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                        onImportSpotifyFile()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FileUpload,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Importar ZIP, CSV o JSON",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+
+                TextButton(
+                    onClick = {
+                        AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                        onOpenSpotifyImport()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Importar con un enlace de playlist",
+                        color = themeColors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+
+        // === 5. Almacenamiento y Caché ===
         // Section: Descargas
         item {
             SettingsSectionHeader(
-                title = "Descargas",
-                icon = Icons.Filled.CloudDownload,
+                title = "Almacenamiento y Caché",
+                icon = Icons.Filled.Storage,
                 tint = themeColors.accent
             )
 
@@ -2216,13 +2123,130 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
 
-        // Section: Diagnóstico y aviso legal
+        // Section: Datos y Sincronización (.cypherpack)
+        item {
+            SettingsSubheader(title = "Copias de seguridad (.cypherpack)", icon = Icons.Filled.CloudDownload, themeColors = themeColors)
+
+            SettingsCard(themeColors = themeColors) {
+                Text(
+                    text = "Sincronización Universal (.cypherpack)",
+                    color = themeColors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+                Text(
+                    text = "Empaqueta toda tu biblioteca, playlists y ajustes en un archivo .cypherpack universal compatible entre este móvil y el PC. Al abrirlo o importarlo en cualquier dispositivo se sincroniza todo al instante.",
+                    color = themeColors.textSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(bottom = 14.dp)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            scope.launch {
+                                val path = withContext(Dispatchers.IO) { onExportZip() }
+                                Toast.makeText(
+                                    context,
+                                    if (path != null) "Paquete guardado en $path" else "No se pudo exportar el paquete",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FileDownload,
+                            contentDescription = null,
+                            tint = Color(0xFF14101A),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Exportar .cypherpack", color = Color(0xFF14101A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    Button(
+                        onClick = {
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            importLauncher.launch(arrayOf("*/*"))
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = themeColors.background),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .border(1.dp, themeColors.separator, RoundedCornerShape(12.dp))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FileUpload,
+                            contentDescription = null,
+                            tint = themeColors.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Importar", color = themeColors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+
+        // === 6. Acerca de Cypher ===
         item {
             SettingsSectionHeader(
-                title = "Diagnóstico y legal",
-                icon = Icons.Filled.BugReport,
+                title = "Acerca de Cypher",
+                icon = Icons.Filled.Info,
                 tint = themeColors.accent
             )
+
+            SettingsCard(themeColors = themeColors) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Cypher Music",
+                            color = themeColors.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Versión ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Local-first",
+                            color = themeColors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Text(
+                        text = "GPL-3.0",
+                        color = themeColors.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(themeColors.accent.copy(alpha = 0.12f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+        // Section: Diagnóstico y aviso legal
+        item {
+            SettingsSubheader(title = "Diagnóstico y Aviso Legal", icon = Icons.Filled.BugReport, themeColors = themeColors)
 
             SettingsCard(themeColors = themeColors) {
                 Row(
@@ -2419,16 +2443,42 @@ fun SettingsScreen(
 private fun SettingsSectionHeader(title: String, icon: ImageVector, tint: Color) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(bottom = 10.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(tint.copy(alpha = 0.14f))
+                .border(1.dp, tint.copy(alpha = 0.25f), RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        }
         Text(
             text = title.uppercase(),
             color = tint,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
+            letterSpacing = 1.1.sp
+        )
+    }
+}
+
+@Composable
+private fun SettingsSubheader(title: String, icon: ImageVector, themeColors: ResolvedThemeColors) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(bottom = 8.dp, start = 2.dp)
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = themeColors.textSecondary, modifier = Modifier.size(14.dp))
+        Text(
+            text = title,
+            color = themeColors.textSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
         )
     }
 }

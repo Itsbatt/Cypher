@@ -107,16 +107,23 @@ fun CypherRemoteSheet(
     val trackArtwork = remoteState.currentTrack?.artworkUrl
     val isPlaying = remoteState.isPlaying
 
+    val themePrefs = com.cypher.music.data.LocalThemePreferences.current
+    val glassConfig = themePrefs.liquidGlassConfig
+    val blurRadiusDp = if (glassConfig.isEnabled) (24f * glassConfig.distortionScale.coerceIn(0.6f, 1.8f)).dp else 0.dp
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF14101A)
+        containerColor = cypherSheetContainerColor(themePrefs, baseColor = Color(0xFF14101A)),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
+        ApplySheetWindowBlur(enabled = glassConfig.isEnabled, blurRadiusDp = blurRadiusDp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .cypherGlassSheetSurface(themePrefs)
                 .padding(horizontal = 24.dp)
-                .padding(bottom = 36.dp),
+                .padding(top = 12.dp, bottom = 36.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(

@@ -63,6 +63,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.cypher.music.data.LocalThemePreferences
+import com.cypher.music.ui.components.ApplySheetWindowBlur
+import com.cypher.music.ui.components.cypherGlassSheetSurface
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -198,13 +201,19 @@ fun PlaylistDetailScreen(
               )
             }
 
+            val menuThemePrefs = LocalThemePreferences.current
             DropdownMenu(
               expanded = showMenu,
               onDismissRequest = { showMenu = false },
-              modifier = Modifier
-                .background(IosDarkCard)
-                .border(1.dp, IosDarkBorder, RoundedCornerShape(12.dp))
+              shape = RoundedCornerShape(16.dp),
+              containerColor = Color.Transparent,
+              shadowElevation = 12.dp,
+              modifier = Modifier.cypherGlassSheetSurface(
+                menuThemePrefs,
+                shape = RoundedCornerShape(16.dp)
+              )
             ) {
+              ApplySheetWindowBlur(enabled = menuThemePrefs.liquidGlassConfig.isEnabled, blurRadiusDp = 22.dp)
               DropdownMenuItem(
                 text = { Text("Editar playlist", color = Color.White) },
                 leadingIcon = {

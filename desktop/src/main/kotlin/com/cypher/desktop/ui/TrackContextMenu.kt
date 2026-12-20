@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.cypher.desktop.app.AppState
 import com.cypher.desktop.core.LibraryData
 import com.cypher.desktop.core.Playlist
+import com.cypher.desktop.ui.glass.cypherGlass
 
 /**
  * Modern context menu for songs with a cascading playlist submenu,
@@ -77,29 +78,36 @@ fun TrackContextMenu(
             onDismissRequest()
         },
         shape = RoundedCornerShape(16.dp),
-        containerColor = CypherColors.Surface,
-        border = BorderStroke(1.dp, CypherColors.Border.copy(alpha = 0.65f)),
+        containerColor = Color.Transparent,
+        border = null,
         shadowElevation = 14.dp
     ) {
-        TrackContextMenuContent(
-            view = view,
-            data = data,
-            accent = accent,
-            state = state,
-            showPlaylists = showPlaylists,
-            playlistQuery = playlistQuery,
-            onQueryChange = { playlistQuery = it },
-            onTogglePlaylists = { showPlaylists = !showPlaylists },
-            onHoverPlaylists = { showPlaylists = true },
-            onRemove = onRemove,
-            onMoveUp = onMoveUp,
-            onMoveDown = onMoveDown,
-            onClose = {
-                showPlaylists = false
-                playlistQuery = ""
-                onDismissRequest()
-            }
-        )
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .cypherGlass(accent = accent, cornerRadiusDp = 16f, opacity = 0.78f, density = 0.70f, strength = 0.85f)
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+        ) {
+            TrackContextMenuContent(
+                view = view,
+                data = data,
+                accent = accent,
+                state = state,
+                showPlaylists = showPlaylists,
+                playlistQuery = playlistQuery,
+                onQueryChange = { playlistQuery = it },
+                onTogglePlaylists = { showPlaylists = !showPlaylists },
+                onHoverPlaylists = { showPlaylists = true },
+                onRemove = onRemove,
+                onMoveUp = onMoveUp,
+                onMoveDown = onMoveDown,
+                onClose = {
+                    showPlaylists = false
+                    playlistQuery = ""
+                    onDismissRequest()
+                }
+            )
+        }
     }
 }
 
@@ -120,9 +128,7 @@ fun TrackContextMenuContent(
     onClose: () -> Unit
 ) {
     Row(
-        modifier = Modifier
-            .background(CypherColors.Surface, RoundedCornerShape(16.dp))
-            .padding(6.dp),
+        modifier = Modifier.padding(6.dp),
         verticalAlignment = Alignment.Top
     ) {
         // Left Submenu: Playlist selector with search and "+ Nueva lista"

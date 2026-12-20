@@ -22,11 +22,8 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FileDownloadDone
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -51,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.cypher.music.data.LocalThemePreferences
 import com.cypher.music.model.AudioSourceType
 import com.cypher.music.model.Track
 import com.cypher.music.playback.MediaCacheManager
@@ -78,6 +77,9 @@ fun CypherContextMenu(
     onDeleteDownload: ((Track) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val themePrefs = LocalThemePreferences.current
+    val glassConfig = themePrefs.liquidGlassConfig
+    val blurRadiusDp = if (glassConfig.isEnabled) (24f * glassConfig.distortionScale.coerceIn(0.6f, 1.8f)).dp else 0.dp
     val downloadProgressMap by MediaCacheManager.downloadProgressMap.collectAsState()
     val downloadedTrackIds by MediaCacheManager.downloadedTrackIds.collectAsState()
 
@@ -89,25 +91,36 @@ fun CypherContextMenu(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xF21C1C1E),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 10.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(alpha = 0.25f))
-            )
-        },
+        containerColor = cypherSheetContainerColor(themePrefs),
+        dragHandle = null,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
-        Column(
+        ApplySheetWindowBlur(enabled = glassConfig.isEnabled, blurRadiusDp = blurRadiusDp)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 36.dp)
+                .cypherGlassSheetSurface(themePrefs)
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 36.dp)
+            ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.25f))
+                )
+            }
             // Track Hero Header
             Row(
                 modifier = Modifier
@@ -230,31 +243,10 @@ fun CypherContextMenu(
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp, modifier = Modifier.padding(start = 54.dp))
 
                 ContextMenuItem(
-                    icon = Icons.Filled.QueuePlayNext,
-                    title = "Reproducir a continuación",
-                    onClick = {
-                        onPlayNext()
-                        onDismiss()
-                    }
-                )
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp, modifier = Modifier.padding(start = 54.dp))
-
-                ContextMenuItem(
                     icon = Icons.AutoMirrored.Filled.QueueMusic,
                     title = "Añadir a la cola",
                     onClick = {
                         onAddToQueue()
-                        onDismiss()
-                    }
-                )
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp, modifier = Modifier.padding(start = 54.dp))
-
-                ContextMenuItem(
-                    icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    title = if (isFavorite) "Eliminar de favoritos" else "Añadir a favoritos",
-                    iconTint = if (isFavorite) AppleMusicRed else IosDarkTextPrimary,
-                    onClick = {
-                        onToggleFavorite()
                         onDismiss()
                     }
                 )
@@ -324,6 +316,7 @@ fun CypherContextMenu(
                     }
                 )
             }
+        }
         }
     }
 }

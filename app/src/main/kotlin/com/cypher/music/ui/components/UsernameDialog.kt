@@ -63,14 +63,27 @@ fun UsernameDialog(
 ) {
     var name by remember(currentName) { mutableStateOf(currentName) }
     var pickedAvatarUri by remember(currentAvatarUri) { mutableStateOf<Uri?>(null) }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var clearAvatar by remember(currentAvatarUri) { mutableStateOf(false) }
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            pickedAvatarUri = uri
-            clearAvatar = false
+            pendingCropUri = uri
         }
+    }
+
+    pendingCropUri?.let { cropSource ->
+        AvatarCropDialog(
+            sourceUri = cropSource,
+            themeColors = themeColors,
+            onConfirm = { croppedUri ->
+                pickedAvatarUri = croppedUri
+                clearAvatar = false
+                pendingCropUri = null
+            },
+            onDismiss = { pendingCropUri = null }
+        )
     }
     val previewUri = when {
         clearAvatar -> null

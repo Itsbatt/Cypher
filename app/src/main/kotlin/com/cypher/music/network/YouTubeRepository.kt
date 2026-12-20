@@ -10,7 +10,11 @@ import com.cypher.music.network.innertube.PagedResult
 import com.cypher.music.network.innertube.RemotePlaylist
 import com.cypher.music.network.streaming.StreamResolvers
 import com.cypher.music.network.streaming.YouTubeHttp
+import com.cypher.shared.recommendations.RecommendationDiversifier
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
@@ -527,42 +531,100 @@ class YouTubeRepository {
                 .filter { it.id !in blockedIds }
                 .take(limit)
 
-            if (nextTracks.isNotEmpty()) return@withContext nextTracks
+            if (nextTracks.isNotEmpty()) {
+                return@withContext RecommendationDiversifier.diversifySequence(
+                    tracks = nextTracks,
+                    idOf = { it.id },
+                    artistOf = { it.artist },
+                    seedArtist = seedTrack.artist
+                )
+            }
         }
 
         // Fallback when YouTube omits RDAMVM panel for a track
-        runCatching {
+        val fallbackTracks = runCatching {
             searchTracks("${seedTrack.artist} ${seedTrack.title} mix")
                 .filter { it.id !in blockedIds }
                 .take(limit)
         }.getOrDefault(emptyList())
+        RecommendationDiversifier.diversifySequence(
+            tracks = fallbackTracks,
+            idOf = { it.id },
+            artistOf = { it.artist },
+            seedArtist = seedTrack.artist
+        )
     }
 
     suspend fun getSmartRecommendations(
         favoriteArtists: List<String>,
         favoriteGenres: List<String>
     ): List<Track> = withContext(Dispatchers.IO) {
-        val normalizedArtists = favoriteArtists.map { ArtistNormalizer.normalize(it) }.distinct()
-        val results = mutableListOf<Track>()
+        val normalizedArtists = favoriteArtists
+            .map { ArtistNormalizer.normalize(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
 
-        // 1. Query for each top artist
-        for (artist in normalizedArtists.take(3)) {
-            val tracks = searchTracks("$artist mix canciones")
-            results.addAll(tracks.take(6))
-        }
+        val artistTracks = mutableListOf<Track>()
+        val relatedArtistTracks = mutableListOf<Track>()
+        val genreTracks = mutableListOf<Track>()
 
-        // 2. Query for favorite genres if artists are few
-        if (results.size < 10) {
-            for (genre in favoriteGenres.take(2)) {
-                val genreTracks = searchTracks("$genre mejores exitos")
-                results.addAll(genreTracks.take(4))
+        coroutineScope {
+            // 1. Tracks from current/favorite artists
+            val artistJobs = normalizedArtists.take(3).map { artist ->
+                async {
+                    runCatching { searchTracks("$artist mix canciones").take(5) }
+                        .getOrDefault(emptyList())
+                }
             }
+
+            // 2. Related/similar artists discovered from the top artist's YouTube profile
+            val relatedJob = async {
+                val seedArtist = normalizedArtists.firstOrNull() ?: return@async emptyList<Track>()
+                val profile = runCatching { YouTubeArtistClient.fetchProfile(seedArtist) }.getOrNull()
+                val relatedNames = profile?.relatedArtists
+                    ?.map { it.name.trim() }
+                    ?.filter { name ->
+                        name.isNotBlank() &&
+                            normalizedArtists.none { ArtistNormalizer.areSameArtist(it, name) }
+                    }
+                    ?.distinct()
+                    ?.take(3)
+                    .orEmpty()
+
+                relatedNames.map { relatedName ->
+                    async {
+                        runCatching { searchTracks("$relatedName canciones").take(4) }
+                            .getOrDefault(emptyList())
+                    }
+                }.awaitAll().flatten()
+            }
+
+            // 3. Variety of tracks matching the user's genres
+            val genreJobs = favoriteGenres.take(3).map { genre ->
+                async {
+                    runCatching { searchTracks("$genre mejores exitos").take(5) }
+                        .getOrDefault(emptyList())
+                }
+            }
+
+            artistTracks.addAll(artistJobs.awaitAll().flatten())
+            relatedArtistTracks.addAll(relatedJob.await())
+            genreTracks.addAll(genreJobs.awaitAll().flatten())
         }
 
-        if (results.isEmpty()) {
+        val combined = RecommendationDiversifier.interleaveAndDiversify(
+            artistTracks = artistTracks,
+            relatedArtistTracks = relatedArtistTracks,
+            genreTracks = genreTracks,
+            idOf = { it.id },
+            artistOf = { it.artist },
+            limit = 24
+        )
+
+        if (combined.isEmpty()) {
             return@withContext getDefaultFeaturedTracks()
         }
 
-        return@withContext results.distinctBy { it.id }
+        return@withContext combined
     }
 }

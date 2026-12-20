@@ -142,66 +142,6 @@ fun ListenNowScreen(
             }
         }
 
-        if (listeningStats.totalListeningMs > 0 || listeningStats.topArtists.isNotEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(themeColors.cardBackground)
-                        .border(1.dp, themeColors.separator, RoundedCornerShape(14.dp))
-                        .clickable {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            onOpenSettings()
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f, fill = false),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(themeColors.accent.copy(alpha = 0.15f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.BarChart,
-                                    contentDescription = null,
-                                    tint = themeColors.accent,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "${listeningStats.formattedTotalTime} escuchadas · ${listeningStats.totalPlays} reproducciones",
-                                color = themeColors.textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = "Ver detalles →",
-                            color = themeColors.accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-        }
-
         homeSections.filter { it.enabled }.forEach { entry ->
             when (entry.section) {
                 HomeSection.RECOMMENDATIONS -> item(key = "home_recommendations") {

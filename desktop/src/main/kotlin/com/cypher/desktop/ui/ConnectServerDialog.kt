@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.cypher.desktop.app.AppState
+import com.cypher.desktop.ui.glass.cypherGlass
 import java.awt.Desktop
 import java.net.URI
 
@@ -62,7 +63,7 @@ fun ConnectServerDialog(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.75f))
+                .background(Color.Black.copy(alpha = 0.55f))
                 .clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center
         ) {
@@ -70,8 +71,8 @@ fun ConnectServerDialog(
                 Modifier
                     .width(420.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFF16121E))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
+                    .cypherGlass(accent = accent, cornerRadiusDp = 24f, opacity = 0.78f, density = 0.70f, strength = 0.90f)
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
                     .clickable(enabled = false) {}
                     .padding(24.dp)
             ) {

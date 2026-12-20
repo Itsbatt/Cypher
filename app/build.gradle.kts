@@ -35,8 +35,8 @@ android {
     targetSdk = 36
     // Nombre pedido para la publicación en la tienda. El código baja de nombre pero
     // sigue subiendo, porque Google no acepta un código repetido.
-    versionCode = 36
-    versionName = "1.7.2"
+    versionCode = 37
+    versionName = "1.7.3"
 
     // Identifies this exact compilation inside the APK. Two builds that only differ in
     // timestamp get a different id, so a rebuilt 1.0.6 can be told apart from the first one.
@@ -176,11 +176,6 @@ dependencies {
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.espresso.core)
   androidTestImplementation(libs.androidx.room.testing)
-
-  // Navigation
-  implementation(libs.androidx.navigation3.ui)
-  implementation(libs.androidx.navigation3.runtime)
-  implementation(libs.androidx.lifecycle.viewmodel.navigation3)
 
   // Media3 & Background Audio
   implementation(libs.media3.exoplayer)

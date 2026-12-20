@@ -83,6 +83,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.cypher.music.data.LocalThemePreferences
+import com.cypher.music.ui.components.ApplySheetWindowBlur
+import com.cypher.music.ui.components.cypherGlassSheetSurface
 import com.cypher.music.data.Playlist
 import com.cypher.music.data.ThemePreferences
 import com.cypher.music.data.toTrackCountString
@@ -678,11 +681,19 @@ private fun PlaylistsFullListView(
                         )
                     }
 
+                    val sortMenuPrefs = LocalThemePreferences.current
                     DropdownMenu(
                         expanded = showSortMenu,
                         onDismissRequest = { showSortMenu = false },
-                        modifier = Modifier.background(Color(0xFF222226))
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = Color.Transparent,
+                        shadowElevation = 12.dp,
+                        modifier = Modifier.cypherGlassSheetSurface(
+                            sortMenuPrefs,
+                            shape = RoundedCornerShape(16.dp)
+                        )
                     ) {
+                        ApplySheetWindowBlur(enabled = sortMenuPrefs.liquidGlassConfig.isEnabled, blurRadiusDp = 22.dp)
                         DropdownMenuItem(
                             text = { Text("Recientes", color = Color.White) },
                             onClick = { sortBy = "updated"; showSortMenu = false }
@@ -1020,11 +1031,19 @@ private fun TracksFullListView(
                     )
                 }
 
+                val sortMenuPrefs = LocalThemePreferences.current
                 DropdownMenu(
                     expanded = showSortMenu,
                     onDismissRequest = { showSortMenu = false },
-                    modifier = Modifier.background(Color(0xFF222226))
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = Color.Transparent,
+                    shadowElevation = 12.dp,
+                    modifier = Modifier.cypherGlassSheetSurface(
+                        sortMenuPrefs,
+                        shape = RoundedCornerShape(16.dp)
+                    )
                 ) {
+                    ApplySheetWindowBlur(enabled = sortMenuPrefs.liquidGlassConfig.isEnabled, blurRadiusDp = 22.dp)
                     TrackSortKey.values().forEach { key ->
                         DropdownMenuItem(
                             text = {

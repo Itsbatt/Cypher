@@ -142,7 +142,7 @@ compose.desktop {
                 "-XX:MaxHeapFreeRatio=25"
             )
             packageName = "CypherMusic"
-            packageVersion = "1.7.0"
+            packageVersion = "1.7.1"
             description = "Cypher Music Desktop"
             vendor = "itsbatt"
             windows {

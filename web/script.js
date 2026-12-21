@@ -137,19 +137,32 @@
 
   const labelForAsset = (name) => {
     const lower = name.toLowerCase();
-    if (lower.includes('arm64')) return 'Recomendado';
     if (lower.includes('universal')) return 'Universal';
+    if (lower.includes('arm64')) return 'Recomendado';
+    if (lower.includes('armeabi')) return '32-bit (v7a)';
     if (lower.endsWith('.msi')) return 'Instalador';
     if (lower.includes('portable') && lower.endsWith('.zip')) return 'Portable';
     if (lower.includes('sha256')) return 'Verificación';
     return 'Descarga';
   };
 
+  const assetPriority = (name) => {
+    const lower = name.toLowerCase();
+    if (lower.includes('universal') && lower.endsWith('.apk')) return 1;
+    if (lower.includes('arm64') && lower.endsWith('.apk')) return 2;
+    if (lower.endsWith('.msi')) return 3;
+    if (lower.includes('portable') && lower.endsWith('.zip')) return 4;
+    if (lower.includes('armeabi') && lower.endsWith('.apk')) return 5;
+    if (lower.includes('sha256')) return 6;
+    return 7;
+  };
+
   const renderReleaseFiles = (container, release) => {
     if (!container || !release || !Array.isArray(release.assets) || release.assets.length === 0) return;
     const preferred = release.assets
       .filter((a) => /\.(apk|msi|zip|txt)$/i.test(a.name))
-      .slice(0, 3);
+      .sort((a, b) => assetPriority(a.name) - assetPriority(b.name))
+      .slice(0, 4);
     if (preferred.length === 0) return;
 
     container.innerHTML = '';
@@ -157,14 +170,13 @@
       const li = document.createElement('li');
       const link = document.createElement('a');
       link.href = asset.browser_download_url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
+      link.setAttribute('download', '');
 
       const code = document.createElement('code');
       code.textContent = asset.name;
 
       const span = document.createElement('span');
-      span.textContent = `${labelForAsset(asset.name)} ↗`;
+      span.textContent = `${labelForAsset(asset.name)} ↓`;
 
       link.appendChild(code);
       link.appendChild(span);

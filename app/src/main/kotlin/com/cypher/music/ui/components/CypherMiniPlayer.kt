@@ -63,6 +63,7 @@ import com.cypher.music.data.ThemePreferences
 import com.cypher.music.playback.PlayerState
 import com.cypher.music.ui.theme.IosDarkBorder
 import com.cypher.music.ui.theme.IosDarkPlayerGlass
+import com.cypher.music.ui.theme.vividConnectAccent
 import com.cypher.music.ui.theme.IosDarkTextSecondary
 import com.cypher.music.ui.utils.AppHaptics
 
@@ -248,17 +249,18 @@ fun CypherMiniPlayer(
                             )
                             Spacer(modifier = Modifier.height(1.dp))
                             if (isRemoteActive) {
+                                val connectAccent = remember(accentColor) { accentColor.vividConnectAccent() }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Filled.Computer,
                                         contentDescription = "PC",
-                                        tint = Color(0xFF30D158),
+                                        tint = connectAccent,
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "Reproduciendo en PC • ${shownTrack.artist}",
-                                        color = Color(0xFF30D158),
+                                        color = connectAccent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,

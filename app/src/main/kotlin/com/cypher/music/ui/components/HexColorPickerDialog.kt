@@ -47,13 +47,14 @@ fun HexColorPickerDialog(
     title: String,
     initialColor: Long,
     accentColor: Color,
+    initiallyShowVisualPicker: Boolean = true,
     onDismiss: () -> Unit,
     onConfirm: (Long) -> Unit
 ) {
     var text by remember(initialColor) { mutableStateOf(HexColor.toHex(initialColor)) }
     var hsv by remember(initialColor) { mutableStateOf(HsvColor.fromArgb(initialColor)) }
     var alpha by remember(initialColor) { mutableIntStateOf(((initialColor ushr 24) and 0xFF).toInt()) }
-    var showVisualPicker by remember { mutableStateOf(false) }
+    var showVisualPicker by remember(initialColor) { mutableStateOf(initiallyShowVisualPicker) }
     val parsed = HexColor.parse(text)
 
     AlertDialog(

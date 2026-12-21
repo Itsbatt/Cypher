@@ -203,8 +203,8 @@
 
     const heroBadge = document.getElementById('heroVersionBadge');
     if (heroBadge && (androidVer || desktopVer)) {
-      const aLabel = androidVer || 'v1.7.2';
-      const dLabel = desktopVer || 'v1.7.0';
+      const aLabel = androidVer || 'v1.7.4';
+      const dLabel = desktopVer || 'v1.7.2';
       heroBadge.textContent = `Android ${aLabel} · Windows ${dLabel} · GPL-3.0`;
     }
   };

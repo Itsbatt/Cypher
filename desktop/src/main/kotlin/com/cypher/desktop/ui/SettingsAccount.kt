@@ -19,10 +19,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -64,17 +71,89 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.rounded.ChevronRight
 
+private enum class PcSettingsCategory(val title: String, val subtitle: String) {
+    PERSONALIZATION("Personalización", "Acento adaptativo, paleta de colores, cristal del dock, letras y fondo"),
+    PLAYBACK("Reproducción y Audio", "Volumen inicial, autoplay infinito, ecualizador y procesamiento nativo"),
+    CONNECTIVITY("Conectividad y Escritorio", "Cypher Connect, Discord Rich Presence, bandeja y atajos globales"),
+    LIBRARY("Biblioteca y Datos", "Carpetas locales, escaneo, copias de seguridad .cypherpack y exportación"),
+    SYSTEM("Sistema y Actualizaciones", "Herramientas (yt-dlp / VLC), modo portable y actualizaciones")
+}
+
 @Composable
 fun SettingsView(ui: UiState, accent: Color, state: AppState) {
     val scope = rememberCoroutineScope()
+    var activeCategory by remember { mutableStateOf<PcSettingsCategory?>(null) }
+    val scrollState = rememberScrollState()
+
+    LaunchedEffect(activeCategory) {
+        scrollState.scrollTo(0)
+    }
+
     Column(
             Modifier.fillMaxSize()
                 // The dock floats over the window, so the settings viewport stops above it:
                 // content can never slide under the player.
                 .padding(bottom = 110.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(bottom = 18.dp)
         ) {
+        if (activeCategory != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accent.copy(alpha = 0.16f))
+                        .clickable { activeCategory = null }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = accent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Ajustes", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    activeCategory!!.title,
+                    color = CypherColors.TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        } else {
+            SectionHeader("CONFIGURACIÓN", accent)
+            SettingsCard {
+                val entries = listOf(
+                    PcSettingsCategory.PERSONALIZATION to Icons.Rounded.Palette,
+                    PcSettingsCategory.PLAYBACK to Icons.Rounded.GraphicEq,
+                    PcSettingsCategory.CONNECTIVITY to Icons.Rounded.Smartphone,
+                    PcSettingsCategory.LIBRARY to Icons.Rounded.Folder,
+                    PcSettingsCategory.SYSTEM to Icons.Rounded.Tune
+                )
+                entries.forEachIndexed { idx, (category, icon) ->
+                    PcSettingsCategoryRow(
+                        title = category.title,
+                        subtitle = category.subtitle,
+                        icon = icon,
+                        accent = accent,
+                        onClick = { activeCategory = category }
+                    )
+                    if (idx < entries.lastIndex) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .height(1.dp)
+                                .background(CypherColors.Separator)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (activeCategory == PcSettingsCategory.PLAYBACK) {
         SectionHeader("REPRODUCCIÓN", accent)
         SettingsCard {
             Text("Volumen inicial", color = CypherColors.TextPrimary, fontSize = 13.sp)
@@ -109,8 +188,10 @@ fun SettingsView(ui: UiState, accent: Color, state: AppState) {
                 color = CypherColors.TextTertiary,
                 fontSize = 11.sp
             )
-        }
+        } // end REPRODUCCIÓN
+        } // end PLAYBACK top
 
+        if (activeCategory == PcSettingsCategory.PERSONALIZATION) {
         SectionHeader("APARIENCIA", accent)
         SettingsCard {
             Text("Cristal del dock", color = CypherColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -373,8 +454,10 @@ fun SettingsView(ui: UiState, accent: Color, state: AppState) {
             }
             Spacer(Modifier.height(8.dp))
             Text("Se aplica al instante y se guarda como preferencia.", color = CypherColors.TextTertiary, fontSize = 10.sp)
-        }
+        } // end FONDO
+        } // end PERSONALIZATION
 
+        if (activeCategory == PcSettingsCategory.LIBRARY) {
         // The rail keeps four destinations; the rest of the screens live here instead of
         // competing with the music for a spot on the left edge.
         SectionHeader("BIBLIOTECA LOCAL", accent)
@@ -465,8 +548,10 @@ fun SettingsView(ui: UiState, accent: Color, state: AppState) {
                 Spacer(Modifier.height(8.dp))
                 Text(ui.notice ?: ui.backupNotice.orEmpty(), color = CypherColors.TextSecondary, fontSize = 10.sp)
             }
-        }
+        } // end DATOS
+        } // end LIBRARY
 
+        if (activeCategory == PcSettingsCategory.SYSTEM) {
         SectionHeader("HERRAMIENTAS", accent)
         SettingsCard {
             Text(
@@ -532,8 +617,10 @@ fun SettingsView(ui: UiState, accent: Color, state: AppState) {
                     fontSize = 11.sp
                 )
             }
-        }
+        } // end HERRAMIENTAS
+        } // end SYSTEM top
 
+        if (activeCategory == PcSettingsCategory.CONNECTIVITY) {
         SectionHeader("INTEGRACIÓN Y ESCRITORIO", accent)
         SettingsCard {
             Row(
@@ -716,8 +803,10 @@ fun SettingsView(ui: UiState, accent: Color, state: AppState) {
                     }
                 }
             }
-        }
+        } // end INTEGRACIÓN Y ESCRITORIO
+        } // end CONNECTIVITY top
 
+        if (activeCategory == PcSettingsCategory.PLAYBACK) {
         SectionHeader("ECUALIZADOR Y PROCESAMIENTO NATIVO", accent)
         SettingsCard {
             Row(
@@ -783,8 +872,10 @@ fun SettingsView(ui: UiState, accent: Color, state: AppState) {
                     modifier = Modifier.fillMaxWidth().height(22.dp)
                 )
             }
-        }
+        } // end ECUALIZADOR
+        } // end PLAYBACK bottom
 
+        if (activeCategory == PcSettingsCategory.CONNECTIVITY) {
         SectionHeader("CYPHER CONNECT", accent)
         SettingsCard {
             Text("Control remoto desde el móvil (Cypher Remote)", color = CypherColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -806,9 +897,10 @@ fun SettingsView(ui: UiState, accent: Color, state: AppState) {
                 }
                 Text("IP LAN: ${state.connectServer.lanIp}:8484", color = CypherColors.TextSecondary, fontSize = 11.sp)
             }
-        }
+        } // end CYPHER CONNECT
+        } // end CONNECTIVITY bottom
 
-        if (ui.updateState.isMsi) {
+        if (activeCategory == PcSettingsCategory.SYSTEM && ui.updateState.isMsi) {
             SectionHeader("ACTUALIZACIONES", accent)
             SettingsCard {
                 Text("Cypher PC para Windows", color = CypherColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -888,6 +980,46 @@ fun SettingsView(ui: UiState, accent: Color, state: AppState) {
 
         Spacer(Modifier.height(12.dp))
         Text("Cypher Desktop ${com.cypher.desktop.core.DesktopUpdater.CURRENT_VERSION} · biblioteca local-first", color = CypherColors.TextTertiary, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun PcSettingsCategoryRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (hovered) Color.White.copy(alpha = 0.05f) else Color.Transparent)
+            .hoverable(interaction)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = CypherColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = CypherColors.TextTertiary, fontSize = 11.sp)
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = CypherColors.TextTertiary, modifier = Modifier.size(18.dp))
     }
 }
 

@@ -1,7 +1,9 @@
 package com.cypher.music.playback
 
 import android.content.Context
+import android.media.AudioManager
 import android.net.ConnectivityManager
+import android.os.Build
 import com.cypher.music.model.AudioSourceType
 import com.cypher.music.model.Track
 import com.cypher.music.data.room.CypherDatabase
@@ -41,6 +43,10 @@ class CypherConnectManager private constructor(private val context: Context) {
     private var remotePort: Int = prefs.getInt("last_pc_port", 8484)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
+    private var phonePushJob: Job? = null
+    private var phoneCommandJob: Job? = null
+    @Volatile
+    private var pcControllingPhone: Boolean = false
     private val youTubeRepository by lazy { YouTubeRepository() }
     @Volatile
     private var lastHandledHandoffId: Long = 0L
@@ -227,6 +233,9 @@ class CypherConnectManager private constructor(private val context: Context) {
     fun disconnect() {
         wantConnected = false
         pollJob?.cancel()
+        phonePushJob?.cancel()
+        phoneCommandJob?.cancel()
+        pcControllingPhone = false
         _isRemoteActive.value = false
         prefs.edit().putBoolean("remote_active", false).apply()
         _isConnected.value = false
@@ -727,6 +736,330 @@ class CypherConnectManager private constructor(private val context: Context) {
                 delay(if (_isConnected.value) 3000L else 5000L)
             }
         }
+        startPhoneStatusPushLoop(ip)
+        startPhoneCommandLoop(ip)
+    }
+
+    // ------------------------------------------------ control del móvil desde el PC
+
+    private fun localDeviceName(): String {
+        val model = Build.MODEL?.trim().orEmpty()
+        val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
+        if (model.isBlank()) return "Cypher Móvil"
+        return if (manufacturer.isNotBlank() && !model.startsWith(manufacturer, ignoreCase = true)) {
+            "${manufacturer.replaceFirstChar { it.uppercase() }} $model"
+        } else {
+            model
+        }
+    }
+
+    private fun currentPhoneVolume(): Float {
+        return runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 0.8f
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+        }.getOrDefault(0.8f)
+    }
+
+    private fun setLocalPhoneVolume(fraction: Float) {
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val target = (fraction.coerceIn(0f, 1f) * max).toInt().coerceIn(0, max)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        }
+    }
+
+    private fun startPhoneStatusPushLoop(ip: String) {
+        phonePushJob?.cancel()
+        phonePushJob = scope.launch {
+            while (isActive && wantConnected) {
+                val targetIp = _pcIp.value ?: ip
+                if (_isConnected.value) {
+                    runCatching { pushPhoneStatusOnce(targetIp) }
+                }
+                delay(if (pcControllingPhone) 900L else 2800L)
+            }
+        }
+    }
+
+    private fun pushPhoneStatusOnce(ip: String) {
+        val manager = MusicPlayerManager.activeInstance
+        val st = manager?.state?.value
+        val track = st?.currentTrack
+        val posMs = manager?.playbackPositionMs?.value ?: st?.currentPositionMs ?: 0L
+        val durMs = st?.durationMs?.coerceAtLeast(track?.durationMs ?: 0L) ?: (track?.durationMs ?: 0L)
+        val queueArray = org.json.JSONArray()
+        st?.queue?.take(200)?.forEach { item ->
+            queueArray.put(JSONObject().apply {
+                put("id", item.id)
+                put("title", item.title)
+                put("artist", item.artist)
+                item.displayArtworkUrl?.takeIf { it.isNotBlank() }?.let { put("artwork", it) }
+                put("durationMs", item.durationMs)
+            })
+        }
+        val payload = JSONObject().apply {
+            put("deviceId", localDeviceId())
+            put("deviceName", localDeviceName())
+            val vid = track?.let { ConnectPayload.videoIdFor(it) }?.takeIf { it.isNotBlank() }
+            if (vid != null) put("videoId", vid)
+            put("title", track?.title ?: "")
+            put("artist", track?.artist ?: "")
+            put("album", track?.album ?: "")
+            track?.displayArtworkUrl?.takeIf { it.isNotBlank() }?.let { put("artwork", it) }
+            put("playing", st?.isPlaying == true)
+            put("positionMs", posMs)
+            put("durationMs", durMs)
+            put("volume", currentPhoneVolume().toDouble())
+            put("queue", queueArray)
+            put("queueIndex", st?.queueIndex ?: -1)
+            put("shuffle", st?.isShuffle == true)
+            put("repeat", when (st?.repeatMode) {
+                RepeatMode.ALL -> "ALL"
+                RepeatMode.ONE -> "ONE"
+                else -> "OFF"
+            })
+            put("isControllingPc", _isRemoteActive.value)
+        }
+        val conn = URL("http://$ip:$remotePort/api/phone/status").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 2500
+            conn.readTimeout = 3000
+            conn.setRequestProperty("Connection", "close")
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode == 200) {
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val resp = runCatching { JSONObject(text) }.getOrNull()
+                if (resp != null) {
+                    pcControllingPhone = resp.optBoolean("pcControllingPhone", false)
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun startPhoneCommandLoop(ip: String) {
+        phoneCommandJob?.cancel()
+        phoneCommandJob = scope.launch {
+            var lastCmdId = -1L
+            while (isActive && wantConnected) {
+                val targetIp = _pcIp.value ?: ip
+                if (!_isConnected.value) {
+                    delay(2000L)
+                    continue
+                }
+                val ok = runCatching {
+                    val conn = URL("http://$targetIp:$remotePort/api/phone/commands?after=$lastCmdId")
+                        .openConnection() as HttpURLConnection
+                    try {
+                        conn.requestMethod = "GET"
+                        conn.connectTimeout = 3000
+                        conn.readTimeout = 16000
+                        conn.setRequestProperty("Connection", "close")
+                        if (conn.responseCode != 200) return@runCatching false
+                        val text = conn.inputStream.bufferedReader().use { it.readText() }
+                        val obj = JSONObject(text)
+                        val latestId = obj.optLong("latestId", lastCmdId)
+                        if (lastCmdId < 0L) {
+                            lastCmdId = latestId
+                            return@runCatching true
+                        }
+                        val cmds = obj.optJSONArray("commands")
+                        var executedAny = false
+                        if (cmds != null && cmds.length() > 0) {
+                            for (i in 0 until cmds.length()) {
+                                val cmd = cmds.optJSONObject(i) ?: continue
+                                val id = cmd.optLong("id", 0L)
+                                if (id > lastCmdId) {
+                                    lastCmdId = id
+                                    executePhoneCommand(cmd)
+                                    executedAny = true
+                                }
+                            }
+                        }
+                        if (latestId > lastCmdId) lastCmdId = latestId
+                        if (executedAny) {
+                            delay(150L)
+                            runCatching { pushPhoneStatusOnce(targetIp) }
+                        }
+                        true
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrDefault(false)
+                if (!ok) delay(1500L)
+            }
+        }
+    }
+
+    private suspend fun resolveTrackFromPcPayload(obj: JSONObject): Track? {
+        val rawVid = obj.optString("videoId").takeIf { it.isNotBlank() && it != "null" }
+        val cleanVid = rawVid?.let { extractCleanVideoId(it) }?.takeIf { it.isNotBlank() }
+        val title = obj.optString("title", "").ifBlank { "Cypher PC" }
+        val artist = obj.optString("artist", "")
+        val album = obj.optString("album", "Cypher")
+        val artwork = obj.optString("artwork").takeIf { it.isNotBlank() && it != "null" }
+        val durationMs = obj.optLong("durationMs", 0L)
+        val query = obj.optString("query", "").ifBlank {
+            listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
+        }
+        return if (cleanVid != null) {
+            Track(
+                id = "yt_$cleanVid",
+                title = title,
+                artist = artist.ifBlank { "Cypher PC" },
+                album = album,
+                durationMs = durationMs,
+                artworkUrl = artwork,
+                streamUrl = cleanVid,
+                sourceType = AudioSourceType.YOUTUBE
+            )
+        } else if (query.isNotBlank()) {
+            runCatching { youTubeRepository.searchTracks(query).firstOrNull() }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    private suspend fun executePhoneCommand(cmd: JSONObject) {
+        val action = cmd.optString("action", "")
+        val value = cmd.optString("value", "").takeIf { it.isNotBlank() && it != "null" }
+        val manager = MusicPlayerManager.activeInstance
+
+        when (action) {
+            "set_remote_active" -> {
+                if (value == "false" && _isRemoteActive.value) {
+                    withContext(Dispatchers.Main) {
+                        _isRemoteActive.value = false
+                        prefs.edit().putBoolean("remote_active", false).apply()
+                    }
+                }
+            }
+            "play" -> withContext(Dispatchers.Main) {
+                if (_isRemoteActive.value) {
+                    _isRemoteActive.value = false
+                    prefs.edit().putBoolean("remote_active", false).apply()
+                }
+                manager?.resumeLastSession()
+            }
+            "pause" -> withContext(Dispatchers.Main) {
+                manager?.pause()
+            }
+            "toggle" -> withContext(Dispatchers.Main) {
+                if (_isRemoteActive.value) {
+                    _isRemoteActive.value = false
+                    prefs.edit().putBoolean("remote_active", false).apply()
+                }
+                manager?.togglePlayPause()
+            }
+            "next" -> withContext(Dispatchers.Main) {
+                manager?.playNext()
+            }
+            "previous" -> withContext(Dispatchers.Main) {
+                manager?.playPrevious()
+            }
+            "seek" -> {
+                val frac = value?.toFloatOrNull()?.coerceIn(0f, 1f) ?: return
+                withContext(Dispatchers.Main) {
+                    manager?.seekToProgress(frac)
+                }
+            }
+            "volume" -> {
+                val vol = value?.toFloatOrNull()?.coerceIn(0f, 1f) ?: return
+                setLocalPhoneVolume(vol)
+            }
+            "shuffle" -> withContext(Dispatchers.Main) {
+                manager?.toggleShuffle()
+            }
+            "repeat" -> withContext(Dispatchers.Main) {
+                manager?.toggleRepeat()
+            }
+            "play_queue" -> {
+                val idx = value?.toIntOrNull() ?: return
+                withContext(Dispatchers.Main) {
+                    manager?.jumpToQueueIndex(idx)
+                }
+            }
+            "queue_remove" -> {
+                val idx = value?.toIntOrNull() ?: return
+                withContext(Dispatchers.Main) {
+                    manager?.removeFromQueue(idx)
+                }
+            }
+            "queue_move" -> {
+                if (cmd.has("from") && cmd.has("to") && !cmd.isNull("from") && !cmd.isNull("to")) {
+                    val from = cmd.optInt("from", -1)
+                    val to = cmd.optInt("to", -1)
+                    if (from >= 0 && to >= 0) {
+                        withContext(Dispatchers.Main) {
+                            manager?.moveQueueItem(from, to)
+                        }
+                    }
+                }
+            }
+            "queue_clear" -> withContext(Dispatchers.Main) {
+                manager?.clearQueue()
+            }
+            "play_track" -> {
+                if (manager == null) return
+                val track = resolveTrackFromPcPayload(cmd) ?: return
+                val posMs = cmd.optLong("positionMs", 0L).coerceAtLeast(0L)
+                withContext(Dispatchers.Main) {
+                    if (_isRemoteActive.value) {
+                        _isRemoteActive.value = false
+                        prefs.edit().putBoolean("remote_active", false).apply()
+                    }
+                    manager.playTrack(track, listOf(track), startPositionMs = posMs)
+                }
+            }
+            "play_tracks" -> {
+                if (manager == null) return
+                val arr = cmd.optJSONArray("tracks") ?: return
+                if (arr.length() == 0) return
+                val startIndex = cmd.optInt("startIndex", 0).coerceIn(0, arr.length() - 1)
+                val posMs = cmd.optLong("positionMs", 0L).coerceAtLeast(0L)
+                val resolvedQueue = ArrayList<Track>(arr.length())
+                var mappedStart = 0
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val rawVid = item.optString("videoId").takeIf { it.isNotBlank() && it != "null" }
+                    val track = if (rawVid != null || i == startIndex) {
+                        resolveTrackFromPcPayload(item)
+                    } else {
+                        // Para listas largas con archivos locales sin videoId, evitamos bloquear buscando 50 pistas;
+                        // resolvemos las primeras 10 alrededor de startIndex.
+                        if (kotlin.math.abs(i - startIndex) <= 6) resolveTrackFromPcPayload(item) else null
+                    }
+                    if (track != null) {
+                        if (i == startIndex) mappedStart = resolvedQueue.size
+                        resolvedQueue.add(track)
+                    }
+                }
+                if (resolvedQueue.isEmpty()) return
+                val safeStart = mappedStart.coerceIn(0, resolvedQueue.lastIndex)
+                withContext(Dispatchers.Main) {
+                    if (_isRemoteActive.value) {
+                        _isRemoteActive.value = false
+                        prefs.edit().putBoolean("remote_active", false).apply()
+                    }
+                    manager.playTrack(resolvedQueue[safeStart], resolvedQueue, startPositionMs = posMs)
+                }
+            }
+            "queue_add_track" -> {
+                if (manager == null) return
+                val track = resolveTrackFromPcPayload(cmd) ?: return
+                val next = cmd.optBoolean("next", false)
+                withContext(Dispatchers.Main) {
+                    if (next) manager.enqueueNext(track) else manager.addToQueue(track)
+                }
+            }
+        }
     }
 
     // ---- mandar al PC lo que el usuario toca en el teléfono
@@ -908,6 +1241,7 @@ class CypherConnectManager private constructor(private val context: Context) {
             .substringAfterLast("/")
             .substringBefore("?")
             .substringBefore("&")
+            .substringBefore(":")
             .trim()
     }
 

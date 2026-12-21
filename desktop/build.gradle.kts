@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "com.cypher"
-    version = "1.7.0"
+    version = "1.7.2"
 
 kotlin {
     jvmToolchain(17)
@@ -142,7 +142,7 @@ compose.desktop {
                 "-XX:MaxHeapFreeRatio=25"
             )
             packageName = "CypherMusic"
-            packageVersion = "1.7.1"
+            packageVersion = "1.7.2"
             description = "Cypher Music Desktop"
             vendor = "itsbatt"
             windows {

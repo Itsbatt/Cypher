@@ -164,6 +164,10 @@ data class UiState(
     val sleepTimerMinutes: Int? = null,
     val sleepTimerRemainingSeconds: Int? = null,
     val connectServerDialogOpen: Boolean = false,
+    /** Último estado reportado por el móvil conectado vía Cypher Connect. */
+    val connectedPhone: com.cypher.desktop.connect.PhoneStatus? = null,
+    /** True cuando el PC actúa como mando remoto del móvil (estilo Spotify Connect). */
+    val remotePhoneActive: Boolean = false,
     /** Non-null while the tray menu window is open. */
     val trayMenu: TrayMenuAnchor? = null,
     val radioLoading: Boolean = false,
@@ -173,6 +177,10 @@ data class UiState(
     )
 ) {
     val currentTrackId: String? get() = queue.getOrNull(queueIndex)
+    val isPhoneConnected: Boolean
+        get() = connectedPhone != null && (System.currentTimeMillis() - connectedPhone.updatedAt) < 15_000L
+    val isControllingPhone: Boolean
+        get() = remotePhoneActive && isPhoneConnected
 }
 
 /**
@@ -1035,6 +1043,11 @@ class AppState {
     fun playOnline(hit: MusicHit) {
         val visible = _state.value.onlineHits
         val index = visible.indexOfFirst { it.videoId == hit.videoId }.coerceAtLeast(0)
+        if (isControllingPhone()) {
+            val list = visible.ifEmpty { listOf(hit) }
+            sendHitsToPhone(list, index)
+            return
+        }
         _state.update {
             it.copy(onlineQueue = visible.ifEmpty { listOf(hit) }, onlineIndex = index)
         }
@@ -1278,6 +1291,10 @@ class AppState {
 
     /** Reordena la cola del PC desde el mando del móvil. */
     fun moveQueue(from: Int, to: Int) {
+        if (isControllingPhone()) {
+            connectServer.enqueuePhoneCommand("queue_move", from = from, to = to)
+            return
+        }
         val current = _state.value
         if (from !in current.queue.indices || to !in current.queue.indices || from == to) return
         val q = current.queue.toMutableList()
@@ -1357,6 +1374,10 @@ class AppState {
     fun playOnlineList(hits: List<MusicHit>, startIndex: Int = 0, listName: String? = null) {
         if (hits.isEmpty()) return
         val idx = startIndex.coerceIn(0, hits.lastIndex)
+        if (isControllingPhone()) {
+            sendHitsToPhone(hits, idx)
+            return
+        }
         _state.update { it.copy(onlineQueue = hits, onlineIndex = idx, onlineListName = listName) }
         startOnline(idx)
     }
@@ -1608,6 +1629,10 @@ class AppState {
         val clean = ids.distinct()
         if (clean.isEmpty()) return
         val index = startIndex.coerceIn(0, clean.lastIndex)
+        if (isControllingPhone()) {
+            sendTrackIdsToPhone(clean, index)
+            return
+        }
         _state.update { it.copy(queue = clean, queueIndex = index, onlineQueue = emptyList(), onlineIndex = -1) }
         startTrack(clean[index])
     }
@@ -1615,6 +1640,23 @@ class AppState {
     fun play(track: Track) = playQueue(listOf(track.id))
 
     fun addToQueue(trackId: String) {
+        if (isControllingPhone()) {
+            payloadForTrackId(trackId)?.let { p ->
+                connectServer.enqueuePhoneCommand(
+                    action = "queue_add_track",
+                    videoId = p.videoId.takeIf { it.isNotBlank() },
+                    query = p.query.takeIf { it.isNotBlank() },
+                    title = p.title,
+                    artist = p.artist,
+                    album = p.album,
+                    artwork = p.artwork,
+                    durationMs = p.durationMs,
+                    next = false
+                )
+                _state.update { it.copy(notice = "Añadida a la cola del móvil") }
+            }
+            return
+        }
         val current = _state.value
         if (current.queue.isEmpty()) {
             playQueue(listOf(trackId))
@@ -1625,6 +1667,10 @@ class AppState {
     }
 
     fun removeFromQueue(index: Int) {
+        if (isControllingPhone()) {
+            connectServer.enqueuePhoneCommand("queue_remove", index.toString())
+            return
+        }
         val current = _state.value
         if (index !in current.queue.indices) return
         val updated = current.queue.toMutableList()
@@ -1646,6 +1692,11 @@ class AppState {
     }
 
     fun clearQueue() {
+        if (isControllingPhone()) {
+            connectServer.enqueuePhoneCommand("queue_clear")
+            _state.update { it.copy(notice = "Cola del móvil limpiada") }
+            return
+        }
         val current = _state.value
         if (current.queue.isEmpty()) return
         val activeId = current.queue.getOrNull(current.queueIndex)
@@ -1657,6 +1708,23 @@ class AppState {
     }
 
     fun playNext(trackId: String) {
+        if (isControllingPhone()) {
+            payloadForTrackId(trackId)?.let { p ->
+                connectServer.enqueuePhoneCommand(
+                    action = "queue_add_track",
+                    videoId = p.videoId.takeIf { it.isNotBlank() },
+                    query = p.query.takeIf { it.isNotBlank() },
+                    title = p.title,
+                    artist = p.artist,
+                    album = p.album,
+                    artwork = p.artwork,
+                    durationMs = p.durationMs,
+                    next = true
+                )
+                _state.update { it.copy(notice = "Se reproducirá a continuación en el móvil") }
+            }
+            return
+        }
         val current = _state.value
         if (current.queue.isEmpty()) {
             playQueue(listOf(trackId))
@@ -1782,6 +1850,10 @@ class AppState {
      * valid; an expired URL surfaces as a playback error instead of a silent click.
      */
     fun playNext(auto: Boolean = false) {
+        if (!auto && isControllingPhone()) {
+            connectServer.enqueuePhoneCommand("next")
+            return
+        }
         val current = _state.value
         if (current.queue.isEmpty()) {
             // A YouTube Music queue streams item by item; the library queue stays untouched.
@@ -1810,6 +1882,10 @@ class AppState {
     }
 
     fun playPrevious() {
+        if (isControllingPhone()) {
+            connectServer.enqueuePhoneCommand("previous")
+            return
+        }
         val current = _state.value
         if (current.queue.isEmpty()) {
             if (current.onlineQueue.isNotEmpty() && current.onlineIndex >= 0) {
@@ -1831,6 +1907,14 @@ class AppState {
     }
 
     fun seekDeltaMs(deltaMs: Long) {
+        if (isControllingPhone()) {
+            val phone = _state.value.connectedPhone ?: return
+            val dur = phone.durationMs
+            if (dur <= 0L) return
+            val target = (phone.positionMs + deltaMs).coerceIn(0L, dur)
+            seek(target.toFloat() / dur.toFloat())
+            return
+        }
         val pb = playback.value
         val dur = pb.durationMs
         if (pb.track == null || dur <= 0L) return
@@ -1839,7 +1923,11 @@ class AppState {
     }
 
     fun toggleMute() {
-        val currentVol = snapshot().preferences.volume
+        val currentVol = if (isControllingPhone()) {
+            _state.value.connectedPhone?.volume ?: 0.8f
+        } else {
+            snapshot().preferences.volume
+        }
         if (currentVol > 0.01f) {
             preMuteVolume = currentVol
             setVolume(0f)
@@ -1915,6 +2003,10 @@ class AppState {
     }
 
     fun togglePlayback() {
+        if (isControllingPhone()) {
+            connectServer.enqueuePhoneCommand("toggle")
+            return
+        }
         val embed = _state.value.embed
         if (embed != null) {
             YouTubeEmbed.command("toggle")
@@ -1932,6 +2024,10 @@ class AppState {
     }
 
     fun seek(fraction: Float) {
+        if (isControllingPhone()) {
+            connectServer.enqueuePhoneCommand("seek", fraction.coerceIn(0f, 1f).toString())
+            return
+        }
         val embed = _state.value.embed
         if (embed != null) {
             val total = YouTubeEmbed.durationMs.takeIf { it > 0 } ?: embed.durationMs
@@ -2097,8 +2193,14 @@ class AppState {
     }
 
     fun setVolume(volume: Float) {
-        player.setVolume(volume)
-        mutate { it.copy(preferences = it.preferences.copy(volume = volume)) }
+        val clamped = volume.coerceIn(0f, 1f)
+        if (isControllingPhone()) {
+            connectServer.enqueuePhoneCommand("volume", clamped.toString())
+            _state.update { s -> s.copy(connectedPhone = s.connectedPhone?.copy(volume = clamped)) }
+            return
+        }
+        player.setVolume(clamped)
+        mutate { it.copy(preferences = it.preferences.copy(volume = clamped)) }
     }
 
     fun setDiscordRpc(enabled: Boolean) {
@@ -2316,8 +2418,8 @@ class AppState {
             return
         }
         val vid = when {
-            track.id.startsWith("yt:") -> track.id.removePrefix("yt:")
-            track.id.startsWith("yt_") -> track.id.removePrefix("yt_")
+            track.id.startsWith("yt:") -> track.id.removePrefix("yt:").substringBefore(":")
+            track.id.startsWith("yt_") -> track.id.removePrefix("yt_").substringBefore(":")
             else -> null
         }
         val handoffId = mobileHandoffSeq.incrementAndGet()
@@ -2343,7 +2445,172 @@ class AppState {
         _state.update { it.copy(connectServerDialogOpen = false) }
     }
 
+    // ---- Control remoto del móvil desde el PC (Cypher Connect bidireccional)
+
+    @Volatile
+    private var controlPhoneActivatedAt: Long = 0L
+    @Volatile
+    private var waitingForPhoneSwitchAck: Boolean = false
+    private var phoneWatchdogJob: Job? = null
+
+    fun isControllingPhone(): Boolean = _state.value.isControllingPhone
+
+    fun onPhoneStatusReceived(status: com.cypher.desktop.connect.PhoneStatus) {
+        val now = System.currentTimeMillis()
+        val stamped = status.copy(updatedAt = now)
+        if (!stamped.isControllingPc) {
+            waitingForPhoneSwitchAck = false
+        }
+        _state.update { current ->
+            // Exclusión mutua: si el móvil pasó a controlar el PC, el PC suelta el mando del móvil.
+            // Si acabamos de pedir al móvil que suelte el PC, ignoramos paquetes en vuelo antiguos
+            // hasta recibir su primera confirmación (o pasados 3.5 s).
+            val ignoreInFlight = waitingForPhoneSwitchAck && (now - controlPhoneActivatedAt) < 3_500L
+            val nextControl = if (stamped.isControllingPc && !ignoreInFlight) false else current.remotePhoneActive
+            current.copy(connectedPhone = stamped, remotePhoneActive = nextControl)
+        }
+        // Watchdog reactivo: si el móvil deja de reportar durante 16 s, el PC vuelve
+        // automáticamente a modo local para nunca quedarse bloqueado sin poder reproducir.
+        phoneWatchdogJob?.cancel()
+        phoneWatchdogJob = scope.launch {
+            kotlinx.coroutines.delay(16_000L)
+            _state.update { cur ->
+                val last = cur.connectedPhone?.updatedAt ?: 0L
+                if (System.currentTimeMillis() - last >= 15_000L) {
+                    cur.copy(connectedPhone = null, remotePhoneActive = false)
+                } else {
+                    cur
+                }
+            }
+        }
+    }
+
+    fun setControlPhoneActive(active: Boolean) {
+        val ui = _state.value
+        if (active) {
+            if (!ui.isPhoneConnected) {
+                _state.update { it.copy(notice = "No hay ningún móvil conectado por Cypher Connect") }
+                return
+            }
+            controlPhoneActivatedAt = System.currentTimeMillis()
+            waitingForPhoneSwitchAck = ui.connectedPhone?.isControllingPc == true
+            if (playback.value.playing) {
+                if (ui.embed != null) {
+                    YouTubeEmbed.command("pause")
+                    player.external(YouTubeEmbed.positionMs, ui.embed.durationMs, false)
+                } else {
+                    player.pause()
+                }
+            }
+            connectServer.enqueuePhoneCommand("set_remote_active", "false")
+            val name = ui.connectedPhone?.deviceName?.ifBlank { "Cypher Móvil" } ?: "Cypher Móvil"
+            _state.update { it.copy(remotePhoneActive = true, notice = "Controlando $name") }
+        } else {
+            controlPhoneActivatedAt = 0L
+            waitingForPhoneSwitchAck = false
+            _state.update { it.copy(remotePhoneActive = false, notice = "Reproduciendo en este ordenador") }
+        }
+    }
+
+    /** Trae al PC la canción que suena en el móvil, pausa el móvil y desactiva el modo mando. */
+    fun pullTrackFromPhoneToPc() {
+        val phone = _state.value.connectedPhone
+        if (phone == null || !_state.value.isPhoneConnected || phone.title.isBlank()) {
+            _state.update { it.copy(notice = "No hay ninguna canción activa en el móvil") }
+            return
+        }
+        if (phone.playing) {
+            connectServer.enqueuePhoneCommand("pause")
+        }
+        _state.update { it.copy(remotePhoneActive = false) }
+        val vid = phone.videoId?.trim().orEmpty()
+        if (vid.isNotBlank()) {
+            playRemoteHandoff(vid, phone.title, phone.artist.ifBlank { "Cypher Móvil" }, phone.durationMs, phone.artwork, phone.positionMs)
+        } else {
+            val query = listOf(phone.artist, phone.title).filter { it.isNotBlank() }.joinToString(" ")
+            if (query.isNotBlank()) playRemoteQuery(query)
+        }
+        _state.update { it.copy(notice = "Reproduciendo «${phone.title}» en este ordenador") }
+    }
+
+    fun playPhoneQueueIndex(index: Int) {
+        if (!isControllingPhone()) return
+        connectServer.enqueuePhoneCommand("play_queue", index.toString())
+    }
+
+    private fun extractVideoId(id: String): String = when {
+        id.startsWith("yt:") -> id.removePrefix("yt:").substringBefore(":")
+        id.startsWith("yt_") -> id.removePrefix("yt_").substringBefore(":")
+        else -> ""
+    }
+
+    private fun payloadForTrackId(trackId: String): com.cypher.desktop.connect.PhoneTrackPayload? {
+        val data = snapshot()
+        val local = data.track(trackId)
+        if (local != null) {
+            val vid = extractVideoId(local.id)
+            return com.cypher.desktop.connect.PhoneTrackPayload(
+                videoId = vid,
+                query = listOf(local.artist, local.title).filter { it.isNotBlank() }.joinToString(" "),
+                title = local.title,
+                artist = local.artist,
+                album = local.album,
+                artwork = local.artwork?.takeIf { it.startsWith("http") },
+                durationMs = local.durationMs
+            )
+        }
+        val remote = data.remoteTrack(trackId)
+        if (remote != null) {
+            val vid = remote.videoId.ifBlank { extractVideoId(remote.id) }
+            return com.cypher.desktop.connect.PhoneTrackPayload(
+                videoId = vid,
+                query = listOf(remote.artist, remote.title).filter { it.isNotBlank() }.joinToString(" "),
+                title = remote.title,
+                artist = remote.artist,
+                album = remote.album,
+                artwork = remote.artworkUrl,
+                durationMs = remote.durationMs
+            )
+        }
+        return null
+    }
+
+    private fun sendTrackIdsToPhone(ids: List<String>, startIndex: Int) {
+        val payloads = ids.take(100).mapNotNull { payloadForTrackId(it) }
+        if (payloads.isEmpty()) return
+        val safeStart = startIndex.coerceIn(0, payloads.lastIndex)
+        connectServer.enqueuePhoneCommand(
+            action = "play_tracks",
+            tracks = payloads,
+            startIndex = safeStart
+        )
+    }
+
+    private fun sendHitsToPhone(hits: List<MusicHit>, startIndex: Int) {
+        val payloads = hits.take(100).map { hit ->
+            com.cypher.desktop.connect.PhoneTrackPayload(
+                videoId = hit.videoId,
+                query = listOf(hit.artist, hit.title).filter { it.isNotBlank() }.joinToString(" "),
+                title = hit.title,
+                artist = hit.artist,
+                album = "YouTube Music",
+                artwork = hit.thumbnail ?: "https://i.ytimg.com/vi/${hit.videoId}/hqdefault.jpg",
+                durationMs = hit.durationMs
+            )
+        }
+        if (payloads.isEmpty()) return
+        connectServer.enqueuePhoneCommand(
+            action = "play_tracks",
+            tracks = payloads,
+            startIndex = startIndex.coerceIn(0, payloads.lastIndex)
+        )
+    }
+
     fun toggleShuffle() {
+        if (isControllingPhone()) {
+            connectServer.enqueuePhoneCommand("shuffle")
+            return
+        }
         val enabled = !_state.value.data.preferences.shuffle
         mutate { it.copy(preferences = it.preferences.copy(shuffle = enabled)) }
         val queue = _state.value.queue
@@ -2357,6 +2624,10 @@ class AppState {
     }
 
     fun cycleRepeat() {
+        if (isControllingPhone()) {
+            connectServer.enqueuePhoneCommand("repeat")
+            return
+        }
         val order = listOf("OFF", "ALL", "ONE")
         val next = order[(order.indexOf(_state.value.data.preferences.repeat).coerceAtLeast(0) + 1) % order.size]
         mutate { it.copy(preferences = it.preferences.copy(repeat = next)) }

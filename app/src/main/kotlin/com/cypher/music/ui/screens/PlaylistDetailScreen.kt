@@ -576,7 +576,7 @@ fun PlaylistDetailScreen(
               },
               colors = ButtonDefaults.buttonColors(
                 containerColor = themeColors.accent,
-                contentColor = Color.White
+                contentColor = themeColors.onAccent
               ),
               shape = RoundedCornerShape(50),
               contentPadding = PaddingValues(horizontal = 8.dp),

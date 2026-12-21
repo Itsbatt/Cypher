@@ -9,11 +9,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.cypher.desktop.core.ThemeColors
+
+/**
+ * Produces a brighter, more saturated variation of this theme accent for active Cypher Connect
+ * indicators (e.g. a soft muted lavender becomes a luminous vivid purple) so remote playback
+ * harmonises with the user's custom palette instead of using hardcoded Spotify green.
+ */
+fun Color.vividConnectAccent(): Color {
+    val argb = this.toArgb()
+    val r = (argb ushr 16) and 0xFF
+    val g = (argb ushr 8) and 0xFF
+    val b = argb and 0xFF
+    val hsb = java.awt.Color.RGBtoHSB(r, g, b, null)
+    if (hsb[1] < 0.08f) return Color(0xFFFFFFFF)
+    val vividSat = (hsb[1] + 0.30f).coerceIn(0.55f, 0.88f)
+    val vividVal = maxOf(hsb[2], 0.96f).coerceIn(0.92f, 1.0f)
+    val rgb = java.awt.Color.HSBtoRGB(hsb[0], vividSat, vividVal) and 0x00FFFFFF
+    return Color(0xFF000000L or rgb.toLong())
+}
 
 /**
  * The nine colours the interface is built from. Keeping them in one value object means a

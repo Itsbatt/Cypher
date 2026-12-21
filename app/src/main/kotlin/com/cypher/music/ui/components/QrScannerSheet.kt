@@ -239,13 +239,13 @@ fun QrScannerSheet(
                         Icon(
                             imageVector = Icons.Filled.QrCodeScanner,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = if (currentTab == ScannerTab.SCANNER) themeColors.onAccent else Color.White,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Escanear QR",
-                            color = Color.White,
+                            color = if (currentTab == ScannerTab.SCANNER) themeColors.onAccent else Color.White,
                             fontSize = 13.sp,
                             fontWeight = if (currentTab == ScannerTab.SCANNER) FontWeight.Bold else FontWeight.Medium
                         )
@@ -268,13 +268,13 @@ fun QrScannerSheet(
                         Icon(
                             imageVector = Icons.Filled.Keyboard,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = if (currentTab == ScannerTab.MANUAL_CODE) themeColors.onAccent else Color.White,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Introducir Código",
-                            color = Color.White,
+                            color = if (currentTab == ScannerTab.MANUAL_CODE) themeColors.onAccent else Color.White,
                             fontSize = 13.sp,
                             fontWeight = if (currentTab == ScannerTab.MANUAL_CODE) FontWeight.Bold else FontWeight.Medium
                         )

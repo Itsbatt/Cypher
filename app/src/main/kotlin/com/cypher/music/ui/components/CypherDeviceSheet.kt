@@ -52,7 +52,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cypher.music.playback.CypherConnectManager
-import com.cypher.music.ui.theme.CypherLavender
+import com.cypher.music.ui.theme.vividConnectAccent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,6 +73,8 @@ fun CypherDeviceSheet(
     val focusManager = LocalFocusManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val themePrefs = com.cypher.music.data.LocalThemePreferences.current
+    val effectiveAccent = remember(themePrefs.accentColor) { Color(themePrefs.accentColor) }
+    val connectAccent = remember(effectiveAccent) { effectiveAccent.vividConnectAccent() }
     val glassConfig = themePrefs.liquidGlassConfig
     val blurRadiusDp = if (glassConfig.isEnabled) (24f * glassConfig.distortionScale.coerceIn(0.6f, 1.8f)).dp else 0.dp
 
@@ -99,13 +101,13 @@ fun CypherDeviceSheet(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(CypherLavender.copy(alpha = 0.15f)),
+                        .background(connectAccent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Computer,
                         contentDescription = null,
-                        tint = CypherLavender,
+                        tint = connectAccent,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -136,7 +138,7 @@ fun CypherDeviceSheet(
                     .background(if (isLocalActive) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.03f))
                     .border(
                         1.dp,
-                        if (isLocalActive) Color(0xFF30D158).copy(alpha = 0.4f) else Color.White.copy(alpha = 0.06f),
+                        if (isLocalActive) connectAccent.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.06f),
                         RoundedCornerShape(14.dp)
                     )
                     .clickable {
@@ -152,7 +154,7 @@ fun CypherDeviceSheet(
                     Icon(
                         imageVector = Icons.Filled.PhoneAndroid,
                         contentDescription = null,
-                        tint = if (isLocalActive) Color(0xFF30D158) else Color.White.copy(alpha = 0.6f),
+                        tint = if (isLocalActive) connectAccent else Color.White.copy(alpha = 0.6f),
                         modifier = Modifier.size(26.dp)
                     )
                     Spacer(Modifier.width(14.dp))
@@ -165,7 +167,7 @@ fun CypherDeviceSheet(
                         )
                         Text(
                             if (isLocalActive) "Dispositivo activo • Altavoces del móvil" else "Toca para escuchar en este teléfono",
-                            color = if (isLocalActive) Color(0xFF30D158) else Color.White.copy(alpha = 0.45f),
+                            color = if (isLocalActive) connectAccent else Color.White.copy(alpha = 0.45f),
                             fontSize = 12.sp
                         )
                     }
@@ -173,7 +175,7 @@ fun CypherDeviceSheet(
                         Icon(
                             imageVector = Icons.Filled.Check,
                             contentDescription = "Activo",
-                            tint = Color(0xFF30D158),
+                            tint = connectAccent,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -191,7 +193,7 @@ fun CypherDeviceSheet(
                         .background(if (isRemoteActive) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.03f))
                         .border(
                             1.dp,
-                            if (isRemoteActive) Color(0xFF30D158).copy(alpha = 0.4f) else Color.White.copy(alpha = 0.06f),
+                            if (isRemoteActive) connectAccent.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.06f),
                             RoundedCornerShape(14.dp)
                         )
                         .clickable {
@@ -207,7 +209,7 @@ fun CypherDeviceSheet(
                         Icon(
                             imageVector = Icons.Filled.Computer,
                             contentDescription = null,
-                            tint = if (isRemoteActive) Color(0xFF30D158) else Color.White.copy(alpha = 0.6f),
+                            tint = if (isRemoteActive) connectAccent else Color.White.copy(alpha = 0.6f),
                             modifier = Modifier.size(26.dp)
                         )
                         Spacer(Modifier.width(14.dp))
@@ -220,7 +222,7 @@ fun CypherDeviceSheet(
                             )
                             Text(
                                 if (isRemoteActive) "Reproduciendo en PC • Altavoces del PC" else "Conectado • Toca para escuchar en PC",
-                                color = if (isRemoteActive) Color(0xFF30D158) else Color.White.copy(alpha = 0.45f),
+                                color = if (isRemoteActive) connectAccent else Color.White.copy(alpha = 0.45f),
                                 fontSize = 12.sp
                             )
                         }
@@ -228,7 +230,7 @@ fun CypherDeviceSheet(
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = "Activo",
-                                tint = Color(0xFF30D158),
+                                tint = connectAccent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -246,8 +248,8 @@ fun CypherDeviceSheet(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(CypherLavender.copy(alpha = 0.14f))
-                            .border(1.dp, CypherLavender.copy(alpha = 0.30f), RoundedCornerShape(10.dp))
+                            .background(connectAccent.copy(alpha = 0.16f))
+                            .border(1.dp, connectAccent.copy(alpha = 0.34f), RoundedCornerShape(10.dp))
                             .clickable {
                                 connectManager.handoffPhoneToPc { _, msg ->
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -294,8 +296,8 @@ fun CypherDeviceSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(CypherLavender.copy(alpha = 0.16f))
-                        .border(1.dp, CypherLavender.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
+                        .background(connectAccent.copy(alpha = 0.18f))
+                        .border(1.dp, connectAccent.copy(alpha = 0.36f), RoundedCornerShape(10.dp))
                         .clickable { onOpenRemoteControls() }
                         .padding(vertical = 11.dp),
                     contentAlignment = Alignment.Center
@@ -365,7 +367,7 @@ fun CypherDeviceSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(CypherLavender.copy(alpha = 0.2f))
+                                .background(connectAccent.copy(alpha = 0.2f))
                                 .clickable(enabled = !isScanning) {
                                     connectManager.autoScan(
                                         onFound = { ip ->
@@ -383,13 +385,13 @@ fun CypherDeviceSheet(
                                 if (isScanning) {
                                     CircularProgressIndicator(
                                         strokeWidth = 2.dp,
-                                        color = CypherLavender,
+                                        color = connectAccent,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Buscando Cypher PC en Wi-Fi...", color = CypherLavender, fontSize = 13.sp)
+                                    Text("Buscando Cypher PC en Wi-Fi...", color = connectAccent, fontSize = 13.sp)
                                 } else {
-                                    Icon(Icons.Filled.Search, contentDescription = null, tint = CypherLavender, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.Search, contentDescription = null, tint = connectAccent, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("🔍 Buscar PC automáticamente en Wi-Fi", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 }
@@ -413,11 +415,11 @@ fun CypherDeviceSheet(
                                 keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = CypherLavender,
+                                    focusedBorderColor = connectAccent,
                                     unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
                                     focusedTextColor = Color.White,
                                     unfocusedTextColor = Color.White,
-                                    cursorColor = CypherLavender
+                                    cursorColor = connectAccent
                                 )
                             )
                             Spacer(Modifier.width(8.dp))

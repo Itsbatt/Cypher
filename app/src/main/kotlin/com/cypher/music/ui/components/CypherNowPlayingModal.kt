@@ -116,6 +116,7 @@ import com.cypher.music.ui.theme.AmbientArtworkColors
 import com.cypher.music.ui.theme.IosDarkCard
 import com.cypher.music.ui.theme.IosDarkTextPrimary
 import com.cypher.music.ui.theme.IosDarkTextSecondary
+import com.cypher.music.ui.theme.vividConnectAccent
 import com.cypher.music.ui.utils.AppHaptics
 import com.cypher.music.ui.theme.PaletteExtractor
 
@@ -442,10 +443,11 @@ fun CypherNowPlayingModal(
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onOpenDevicePicker()
                         }, modifier = btnMod) {
+                            val connectAccent = remember(accentColor) { accentColor.vividConnectAccent() }
                             Icon(
                                 imageVector = if (isRemoteActive) Icons.Filled.Computer else Icons.Filled.Airplay,
                                 contentDescription = "Dispositivos de audio",
-                                tint = if (isRemoteActive) Color(0xFF30D158) else IosDarkTextSecondary,
+                                tint = if (isRemoteActive) connectAccent else IosDarkTextSecondary,
                                 modifier = Modifier.size(if (compact) 17.dp else 20.dp)
                             )
                         }
@@ -957,19 +959,20 @@ fun CypherNowPlayingModal(
                                 }
                             }
 
+                            val connectBadgeAccent = remember(accentColor) { accentColor.vividConnectAccent() }
                             Box(
                                 modifier = Modifier
                                     .padding(top = 6.dp)
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isRemoteActive) Color(0xFF30D158).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.12f))
+                                    .background(if (isRemoteActive) connectBadgeAccent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.12f))
                                     .clickable { onOpenDevicePicker() }
                                     .padding(horizontal = 8.dp, vertical = 3.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (isRemoteActive) {
-                                        Icon(Icons.Filled.Computer, "PC", tint = Color(0xFF30D158), modifier = Modifier.size(13.dp))
+                                        Icon(Icons.Filled.Computer, "PC", tint = connectBadgeAccent, modifier = Modifier.size(13.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Reproduciendo en Cypher PC", color = Color(0xFF30D158), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                        Text("Reproduciendo en Cypher PC", color = connectBadgeAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
                                     } else {
                                         Text(
                                             text = if (track.sourceType == AudioSourceType.LOCAL) "Lossless ALAC" else "Spatial Audio",

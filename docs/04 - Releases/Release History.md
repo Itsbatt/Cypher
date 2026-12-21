@@ -2,7 +2,7 @@
 type: release-index
 status: active
 created: 2026-12-18
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # Release History
@@ -11,10 +11,11 @@ updated: 2026-12-20
 
 ---
 
-## Android (`:app`) — Última versión: `v1.7.3` (`versionCode 37`)
+## Android (`:app`) — Última versión: `v1.7.4` (`versionCode 38`)
 
 | Versión | Tag | Fecha aprox. | Hitos principales | Nota detallada |
 |---|---|---|---|---|
+| **1.7.4** | `v1.7.4` | 2026-12-21 | Cypher Connect bidireccional (PC ↔ móvil), tema adaptativo WCAG con botón custom, fix FGS Android 15/16, Ajustes por categorías | [RELEASE_NOTES_v1.7.4.md](../releases/RELEASE_NOTES_v1.7.4.md) |
 | **1.7.3** | `v1.7.3` | 2026-12-20 | Desenfoque `RenderEffect` real en menús, cierre sincronizado de portada, descargas estables, ajustes y `AvatarCrop` | [RELEASE_NOTES_v1.7.3.md](../releases/RELEASE_NOTES_v1.7.3.md) |
 | **1.7.2** | `v1.7.2` | 2026-12-14 | Reproducción *IFrame-first*, respaldo automático `ExoPlayer`, fix pausas iniciales en playlists | [RELEASE_NOTES_v1.7.2.md](../releases/RELEASE_NOTES_v1.7.2.md) |
 | **1.7.1** | `v1.7.1` | 2026-12-13 | Estabilidad multi-hilo, crossfade fiable, `audio/mp4` mayor bitrate, protección de orden/descargas | [RELEASE_NOTES_v1.7.1.md](../releases/RELEASE_NOTES_v1.7.1.md) |
@@ -27,10 +28,11 @@ updated: 2026-12-20
 
 ---
 
-## Windows PC (`:desktop`) — Última versión: `v1.7.1`
+## Windows PC (`:desktop`) — Última versión: `v1.7.2`
 
 | Versión | Tag | Hitos principales | Nota detallada |
 |---|---|---|---|
+| **1.7.2** | `pc-v1.7.2` | Control remoto PC → móvil (selector de dispositivos Cypher Connect), color Connect adaptativo y nuevos Ajustes por categorías | [PC-1.7.2.md](../releases/PC-1.7.2.md) |
 | **1.7.1** | `pc-v1.7.1` | Surface blur `cypherGlass` en menús/cola, liberación de memoria en bandeja, `DesktopAvatarCropDialog` y recomendaciones | [PC-1.7.1.md](../releases/PC-1.7.1.md) |
 | **1.7.0** | `pc-v1.7.0` | Cliente `YouTubeMusicAccount`, `.cypherpack` íntegro, Spotify alineado con Android, ConnectServer/RPC | [PC-1.7.0.md](../releases/PC-1.7.0.md) |
 | **1.6.0** | `pc-v1.6.0` | Sync YouTube Music e importación Spotify | [PC-1.6.0.md](../releases/PC-1.6.0.md) |

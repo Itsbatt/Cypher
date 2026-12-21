@@ -154,13 +154,13 @@ fun LiquidGlassSettingsSheet(
                         Icon(
                             imageVector = Icons.Filled.AutoAwesome,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = if (isDynamic) themeColors.onAccent else Color.White,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Dinámico",
-                            color = Color.White,
+                            color = if (isDynamic) themeColors.onAccent else Color.White,
                             fontSize = 13.sp,
                             fontWeight = if (isDynamic) FontWeight.Bold else FontWeight.Normal
                         )
@@ -183,13 +183,13 @@ fun LiquidGlassSettingsSheet(
                         Icon(
                             imageVector = Icons.Filled.ColorLens,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = if (!isDynamic) themeColors.onAccent else Color.White,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Personalizado",
-                            color = Color.White,
+                            color = if (!isDynamic) themeColors.onAccent else Color.White,
                             fontSize = 13.sp,
                             fontWeight = if (!isDynamic) FontWeight.Bold else FontWeight.Normal
                         )

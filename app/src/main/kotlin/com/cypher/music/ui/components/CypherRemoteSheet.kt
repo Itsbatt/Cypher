@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.cypher.music.playback.CypherConnectManager
 import com.cypher.music.ui.theme.CypherLavender
+import com.cypher.music.ui.theme.contrastingContentColor
 
 /**
  * Cypher Remote (Control remoto de PC desde la app móvil).
@@ -191,13 +192,16 @@ fun CypherRemoteSheet(
                         }
                     },
                     enabled = !isConnectingManual && !isScanning,
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentColor,
+                        contentColor = accentColor.contrastingContentColor()
+                    ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
                     Text(
                         if (isConnectingManual) "Conectando…" else "Conectar con PC",
-                        color = Color(0xFF14101A),
+                        color = accentColor.contrastingContentColor(),
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )
@@ -310,7 +314,7 @@ fun CypherRemoteSheet(
                         Icon(
                             if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             "Reproducir / Pausar",
-                            tint = Color(0xFF14101A),
+                            tint = accentColor.contrastingContentColor(),
                             modifier = Modifier.size(36.dp)
                         )
                     }

@@ -45,6 +45,66 @@ data class RemoteQueueItem(
 @Serializable
 data class RemotePlaylist(val id: String, val name: String, val count: Int)
 
+/** Estado en tiempo real del móvil conectado, para controlarlo desde el PC (Cypher Connect). */
+@Serializable
+data class PhoneStatus(
+    val deviceId: String = "",
+    val deviceName: String = "Cypher Móvil",
+    val videoId: String? = null,
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val artwork: String? = null,
+    val playing: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val volume: Float = 0.8f,
+    val queue: List<RemoteQueueItem> = emptyList(),
+    val queueIndex: Int = -1,
+    val shuffle: Boolean = false,
+    val repeat: String = "OFF",
+    val isControllingPc: Boolean = false,
+    val updatedAt: Long = 0L
+)
+
+@Serializable
+data class PhoneTrackPayload(
+    val videoId: String = "",
+    val query: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "Cypher",
+    val artwork: String? = null,
+    val durationMs: Long = 0L
+)
+
+/** Orden enviada desde el PC hacia el móvil conectado. */
+@Serializable
+data class PhoneCommand(
+    val id: Long,
+    val action: String,
+    val value: String? = null,
+    val videoId: String? = null,
+    val query: String? = null,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val artwork: String? = null,
+    val durationMs: Long = 0L,
+    val positionMs: Long = 0L,
+    val tracks: List<PhoneTrackPayload> = emptyList(),
+    val startIndex: Int = 0,
+    val from: Int? = null,
+    val to: Int? = null,
+    val next: Boolean = false
+)
+
+@Serializable
+data class PhoneCommandBatch(
+    val latestId: Long,
+    val commands: List<PhoneCommand>
+)
+
 /** Lo que el PC debe hacer con una orden de reproducción. */
 enum class PlaybackIntent { PLAY, PAUSE, TOGGLE }
 
@@ -145,6 +205,12 @@ class ConnectServer(
         ignoreUnknownKeys = true
     }
 
+    private val phoneCommandLock = Object()
+    private val phoneCommandSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val phoneCommands = ArrayDeque<PhoneCommand>()
+    @Volatile
+    private var serverRunning = false
+
     var activeIp: String = findLanIp()
 
     val lanIp: String
@@ -161,15 +227,17 @@ class ConnectServer(
             s.createContext("/api/action") { handleAction(it) }
             s.createContext("/api/stats") { handleStats(it) }
             s.createContext("/api/playlists") { handlePlaylists(it) }
+            s.createContext("/api/phone/status") { handlePhoneStatus(it) }
+            s.createContext("/api/phone/commands") { handlePhoneCommands(it) }
             s.createContext("/") { handleWebRemote(it) }
             // Sin esto el servidor atiende una petición cada vez. El móvil pregunta cada
             // segundo y cualquier petición lenta lo dejaba sin respuesta: se desconectaba.
-            // Ocho hilos: el móvil pregunta el estado mientras manda una orden, y con menos
-            // hilos una petición lenta dejaba a las demás esperando.
-            val pool = java.util.concurrent.Executors.newFixedThreadPool(8) { runnable ->
+            // 16 hilos para atender estado, acciones y el canal long-poll hacia el móvil sin bloqueos.
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(16) { runnable ->
                 Thread(runnable, "cypher-connect").apply { isDaemon = true }
             }
             s.executor = pool
+            serverRunning = true
             s.start()
             server = s
             executor = pool
@@ -179,11 +247,57 @@ class ConnectServer(
     }
 
     fun stop() {
+        serverRunning = false
+        synchronized(phoneCommandLock) { phoneCommandLock.notifyAll() }
         server?.stop(0)
         server = null
-        // Sin esto cada reinicio dejaba ocho hilos vivos para siempre.
+        // Sin esto cada reinicio dejaba hilos vivos para siempre.
         executor?.shutdownNow()
         executor = null
+    }
+
+    /** Encola una orden para el móvil conectado y despierta inmediatamente su canal long-poll. */
+    fun enqueuePhoneCommand(
+        action: String,
+        value: String? = null,
+        videoId: String? = null,
+        query: String? = null,
+        title: String? = null,
+        artist: String? = null,
+        album: String? = null,
+        artwork: String? = null,
+        durationMs: Long = 0L,
+        positionMs: Long = 0L,
+        tracks: List<PhoneTrackPayload> = emptyList(),
+        startIndex: Int = 0,
+        from: Int? = null,
+        to: Int? = null,
+        next: Boolean = false
+    ): PhoneCommand {
+        val cmd = PhoneCommand(
+            id = phoneCommandSeq.incrementAndGet(),
+            action = action,
+            value = value,
+            videoId = videoId,
+            query = query,
+            title = title,
+            artist = artist,
+            album = album,
+            artwork = artwork,
+            durationMs = durationMs,
+            positionMs = positionMs,
+            tracks = tracks,
+            startIndex = startIndex,
+            from = from,
+            to = to,
+            next = next
+        )
+        synchronized(phoneCommandLock) {
+            phoneCommands.addLast(cmd)
+            while (phoneCommands.size > 48) phoneCommands.removeFirst()
+            phoneCommandLock.notifyAll()
+        }
+        return cmd
     }
 
     override fun close() = stop()
@@ -212,8 +326,8 @@ class ConnectServer(
         val track = playback.track
         val extractedVid = track?.id?.let { id ->
             when {
-                id.startsWith("yt:") -> id.removePrefix("yt:")
-                id.startsWith("yt_") -> id.removePrefix("yt_")
+                id.startsWith("yt:") -> id.removePrefix("yt:").substringBefore(":")
+                id.startsWith("yt_") -> id.removePrefix("yt_").substringBefore(":")
                 else -> null
             }
         }
@@ -447,6 +561,73 @@ class ConnectServer(
         }
         val rows: List<ListeningRow> = appState.exportListeningRows()
         val bytes = json.encodeToString(rows).toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+        exchange.sendResponseHeaders(200, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
+    }
+
+    /** El móvil publica su estado actual (pista, cola, volumen) para controlarlo desde el PC. */
+    private fun handlePhoneStatus(exchange: HttpExchange) {
+        if (exchange.requestMethod == "OPTIONS") {
+            exchange.sendResponseHeaders(204, -1)
+            return
+        }
+        if (exchange.requestMethod != "POST") {
+            exchange.sendResponseHeaders(405, -1)
+            return
+        }
+        if (!isTokenValidIfPresent(exchange)) {
+            exchange.sendResponseHeaders(401, -1)
+            return
+        }
+        val body = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val parsed = runCatching { json.decodeFromString<PhoneStatus>(body) }.getOrNull()
+        if (parsed == null) {
+            exchange.sendResponseHeaders(400, -1)
+            return
+        }
+        appState.onPhoneStatusReceived(parsed.copy(updatedAt = System.currentTimeMillis()))
+        val controlling = appState.isControllingPhone()
+        val resp = """{"ok":true,"pcControllingPhone":$controlling}""".toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+        exchange.sendResponseHeaders(200, resp.size.toLong())
+        exchange.responseBody.use { it.write(resp) }
+    }
+
+    /** Canal long-poll para entregar al móvil las órdenes del PC al instante. */
+    private fun handlePhoneCommands(exchange: HttpExchange) {
+        if (exchange.requestMethod != "GET") {
+            exchange.sendResponseHeaders(405, -1)
+            return
+        }
+        if (!isTokenValidIfPresent(exchange)) {
+            exchange.sendResponseHeaders(401, -1)
+            return
+        }
+        val after = exchange.requestURI.rawQuery
+            ?.split('&')
+            ?.firstOrNull { it.startsWith("after=") }
+            ?.substringAfter("after=")
+            ?.toLongOrNull() ?: -1L
+
+        val batch = if (after < 0L) {
+            PhoneCommandBatch(latestId = phoneCommandSeq.get(), commands = emptyList())
+        } else {
+            val deadline = System.currentTimeMillis() + 12_000L
+            synchronized(phoneCommandLock) {
+                while (serverRunning && phoneCommands.none { it.id > after }) {
+                    val remaining = deadline - System.currentTimeMillis()
+                    if (remaining <= 0L) break
+                    runCatching { phoneCommandLock.wait(remaining) }
+                }
+                val pending = phoneCommands.filter { it.id > after }
+                PhoneCommandBatch(
+                    latestId = pending.lastOrNull()?.id ?: phoneCommandSeq.get(),
+                    commands = pending
+                )
+            }
+        }
+        val bytes = json.encodeToString(batch).toByteArray(Charsets.UTF_8)
         exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
         exchange.sendResponseHeaders(200, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }

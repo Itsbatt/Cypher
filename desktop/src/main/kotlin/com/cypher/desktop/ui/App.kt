@@ -1697,10 +1697,30 @@ private fun FloatingPlayer(
     modifier: Modifier = Modifier,
     queueEndPadding: androidx.compose.ui.unit.Dp = 316.dp
 ) {
-    val repeat = ui.data.preferences.repeat
+    val controllingPhone = ui.isControllingPhone
+    val connectHighlight = remember(accent) { accent.vividConnectAccent() }
+    val phone = ui.connectedPhone
+    val repeat = if (controllingPhone && phone != null) phone.repeat else ui.data.preferences.repeat
+    val shuffleOn = if (controllingPhone && phone != null) phone.shuffle else ui.data.preferences.shuffle
+    val isPlayingNow = if (controllingPhone && phone != null) phone.playing else playback.playing
+    val positionMsNow = if (controllingPhone && phone != null) phone.positionMs else playback.positionMs
+    val durationMsNow = if (controllingPhone && phone != null) phone.durationMs else playback.durationMs
+    val volumeNow = if (controllingPhone && phone != null) phone.volume else playback.volume
+    val hasActiveTrack = if (controllingPhone && phone != null) phone.title.isNotBlank() else playback.track != null
     var queueOpen by remember { mutableStateOf(false) }
-    val currentView = playback.track?.let { track ->
-        viewOf(ui.data, track.id) ?: TrackView(track.id, track.title, track.artist, track.album, track.durationMs, track.artwork)
+    val currentView = if (controllingPhone && phone != null && phone.title.isNotBlank()) {
+        TrackView(
+            id = phone.videoId?.let { "yt:$it" } ?: "phone_current",
+            title = phone.title,
+            artist = phone.artist.ifBlank { phone.deviceName },
+            album = phone.album,
+            durationMs = phone.durationMs,
+            artwork = phone.artwork
+        )
+    } else {
+        playback.track?.let { track ->
+            viewOf(ui.data, track.id) ?: TrackView(track.id, track.title, track.artist, track.album, track.durationMs, track.artwork)
+        }
     }
 
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
@@ -1713,6 +1733,11 @@ private fun FloatingPlayer(
                 // shader still runs at full density, which keeps the paint path alive.
                 .background(CypherColors.Surface, RoundedCornerShape(22.dp))
                 .cypherGlass(accent, cornerRadiusDp = 22f, opacity = 1f, density = 1f, strength = 0f)
+                .border(
+                    width = if (controllingPhone) 1.dp else 0.dp,
+                    color = if (controllingPhone) connectHighlight.copy(alpha = 0.45f) else Color.Transparent,
+                    shape = RoundedCornerShape(22.dp)
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -1725,7 +1750,7 @@ private fun FloatingPlayer(
                     .weight(0.28f)
                     .widthIn(min = 120.dp, max = 300.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = playback.track != null) { state.expandPlayer() }
+                    .clickable(enabled = !controllingPhone && playback.track != null) { state.expandPlayer() }
                     .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1733,38 +1758,52 @@ private fun FloatingPlayer(
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        playback.track?.title ?: "Nada en reproducción",
+                        currentView?.title ?: if (controllingPhone) "Sin reproducción en móvil" else "Nada en reproducción",
                         color = CypherColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        playback.track?.artist ?: "Elige una pista de tu biblioteca",
+                        currentView?.artist ?: if (controllingPhone) (phone?.deviceName ?: "Cypher Móvil") else "Elige una pista de tu biblioteca",
                         color = CypherColors.TextTertiary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
-                    // The row under the title is the app's only place for "what is it doing":
-                    // without it, a YouTube hit looks like it does nothing while it downloads.
-                    val status = playback.error ?: if (ui.onlineBusy) ui.onlineStatus else null
-                    status?.let {
+                    if (controllingPhone && phone != null) {
                         Text(
-                            it,
-                            color = if (playback.error != null) CypherColors.Danger else CypherColors.TextTertiary,
-                            fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            "Escuchando en ${phone.deviceName.ifBlank { "Cypher Móvil" }}",
+                            color = connectHighlight,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { state.openConnectServerDialog() }
                         )
+                    } else {
+                        // The row under the title is the app's only place for "what is it doing":
+                        // without it, a YouTube hit looks like it does nothing while it downloads.
+                        val status = playback.error ?: if (ui.onlineBusy) ui.onlineStatus else null
+                        status?.let {
+                            Text(
+                                it,
+                                color = if (playback.error != null) CypherColors.Danger else CypherColors.TextTertiary,
+                                fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-                playback.track?.let { playing ->
-                    val isFav = playing.id in ui.data.favorites
-                    Spacer(Modifier.width(4.dp))
-                    IconButton(
-                        onClick = { state.toggleFavorite(playing.id) },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            if (isFav) "Quitar de favoritos" else "Añadir a favoritos",
-                            tint = if (isFav) accent else CypherColors.TextTertiary,
-                            modifier = Modifier.size(17.dp)
-                        )
+                if (!controllingPhone) {
+                    playback.track?.let { playing ->
+                        val isFav = playing.id in ui.data.favorites
+                        Spacer(Modifier.width(4.dp))
+                        IconButton(
+                            onClick = { state.toggleFavorite(playing.id) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                if (isFav) "Quitar de favoritos" else "Añadir a favoritos",
+                                tint = if (isFav) accent else CypherColors.TextTertiary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1773,7 +1812,7 @@ private fun FloatingPlayer(
                     IconButton(onClick = state::toggleShuffle) {
                         Icon(
                             Lucide.Shuffle, "Aleatorio",
-                            tint = if (ui.data.preferences.shuffle) accent else CypherColors.TextTertiary,
+                            tint = if (shuffleOn) accent else CypherColors.TextTertiary,
                             modifier = Modifier.size(17.dp)
                         )
                     }
@@ -1783,7 +1822,7 @@ private fun FloatingPlayer(
                     IconButton(onClick = state::togglePlayback) {
                         Box(Modifier.size(38.dp).background(accent, CircleShape), contentAlignment = Alignment.Center) {
                             Icon(
-                                if (playback.playing) Lucide.Pause else Lucide.Play,
+                                if (isPlayingNow) Lucide.Pause else Lucide.Play,
                                 "Reproducir o pausar", tint = Color(0xFF14101A),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1806,17 +1845,17 @@ private fun FloatingPlayer(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(formatTime(playback.positionMs), color = CypherColors.TextTertiary, fontSize = 10.sp)
+                    Text(formatTime(positionMsNow), color = CypherColors.TextTertiary, fontSize = 10.sp)
                     Box(Modifier.weight(1f).widthIn(max = 400.dp).padding(horizontal = 10.dp)) {
                         SlimSlider(
-                            value = if (playback.durationMs > 0) (playback.positionMs.toFloat() / playback.durationMs).coerceIn(0f, 1f) else 0f,
+                            value = if (durationMsNow > 0) (positionMsNow.toFloat() / durationMsNow).coerceIn(0f, 1f) else 0f,
                             onValueChange = state::seek,
-                            color = accent,
-                            enabled = playback.track != null,
+                            color = if (controllingPhone) connectHighlight else accent,
+                            enabled = hasActiveTrack,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    Text(formatTime(playback.durationMs), color = CypherColors.TextTertiary, fontSize = 10.sp)
+                    Text(formatTime(durationMsNow), color = CypherColors.TextTertiary, fontSize = 10.sp)
                 }
             }
             Row(
@@ -1825,16 +1864,17 @@ private fun FloatingPlayer(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = {
-                        if (playback.track != null) state.sendCurrentTrackToPhone()
-                        else state.openConnectServerDialog()
-                    },
+                    onClick = { state.openConnectServerDialog() },
                     modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         Icons.Rounded.Smartphone,
-                        if (playback.track != null) "Enviar al móvil" else "Cypher Connect",
-                        tint = CypherColors.TextSecondary,
+                        if (controllingPhone) "Controlando móvil · Cypher Connect" else "Dispositivos Cypher Connect",
+                        tint = when {
+                            controllingPhone -> connectHighlight
+                            ui.isPhoneConnected -> accent
+                            else -> CypherColors.TextSecondary
+                        },
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1861,13 +1901,13 @@ private fun FloatingPlayer(
                     )
                 }
                 IconButton(onClick = state::toggleMute, modifier = Modifier.size(30.dp)) {
-                    Icon(Lucide.Volume, "Silenciar (M)", tint = if (playback.volume <= 0.001f) accent else CypherColors.TextTertiary, modifier = Modifier.size(16.dp))
+                    Icon(Lucide.Volume, "Silenciar (M)", tint = if (volumeNow <= 0.001f) accent else CypherColors.TextTertiary, modifier = Modifier.size(16.dp))
                 }
                 Box(Modifier.widthIn(min = 64.dp, max = 96.dp).weight(1f, fill = false).padding(start = 4.dp, end = 4.dp)) {
                     SlimSlider(
-                        value = playback.volume,
+                        value = volumeNow,
                         onValueChange = state::setVolume,
-                        color = accent
+                        color = if (controllingPhone) connectHighlight else accent
                     )
                 }
             }
@@ -1877,48 +1917,55 @@ private fun FloatingPlayer(
         // clipped/placed off-screen, so the button looked dead. This panel is part of the
         // layout and always visible above the player.
         if (queueOpen) {
-            val startIdx = ui.queueIndex.coerceAtLeast(0)
-            val pending = ui.queue.mapIndexed { idx, id -> idx to id }.drop(startIdx).take(12)
-            Column(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(start = 16.dp, end = queueEndPadding, bottom = 104.dp)
-                    .widthIn(max = 320.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .cypherGlass(accent = accent, cornerRadiusDp = 16f, opacity = 0.74f, density = 0.60f, strength = 0.95f)
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
-                    .padding(vertical = 10.dp)
-            ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("COLA · ${pending.size}", color = CypherColors.TextTertiary, fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (ui.queue.isNotEmpty()) {
+            if (controllingPhone && phone != null) {
+                val startIdx = phone.queueIndex.coerceAtLeast(0)
+                val pendingPhone = phone.queue.mapIndexed { idx, item -> idx to item }.drop(startIdx).take(12)
+                Column(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(start = 16.dp, end = queueEndPadding, bottom = 104.dp)
+                        .widthIn(max = 320.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .cypherGlass(accent = accent, cornerRadiusDp = 16f, opacity = 0.74f, density = 0.60f, strength = 0.95f)
+                        .border(1.dp, connectHighlight.copy(alpha = 0.30f), RoundedCornerShape(16.dp))
+                        .padding(vertical = 10.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "Vaciar",
-                            color = accent,
+                            "COLA DEL MÓVIL · ${pendingPhone.size}",
+                            color = connectHighlight,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { state.clearQueue() }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                            letterSpacing = 1.2.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.width(4.dp))
+                        if (phone.queue.isNotEmpty()) {
+                            Text(
+                                "Vaciar",
+                                color = accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { state.clearQueue() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        IconButton(onClick = { queueOpen = false }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Rounded.Close, "Cerrar la cola", tint = CypherColors.TextTertiary, modifier = Modifier.size(14.dp))
+                        }
                     }
-                    IconButton(onClick = { queueOpen = false }, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Rounded.Close, "Cerrar la cola", tint = CypherColors.TextTertiary, modifier = Modifier.size(14.dp))
-                    }
-                }
-                if (pending.isEmpty()) {
-                    Text("La cola está vacía", color = CypherColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                } else {
-                    pending.forEach { (idx, id) ->
-                        val view = viewOf(ui.data, id)
-                        if (view != null) {
+                    if (pendingPhone.isEmpty()) {
+                        Text("La cola del móvil está vacía", color = CypherColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                    } else {
+                        pendingPhone.forEach { (idx, item) ->
+                            val view = TrackView(item.id, item.title, item.artist, "", item.durationMs, item.artwork)
                             Row(
                                 Modifier.fillMaxWidth()
                                     .clickable {
-                                        state.playQueue(ui.queue, idx)
+                                        state.playPhoneQueueIndex(idx)
                                         queueOpen = false
                                     }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1926,12 +1973,12 @@ private fun FloatingPlayer(
                             ) {
                                 Artwork(view, 28, accent)
                                 Spacer(Modifier.width(9.dp))
-                Column(Modifier.weight(1f)) {
+                                Column(Modifier.weight(1f)) {
                                     Text(view.title, color = CypherColors.TextPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(view.artist, color = CypherColors.TextTertiary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(view.artist.ifBlank { phone.deviceName }, color = CypherColors.TextTertiary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                if (id == playback.track?.id) {
-                                    Icon(Icons.Rounded.Equalizer, null, tint = accent, modifier = Modifier.size(14.dp))
+                                if (idx == phone.queueIndex) {
+                                    Icon(Icons.Rounded.Equalizer, null, tint = connectHighlight, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
                                 }
                                 IconButton(
@@ -1939,6 +1986,75 @@ private fun FloatingPlayer(
                                     modifier = Modifier.size(22.dp)
                                 ) {
                                     Icon(Icons.Rounded.Close, "Quitar de la cola", tint = CypherColors.TextTertiary, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                val startIdx = ui.queueIndex.coerceAtLeast(0)
+                val pending = ui.queue.mapIndexed { idx, id -> idx to id }.drop(startIdx).take(12)
+                Column(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(start = 16.dp, end = queueEndPadding, bottom = 104.dp)
+                        .widthIn(max = 320.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .cypherGlass(accent = accent, cornerRadiusDp = 16f, opacity = 0.74f, density = 0.60f, strength = 0.95f)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                        .padding(vertical = 10.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("COLA · ${pending.size}", color = CypherColors.TextTertiary, fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        if (ui.queue.isNotEmpty()) {
+                            Text(
+                                "Vaciar",
+                                color = accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { state.clearQueue() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        IconButton(onClick = { queueOpen = false }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Rounded.Close, "Cerrar la cola", tint = CypherColors.TextTertiary, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                    if (pending.isEmpty()) {
+                        Text("La cola está vacía", color = CypherColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                    } else {
+                        pending.forEach { (idx, id) ->
+                            val view = viewOf(ui.data, id)
+                            if (view != null) {
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable {
+                                            state.playQueue(ui.queue, idx)
+                                            queueOpen = false
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Artwork(view, 28, accent)
+                                    Spacer(Modifier.width(9.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(view.title, color = CypherColors.TextPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(view.artist, color = CypherColors.TextTertiary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (id == playback.track?.id) {
+                                        Icon(Icons.Rounded.Equalizer, null, tint = accent, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { state.removeFromQueue(idx) },
+                                        modifier = Modifier.size(22.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Close, "Quitar de la cola", tint = CypherColors.TextTertiary, modifier = Modifier.size(12.dp))
+                                    }
                                 }
                             }
                         }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +92,7 @@ import com.cypher.music.data.LyricsSettingsManager
 
 import com.cypher.music.data.User
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Bedtime
@@ -238,7 +241,7 @@ fun SettingsScreen(
                 AppHaptics.actionClick(themePrefs.hapticsEnabled)
                 onUpdatePrefs {
                     when (target) {
-                        "accent" -> it.copy(accentColor = color)
+                        "accent" -> it.withAdaptiveAccent(color)
                         "background" -> it.copy(customBackground = color)
                         else -> it.copy(customCard = color)
                     }
@@ -369,7 +372,20 @@ fun SettingsScreen(
         }
     }
 
+    var activeCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    val listState = rememberLazyListState()
+
+    BackHandler(enabled = activeCategory != null) {
+        AppHaptics.actionClick(themePrefs.hapticsEnabled)
+        activeCategory = null
+    }
+
+    LaunchedEffect(activeCategory) {
+        listState.scrollToItem(0)
+    }
+
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(themeColors.background)
@@ -384,7 +400,14 @@ fun SettingsScreen(
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = {
+                    if (activeCategory != null) {
+                        AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                        activeCategory = null
+                    } else {
+                        onBack()
+                    }
+                }) {
                     Icon(
                         imageVector = Icons.Filled.ArrowBackIosNew,
                         contentDescription = "Volver",
@@ -394,7 +417,7 @@ fun SettingsScreen(
                 }
 
                 Text(
-                    text = "Ajustes y Personalización",
+                    text = activeCategory?.title ?: "Ajustes",
                     color = themeColors.textPrimary,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
@@ -405,7 +428,8 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(14.dp))
         }
 
-        // === 1. Perfil y Actividad ===
+        if (activeCategory == null) {
+        // === 1. Perfil y Actividad (siempre visible en la portada de Ajustes) ===
         // Section: Cuenta y Sesión Local
         item {
             SettingsSectionHeader(
@@ -689,6 +713,68 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
 
+        // === Menú de categorías (acceso directo a subpantallas) ===
+        item {
+            SettingsSectionHeader(
+                title = "Configuración",
+                icon = Icons.Filled.Tune,
+                tint = themeColors.accent
+            )
+
+            SettingsCard(themeColors = themeColors) {
+                val categories = listOf(
+                    Triple(
+                        SettingsCategory.PERSONALIZATION,
+                        Icons.Filled.Palette,
+                        "Colores adaptativos, fondo, tarjetas, Liquid Glass, letras e inicio"
+                    ),
+                    Triple(
+                        SettingsCategory.PLAYBACK,
+                        Icons.Filled.GraphicEq,
+                        "Ecualizador DSP, temporizador, crossfade y reproducción automática"
+                    ),
+                    Triple(
+                        SettingsCategory.CONNECTIVITY,
+                        Icons.Filled.Dns,
+                        "Cypher Connect, YouTube Music (Google) y migración de Spotify"
+                    ),
+                    Triple(
+                        SettingsCategory.STORAGE,
+                        Icons.Filled.Storage,
+                        "Descargas, caché local y copias de seguridad .cypherpack"
+                    ),
+                    Triple(
+                        SettingsCategory.ABOUT,
+                        Icons.Filled.AutoAwesome,
+                        "Versión, diagnóstico, aviso legal y restablecer valores"
+                    )
+                )
+
+                categories.forEachIndexed { idx, (category, icon, subtitle) ->
+                    SettingsCategoryRow(
+                        title = category.title,
+                        subtitle = subtitle,
+                        icon = icon,
+                        themeColors = themeColors,
+                        onClick = {
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            activeCategory = category
+                        }
+                    )
+                    if (idx < categories.lastIndex) {
+                        HorizontalDivider(
+                            color = themeColors.separator,
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(48.dp))
+        }
+        } // end activeCategory == null
+
+        if (activeCategory == SettingsCategory.PLAYBACK) {
         // === 2. Reproducción y Audio ===
         // Section: Audio y Reproducción (Crossfade, Ecualizador DSP & Temporizador)
         item {
@@ -908,7 +994,7 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = label,
-                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                color = if (isSelected) themeColors.onAccent else themeColors.textPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
@@ -1085,7 +1171,9 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+        } // end PLAYBACK
 
+        if (activeCategory == SettingsCategory.PERSONALIZATION) {
         // Section: Personalización de Letras Sincronizadas
         item {
             SettingsSubheader(title = "Personalización de Letras", icon = Icons.Filled.FormatQuote, themeColors = themeColors)
@@ -1171,7 +1259,7 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = size.label,
-                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                color = if (isSelected) themeColors.onAccent else themeColors.textPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
@@ -1210,7 +1298,7 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = align.label,
-                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                color = if (isSelected) themeColors.onAccent else themeColors.textPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
@@ -1249,7 +1337,7 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = label.substringBefore(" "),
-                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                color = if (isSelected) themeColors.onAccent else themeColors.textPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
@@ -1288,7 +1376,7 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = mode.label,
-                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                color = if (isSelected) themeColors.onAccent else themeColors.textPrimary,
                                 fontSize = 10.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1
@@ -1328,7 +1416,7 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = mode.label.substringBefore(" "),
-                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                color = if (isSelected) themeColors.onAccent else themeColors.textPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1
@@ -1352,7 +1440,7 @@ fun SettingsScreen(
 
             SettingsCard(themeColors = themeColors) {
                 Text(
-                    text = "Elige tu color distintivo favorito",
+                    text = "Elige un color o crea uno personalizado: toda la interfaz se adapta con sus variaciones",
                     color = themeColors.textSecondary,
                     fontSize = 14.sp,
                     modifier = Modifier.padding(bottom = 14.dp)
@@ -1404,7 +1492,7 @@ fun SettingsScreen(
                                 )
                                 .clickable {
                                     AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                                    onUpdatePrefs { it.copy(accentColor = colorHex) }
+                                    onUpdatePrefs { it.withAdaptiveAccent(colorHex) }
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -1416,6 +1504,53 @@ fun SettingsScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
+                        }
+                    }
+                    // Botón de color personalizado (igual que en Cypher PC): adapta toda la interfaz.
+                    val isCustomAccent = AccentPalette.none { it.first == themePrefs.accentColor }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.sweepGradient(
+                                    listOf(
+                                        Color(0xFFFF4D4D),
+                                        Color(0xFFFFD24D),
+                                        Color(0xFF4DFF88),
+                                        Color(0xFF4DD2FF),
+                                        Color(0xFF7A5CFF),
+                                        Color(0xFFFF4DD2),
+                                        Color(0xFFFF4D4D)
+                                    )
+                                )
+                            )
+                            .border(
+                                width = if (isCustomAccent) 3.dp else 2.dp,
+                                color = if (isCustomAccent) Color.White else Color.White.copy(alpha = 0.55f),
+                                shape = CircleShape
+                            )
+                            .clickable {
+                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                hexColorTarget = "accent"
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isCustomAccent) {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(themePrefs.accentColor))
+                                    .border(1.5.dp, Color.White, CircleShape)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Palette,
+                                contentDescription = "Color personalizado",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -1483,7 +1618,7 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = title,
-                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                color = if (isSelected) themeColors.onAccent else themeColors.textPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
@@ -1554,7 +1689,7 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = title,
-                                color = if (isSelected) Color.White else themeColors.textPrimary,
+                                color = if (isSelected) themeColors.onAccent else themeColors.textPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
@@ -1777,7 +1912,9 @@ fun SettingsScreen(
                 )
             }
         }
+        } // end PERSONALIZATION
 
+        if (activeCategory == SettingsCategory.CONNECTIVITY) {
         // === 4. Conectividad (Cypher Connect) ===
         // Section: Cypher Connect (Control Remoto)
         item {
@@ -1807,13 +1944,16 @@ fun SettingsScreen(
                         AppHaptics.actionClick(themePrefs.hapticsEnabled)
                         showCypherRemote = true
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = themeColors.accent,
+                        contentColor = themeColors.onAccent
+                    ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(44.dp)
                 ) {
-                    Icon(imageVector = Icons.Filled.Dns, contentDescription = null, tint = Color(0xFF14101A), modifier = Modifier.size(16.dp))
+                    Icon(imageVector = Icons.Filled.Dns, contentDescription = null, tint = themeColors.onAccent, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Abrir Cypher Remote", color = Color(0xFF14101A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Abrir Cypher Remote", color = themeColors.onAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -1840,7 +1980,10 @@ fun SettingsScreen(
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onOpenYouTubeLogin()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = themeColors.accent,
+                            contentColor = themeColors.onAccent
+                        ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1849,13 +1992,13 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Filled.Link,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = themeColors.onAccent,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Iniciar sesión con Google",
-                            color = Color.White,
+                            color = themeColors.onAccent,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1909,7 +2052,10 @@ fun SettingsScreen(
                                 onSyncYouTube()
                             },
                             enabled = !isSyncingYouTube,
-                            colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = themeColors.accent,
+                                contentColor = themeColors.onAccent
+                            ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -1918,18 +2064,18 @@ fun SettingsScreen(
                             if (isSyncingYouTube) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
-                                    color = Color.White,
+                                    color = themeColors.onAccent,
                                     strokeWidth = 2.dp
                                 )
                             } else {
                                 Icon(
                                     imageVector = Icons.Filled.Sync,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = themeColors.onAccent,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Sincronizar", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Sincronizar", color = themeColors.onAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
 
@@ -1980,7 +2126,10 @@ fun SettingsScreen(
                         AppHaptics.actionClick(themePrefs.hapticsEnabled)
                         onImportSpotifyFile()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = themeColors.accent,
+                        contentColor = themeColors.onAccent
+                    ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1989,13 +2138,13 @@ fun SettingsScreen(
                     Icon(
                         imageVector = Icons.Filled.FileUpload,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = themeColors.onAccent,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Importar ZIP, CSV o JSON",
-                        color = Color.White,
+                        color = themeColors.onAccent,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
@@ -2020,7 +2169,9 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+        } // end CONNECTIVITY
 
+        if (activeCategory == SettingsCategory.STORAGE) {
         // === 5. Almacenamiento y Caché ===
         // Section: Descargas
         item {
@@ -2159,7 +2310,10 @@ fun SettingsScreen(
                                 ).show()
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = themeColors.accent),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = themeColors.accent,
+                            contentColor = themeColors.onAccent
+                        ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -2168,11 +2322,11 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Filled.FileDownload,
                             contentDescription = null,
-                            tint = Color(0xFF14101A),
+                            tint = themeColors.onAccent,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Exportar .cypherpack", color = Color(0xFF14101A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Exportar .cypherpack", color = themeColors.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Button(
@@ -2201,7 +2355,9 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+        } // end STORAGE
 
+        if (activeCategory == SettingsCategory.ABOUT) {
         // === 6. Acerca de Cypher ===
         item {
             SettingsSectionHeader(
@@ -2350,6 +2506,7 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(60.dp))
         }
+        } // end ABOUT
     }
 
     if (showDeleteDownloadsConfirm) {
@@ -2435,6 +2592,70 @@ fun SettingsScreen(
     if (showCypherRemote) {
         com.cypher.music.ui.components.CypherDeviceSheet(
             onDismiss = { showCypherRemote = false }
+        )
+    }
+}
+
+private enum class SettingsCategory(val title: String) {
+    PERSONALIZATION("Personalización"),
+    PLAYBACK("Reproducción y Audio"),
+    CONNECTIVITY("Conectividad y Cuentas"),
+    STORAGE("Almacenamiento y Copias"),
+    ABOUT("Acerca de Cypher")
+}
+
+@Composable
+private fun SettingsCategoryRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    themeColors: ResolvedThemeColors,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(themeColors.accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = themeColors.accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = themeColors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                color = themeColors.textSecondary,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = themeColors.textSecondary,
+            modifier = Modifier.size(20.dp)
         )
     }
 }

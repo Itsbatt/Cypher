@@ -203,7 +203,7 @@ fun CypherEqualizerSheet(
                         ) {
                             Text(
                                 text = "Personalizado",
-                                color = if (isCustom) Color.White else Color.White.copy(alpha = 0.8f),
+                                color = if (isCustom) themeColors.onAccent else Color.White.copy(alpha = 0.8f),
                                 fontSize = 13.sp,
                                 fontWeight = if (isCustom) FontWeight.Bold else FontWeight.Medium
                             )
@@ -222,7 +222,7 @@ fun CypherEqualizerSheet(
                         ) {
                             Text(
                                 text = name,
-                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.8f),
+                                color = if (isSelected) themeColors.onAccent else Color.White.copy(alpha = 0.8f),
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )

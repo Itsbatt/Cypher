@@ -7,10 +7,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -67,6 +69,7 @@ class PlaybackService : MediaLibraryService() {
     private var isNoisyReceiverRegistered = false
     private var wakeLockObserverJob: Job? = null
     private var playbackWakeLock: PowerManager.WakeLock? = null
+    private var hasPromotedForeground = false
 
     /**
      * Pauses playback when headphones/Bluetooth are disconnected. ExoPlayer already
@@ -139,6 +142,40 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
+     * Guarantees Android's startForegroundService() contract is satisfied immediately so
+     * Android 12-16 never throws ForegroundServiceDidNotStartInTimeException when Media3
+     * is paused, buffering, or attached to RemoteMediaPlayer. Media3's
+     * DefaultMediaNotificationProvider then updates the same NOTIFICATION_ID (1001).
+     */
+    private fun ensureImmediateForeground() {
+        if (hasPromotedForeground) return
+        try {
+            createNotificationChannel()
+            val track = MusicPlayerManager.activeInstance?.state?.value?.currentTrack
+            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_apple_music_note)
+                .setContentTitle(track?.title?.ifBlank { "Cypher" } ?: "Cypher")
+                .setContentText(track?.artist?.ifBlank { "Reproducción lista" } ?: "Reproducción lista")
+                .setSilent(true)
+                .setOngoing(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            hasPromotedForeground = true
+        } catch (e: Exception) {
+            android.util.Log.w("PlaybackService", "Immediate startForeground skipped: ${e.message}")
+        }
+    }
+
+    /**
      * Holds a partial wake lock while a track is playing or buffering. Without it the
      * CPU can fall into Doze between two songs (the engine releases its own locks when
      * the current item ends), so the next stream never resolves and the queue stops
@@ -183,6 +220,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         return try {
+            ensureImmediateForeground()
             val connect = com.cypher.music.playback.CypherConnectManager.getInstance(this)
             val remote = connect.isRemoteActive.value && connect.isConnected.value
             val local = MusicPlayerManager.activeInstance
@@ -233,6 +271,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         isRunning = false
+        hasPromotedForeground = false
         wakeLockObserverJob?.cancel()
         serviceScope.cancel()
         releasePlaybackWakeLock()

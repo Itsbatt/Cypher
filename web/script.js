@@ -173,6 +173,16 @@
     });
   };
 
+  const findDirectAssetUrl = (release, matchers) => {
+    if (!release) return null;
+    const assets = Array.isArray(release.assets) ? release.assets : [];
+    for (const matcher of matchers) {
+      const found = assets.find((a) => a && typeof a.name === 'string' && a.browser_download_url && matcher(a.name.toLowerCase()));
+      if (found) return found.browser_download_url;
+    }
+    return release.html_url || null;
+  };
+
   const applyReleases = ({ android, desktop }) => {
     const androidVer = android ? normalizeVersion(android.tag_name) : null;
     const desktopVer = desktop ? normalizeVersion(desktop.tag_name) : null;
@@ -181,9 +191,13 @@
       document.querySelectorAll('[data-version="android"]').forEach((el) => {
         el.textContent = androidVer;
       });
-      if (android.html_url) {
+      const androidDirectUrl = findDirectAssetUrl(android, [
+        (name) => name.includes('universal') && name.endsWith('.apk'),
+        (name) => name.endsWith('.apk')
+      ]);
+      if (androidDirectUrl) {
         document.querySelectorAll('[data-release-link="android"]').forEach((el) => {
-          el.href = android.html_url;
+          el.href = androidDirectUrl;
         });
       }
       renderReleaseFiles(document.querySelector('[data-release-files="android"]'), android);
@@ -193,9 +207,14 @@
       document.querySelectorAll('[data-version="desktop"]').forEach((el) => {
         el.textContent = desktopVer;
       });
-      if (desktop.html_url) {
+      const desktopDirectUrl = findDirectAssetUrl(desktop, [
+        (name) => name.endsWith('.msi'),
+        (name) => name.includes('portable') && name.endsWith('.zip'),
+        (name) => name.endsWith('.exe') || name.endsWith('.zip')
+      ]);
+      if (desktopDirectUrl) {
         document.querySelectorAll('[data-release-link="desktop"]').forEach((el) => {
-          el.href = desktop.html_url;
+          el.href = desktopDirectUrl;
         });
       }
       renderReleaseFiles(document.querySelector('[data-release-files="desktop"]'), desktop);

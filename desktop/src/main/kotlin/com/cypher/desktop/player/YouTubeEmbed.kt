@@ -62,7 +62,7 @@ object YouTubeEmbed {
     private var app: org.cef.CefApp? = null
     private var server: HttpServer? = null
     private var port = 0
-    private val commands = ArrayDeque<String>()
+    private val commands = java.util.concurrent.LinkedBlockingQueue<String>(16)
 
     private val page = """
         <!doctype html>
@@ -110,35 +110,42 @@ object YouTubeEmbed {
               }
             }
           });
-          setInterval(report, 400);
-          setInterval(poll, 250);
+          setInterval(report, 500);
+          poll();
         }
+        var lastReportedPlaying = -1;
         function report() {
           if (!player || !player.getCurrentTime) return;
+          var p = player.getPlayerState() === 1 ? 1 : 0;
+          if (p === 0 && lastReportedPlaying === 0) return;
+          lastReportedPlaying = p;
           var t = Math.round(player.getCurrentTime() * 1000);
           var d = Math.round((player.getDuration() || 0) * 1000);
-          fetch('/pos?t=' + t + '&d=' + d + '&p=' + (player.getPlayerState() === 1 ? 1 : 0));
+          fetch('/pos?t=' + t + '&d=' + d + '&p=' + p);
         }
         function poll() {
           fetch('/cmd').then(function (r) { return r.text(); }).then(function (c) {
-            if (!c || !player) return;
-            if (c === 'play') {
-              if (player.playVideo) player.playVideo();
-            } else if (c === 'pause') {
-              if (player.pauseVideo) player.pauseVideo();
-            } else if (c === 'toggle') {
-              if (player.getPlayerState && player.getPlayerState() === 1) {
-                player.pauseVideo();
-              } else if (player.playVideo) {
-                player.playVideo();
+            if (c && player) {
+              if (c === 'play') {
+                if (player.playVideo) player.playVideo();
+              } else if (c === 'pause') {
+                if (player.pauseVideo) player.pauseVideo();
+              } else if (c === 'toggle') {
+                if (player.getPlayerState && player.getPlayerState() === 1) {
+                  player.pauseVideo();
+                } else if (player.playVideo) {
+                  player.playVideo();
+                }
+              } else if (c.indexOf('seek:') === 0) {
+                if (player.seekTo) player.seekTo(parseInt(c.slice(5), 10) / 1000, true);
+              } else if (c.indexOf('load:') === 0) {
+                endedSent = false;
+                var nextId = c.slice(5);
+                if (player.loadVideoById) player.loadVideoById(nextId);
               }
-            } else if (c.indexOf('seek:') === 0) {
-              if (player.seekTo) player.seekTo(parseInt(c.slice(5), 10) / 1000, true);
-            } else if (c.indexOf('load:') === 0) {
-              endedSent = false;
-              var nextId = c.slice(5);
-              if (player.loadVideoById) player.loadVideoById(nextId);
             }
+          }).catch(function () {}).finally(function () {
+            setTimeout(poll, 20);
           });
         }
         </script></body></html>
@@ -159,10 +166,8 @@ object YouTubeEmbed {
             durationMs = 0
             playing = true
             refused = false
-            synchronized(commands) {
-                commands.clear()
-                commands.addLast("load:$videoId")
-            }
+            commands.clear()
+            commands.offer("load:$videoId")
             return current
         }
         if (!ensure()) return null
@@ -184,9 +189,7 @@ object YouTubeEmbed {
     private fun url(videoId: String) = "http://127.0.0.1:$port/?v=$videoId"
 
     fun command(text: String) {
-        synchronized(commands) {
-            if (commands.size < 8) commands.addLast(text)
-        }
+        commands.offer(text)
     }
 
     /** Where Chromium unpacks its binaries when the app does not ship them. */
@@ -333,14 +336,14 @@ object YouTubeEmbed {
                     exchange.sendResponseHeaders(204, -1)
                 }
                 "/cmd" -> {
-                    val next = synchronized(commands) { if (commands.isEmpty()) "" else commands.removeFirst() }
+                    val next = commands.poll(15, java.util.concurrent.TimeUnit.SECONDS) ?: ""
                     respond(exchange, next)
                 }
                 else -> respond(exchange, page)
             }
             exchange.close()
         }
-        created.executor = Executors.newSingleThreadExecutor { runnable ->
+        created.executor = Executors.newCachedThreadPool { runnable ->
             Thread(runnable, "cypher-embed-http").apply { isDaemon = true }
         }
         created.start()

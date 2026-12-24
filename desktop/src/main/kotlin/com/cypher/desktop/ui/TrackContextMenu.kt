@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.DropdownMenu
@@ -417,6 +418,16 @@ private fun TrackMainActionsPanel(
             text = "Crear tarjeta de letras",
             onClick = {
                 state.openLyricCardDialog(resolvedTrack)
+                onClose()
+            }
+        )
+
+        // Editar metadatos, carátula y letra (.lrc)
+        TrackMenuItem(
+            icon = Icons.Rounded.Edit,
+            text = "Editar metadatos y letra",
+            onClick = {
+                state.openTrackMetadataEditor(view.id)
                 onClose()
             }
         )

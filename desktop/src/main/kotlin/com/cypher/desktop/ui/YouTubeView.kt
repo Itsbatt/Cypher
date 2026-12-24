@@ -28,7 +28,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -259,7 +259,7 @@ private fun Hero(ui: UiState, accent: Color, state: AppState) {
             Spacer(Modifier.width(8.dp))
         } else if (ui.onlineListName != null && ui.onlineHits.isNotEmpty()) {
             TextButton(onClick = { state.saveOnlinePlaylist() }, enabled = !ui.onlineBusy) {
-                Icon(Icons.Rounded.PlaylistAdd, null, tint = accent, modifier = Modifier.size(16.dp))
+                Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, tint = accent, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Guardar en Cypher", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }

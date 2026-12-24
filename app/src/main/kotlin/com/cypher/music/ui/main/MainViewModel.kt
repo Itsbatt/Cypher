@@ -28,6 +28,7 @@ import com.cypher.music.data.WrappedStats
 import com.cypher.music.data.WrappedTrackStat
 import com.cypher.music.data.room.toStat
 import com.cypher.music.model.Track
+import com.cypher.music.network.NetworkConnectivityMonitor
 import com.cypher.music.network.YouTubeAccountManager
 import com.cypher.music.network.YouTubeAccountSession
 import com.cypher.music.network.YouTubeRepository
@@ -115,6 +116,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val themePreferencesManager = ThemePreferencesManager(application)
     private val motionPreferences = MotionPreferences(application)
     val reducedMotion: StateFlow<Boolean> = motionPreferences.reducedMotion
+    private val networkMonitor = NetworkConnectivityMonitor(application)
+    val isOffline: StateFlow<Boolean> = networkMonitor.isOffline
     private val streamingPreferences = StreamingPreferences(application)
     val proxyStreamingEnabled: StateFlow<Boolean> = streamingPreferences.proxyEnabled
     val proxyInstanceUrl: StateFlow<String> = streamingPreferences.instanceUrl
@@ -1711,9 +1714,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .filter { it.isNotBlank() }
                 .distinct()
 
-            val targetArtists = (topAnalyticsArtists + recentArtists + favoriteArtists)
+            val targetArtists = (recentArtists + topAnalyticsArtists + favoriteArtists)
                 .distinct()
-                .take(3)
+                .take(4)
 
             // Real genres come from MediaStore tags on local tracks; nothing is invented.
             val favoriteGenres = localTracks.value
@@ -1760,24 +1763,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // 4. Library picks that match the genres actually present on the device.
-            val libraryPicks = localTracks.value
-                .filter { track ->
-                    track.id !in usedTrackIds &&
-                        track.title.lowercase() !in recentTitles &&
-                        (favoriteGenres.isEmpty() || track.genre in favoriteGenres)
-                }
-                .shuffled(kotlin.random.Random(recentTitles.size))
-                .take(10)
-            if (libraryPicks.isNotEmpty()) {
-                usedTrackIds += libraryPicks.map { it.id }
+            // 4. Library picks that match the genres actually present on the device, diversified by artist.
+            val rawLibraryPicks = withContext(Dispatchers.Default) {
+                val filtered = localTracks.value
+                    .filter { track ->
+                        track.id !in usedTrackIds &&
+                            track.title.lowercase() !in recentTitles &&
+                            (favoriteGenres.isEmpty() || track.genre in favoriteGenres)
+                    }
+                    .shuffled(kotlin.random.Random(recentTitles.size))
+                com.cypher.shared.recommendations.RecommendationDiversifier.diversifyRecommendations(
+                    candidates = filtered,
+                    idOf = { it.id },
+                    artistOf = { it.artist },
+                    maxPerArtist = 2,
+                    limit = 10
+                )
+            }
+            if (rawLibraryPicks.isNotEmpty()) {
+                usedTrackIds += rawLibraryPicks.map { it.id }
                 val genreLabel = favoriteGenres.firstOrNull()
                 sections.add(
                     RecommendationSection(
                         id = "rec_genre",
                         title = if (genreLabel != null) "Más de $genreLabel" else "De tu biblioteca",
                         subtitle = "Canciones que ya tienes y encajan con lo que escuchas",
-                        tracks = libraryPicks
+                        tracks = rawLibraryPicks
                     )
                 )
             }
@@ -1810,6 +1821,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val smartPicks = smartTracks.filter { it.id !in usedTrackIds }.take(14)
                 if (smartPicks.isNotEmpty()) {
                     sections.add(
+                        0,
                         RecommendationSection(
                             id = "rec_smart_mix",
                             title = "Mix personalizado para ti",
@@ -2346,6 +2358,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        networkMonitor.stop()
         playerManager.onListeningTimeAccumulated = null
         volumeManager.release()
         // Do not release singleton playerManager here to preserve background and Android Auto playback

@@ -532,27 +532,84 @@ class YouTubeRepository {
                 .take(limit)
 
             if (nextTracks.isNotEmpty()) {
-                return@withContext RecommendationDiversifier.diversifySequence(
-                    tracks = nextTracks,
-                    idOf = { it.id },
-                    artistOf = { it.artist },
-                    seedArtist = seedTrack.artist
-                )
+                val distinctArtists = nextTracks
+                    .map { RecommendationDiversifier.normalizeArtist(it.artist) }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                val expandedPool = if (distinctArtists.size < 4 || nextTracks.size < limit) {
+                    val extra = expandRelatedAndGenreTracks(seedTrack, blockedIds)
+                    nextTracks + extra
+                } else {
+                    nextTracks
+                }
+                return@withContext withContext(Dispatchers.Default) {
+                    RecommendationDiversifier.diversifyRecommendations(
+                        candidates = expandedPool.filter { it.id !in blockedIds },
+                        idOf = { it.id },
+                        artistOf = { it.artist },
+                        seedArtist = seedTrack.artist,
+                        seedId = seedTrack.id,
+                        maxPerArtist = 2,
+                        limit = limit
+                    )
+                }
             }
         }
 
-        // Fallback when YouTube omits RDAMVM panel for a track
-        val fallbackTracks = runCatching {
+        // Fallback when YouTube omits RDAMVM panel for a track: combine related artists + genre + mix search
+        val expandedFallback = expandRelatedAndGenreTracks(seedTrack, blockedIds)
+        val mixSearch = runCatching {
             searchTracks("${seedTrack.artist} ${seedTrack.title} mix")
                 .filter { it.id !in blockedIds }
-                .take(limit)
         }.getOrDefault(emptyList())
-        RecommendationDiversifier.diversifySequence(
-            tracks = fallbackTracks,
-            idOf = { it.id },
-            artistOf = { it.artist },
-            seedArtist = seedTrack.artist
-        )
+
+        return@withContext withContext(Dispatchers.Default) {
+            RecommendationDiversifier.diversifyRecommendations(
+                candidates = expandedFallback + mixSearch,
+                idOf = { it.id },
+                artistOf = { it.artist },
+                seedArtist = seedTrack.artist,
+                seedId = seedTrack.id,
+                maxPerArtist = 2,
+                limit = limit
+            )
+        }
+    }
+
+    private suspend fun expandRelatedAndGenreTracks(
+        seedTrack: Track,
+        blockedIds: Set<String>
+    ): List<Track> = coroutineScope {
+        val seedNorm = ArtistNormalizer.normalize(seedTrack.artist)
+        val relatedDeferred = async {
+            if (seedNorm.isBlank()) return@async emptyList<Track>()
+            val profile = runCatching { YouTubeArtistClient.fetchProfile(seedNorm) }.getOrNull()
+            val relatedNames = profile?.relatedArtists
+                ?.map { it.name.trim() }
+                ?.filter { name ->
+                    name.isNotBlank() && !ArtistNormalizer.areSameArtist(seedNorm, name)
+                }
+                ?.distinct()
+                ?.take(4)
+                .orEmpty()
+
+            relatedNames.map { relatedName ->
+                async {
+                    runCatching { searchTracks("$relatedName canciones").take(4) }
+                        .getOrDefault(emptyList())
+                }
+            }.awaitAll().flatten()
+        }
+
+        val genreDeferred = async {
+            val genre = seedTrack.genre?.trim().orEmpty()
+            if (genre.isBlank()) return@async emptyList<Track>()
+            runCatching { searchTracks("$genre mejores exitos").take(8) }
+                .getOrDefault(emptyList())
+        }
+
+        (relatedDeferred.await() + genreDeferred.await())
+            .filter { it.id !in blockedIds }
     }
 
     suspend fun getSmartRecommendations(
@@ -612,14 +669,17 @@ class YouTubeRepository {
             genreTracks.addAll(genreJobs.awaitAll().flatten())
         }
 
-        val combined = RecommendationDiversifier.interleaveAndDiversify(
-            artistTracks = artistTracks,
-            relatedArtistTracks = relatedArtistTracks,
-            genreTracks = genreTracks,
-            idOf = { it.id },
-            artistOf = { it.artist },
-            limit = 24
-        )
+        val combined = withContext(Dispatchers.Default) {
+            RecommendationDiversifier.interleaveAndDiversify(
+                artistTracks = artistTracks,
+                relatedArtistTracks = relatedArtistTracks,
+                genreTracks = genreTracks,
+                idOf = { it.id },
+                artistOf = { it.artist },
+                limit = 24,
+                maxPerArtist = 2
+            )
+        }
 
         if (combined.isEmpty()) {
             return@withContext getDefaultFeaturedTracks()

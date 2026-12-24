@@ -22,16 +22,8 @@ import com.cypher.desktop.core.ThemeColors
  * harmonises with the user's custom palette instead of using hardcoded Spotify green.
  */
 fun Color.vividConnectAccent(): Color {
-    val argb = this.toArgb()
-    val r = (argb ushr 16) and 0xFF
-    val g = (argb ushr 8) and 0xFF
-    val b = argb and 0xFF
-    val hsb = java.awt.Color.RGBtoHSB(r, g, b, null)
-    if (hsb[1] < 0.08f) return Color(0xFFFFFFFF)
-    val vividSat = (hsb[1] + 0.30f).coerceIn(0.55f, 0.88f)
-    val vividVal = maxOf(hsb[2], 0.96f).coerceIn(0.92f, 1.0f)
-    val rgb = java.awt.Color.HSBtoRGB(hsb[0], vividSat, vividVal) and 0x00FFFFFF
-    return Color(0xFF000000L or rgb.toLong())
+    val argb = 0xFF000000L or (this.toArgb().toLong() and 0x00FFFFFFL)
+    return Color(com.cypher.shared.theme.ThemePaletteMath.vividConnectArgb(argb))
 }
 
 /**

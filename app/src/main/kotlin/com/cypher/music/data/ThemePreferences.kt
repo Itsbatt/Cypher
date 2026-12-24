@@ -27,69 +27,17 @@ data class DerivedThemeColors(
     val glassColor3: Long
 ) {
     companion object {
-        private const val WHITE_ARGB = 0xFFFFFFFFL
-        private const val DARK_INK_ARGB = 0xFF0A090CL
-
         /** WCAG 2.1 relative luminance in `[0.0, 1.0]` for an opaque ARGB colour. */
-        fun relativeLuminance(argb: Long): Float {
-            fun linearize(channel: Int): Float {
-                val c = channel / 255f
-                return if (c <= 0.03928f) c / 12.92f else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
-            }
-            val r = linearize(((argb ushr 16) and 0xFF).toInt())
-            val g = linearize(((argb ushr 8) and 0xFF).toInt())
-            val b = linearize((argb and 0xFF).toInt())
-            return (0.2126f * r + 0.7152f * g + 0.0722f * b).coerceIn(0f, 1f)
-        }
+        fun relativeLuminance(argb: Long): Float =
+            com.cypher.shared.theme.ThemePaletteMath.relativeLuminance(argb)
 
         /** WCAG contrast ratio in `[1.0, 21.0]` between two opaque ARGB colours. */
-        fun contrastRatio(fgArgb: Long, bgArgb: Long): Float {
-            val l1 = relativeLuminance(fgArgb)
-            val l2 = relativeLuminance(bgArgb)
-            val lighter = maxOf(l1, l2)
-            val darker = minOf(l1, l2)
-            return (lighter + 0.05f) / (darker + 0.05f)
-        }
+        fun contrastRatio(fgArgb: Long, bgArgb: Long): Float =
+            com.cypher.shared.theme.ThemePaletteMath.contrastRatio(fgArgb, bgArgb)
 
         /** Picks crisp white or dark ink so text/icons on [bgArgb] always have maximum contrast. */
-        fun bestOnColor(bgArgb: Long): Long {
-            val whiteContrast = contrastRatio(WHITE_ARGB, bgArgb)
-            val darkContrast = contrastRatio(DARK_INK_ARGB, bgArgb)
-            return if (whiteContrast >= darkContrast) WHITE_ARGB else DARK_INK_ARGB
-        }
-
-        /**
-         * Finds an HSV colour with exact [hue] and [saturation] whose WCAG relative luminance
-         * matches [targetLuminance]. This prevents yellow/green/cyan surfaces from looking
-         * washed-out or muddy compared to purple/blue at the same HSV value.
-         */
-        private fun colorAtLuminance(hue: Float, saturation: Float, targetLuminance: Float): Long {
-            val maxAtSat = HsvColor(hue, saturation, 1f).toArgb()
-            if (relativeLuminance(maxAtSat) < targetLuminance) {
-                // Deep blues/indigos cannot reach targetLuminance at high saturation even at V=1;
-                // gently reduce saturation at V=1 so the accent stays crisp and legible on dark cards.
-                var loS = 0f
-                var hiS = saturation
-                var best = maxAtSat
-                repeat(12) {
-                    val midS = (loS + hiS) * 0.5f
-                    val candidate = HsvColor(hue, midS, 1f).toArgb()
-                    best = candidate
-                    if (relativeLuminance(candidate) < targetLuminance) hiS = midS else loS = midS
-                }
-                return best
-            }
-            var lo = 0f
-            var hi = 1f
-            var best = HsvColor(hue, saturation, targetLuminance.coerceIn(0f, 1f)).toArgb()
-            repeat(12) {
-                val mid = (lo + hi) * 0.5f
-                val candidate = HsvColor(hue, saturation, mid).toArgb()
-                best = candidate
-                if (relativeLuminance(candidate) < targetLuminance) lo = mid else hi = mid
-            }
-            return best
-        }
+        fun bestOnColor(bgArgb: Long): Long =
+            com.cypher.shared.theme.ThemePaletteMath.bestOnColor(bgArgb)
 
         /**
          * Derives a perceptually balanced dark palette (background, card, borders, text tones,
@@ -97,33 +45,17 @@ data class DerivedThemeColors(
          * contrast across all hues (including bright yellow/cyan/white and very dark tones).
          */
         fun fromAccent(accentArgb: Long): DerivedThemeColors {
-            val opaqueAccent = 0xFF000000L or (accentArgb and 0x00FFFFFFL)
-            val hsv = HsvColor.fromArgb(opaqueAccent)
-            val hue = hsv.hue
-            val baseSat = hsv.saturation
-
-            fun sat(scale: Float, maxSat: Float): Float =
-                if (baseSat < 0.05f) 0f else (baseSat * scale).coerceIn(0f, maxSat)
-
-            // Ensure the accent itself is never too dark to read on dark cards/backgrounds.
-            val rawLum = relativeLuminance(opaqueAccent)
-            val calibratedAccent = if (rawLum < 0.16f) {
-                val liftedSat = if (baseSat < 0.05f) 0f else baseSat.coerceIn(0.35f, 0.78f)
-                colorAtLuminance(hue, liftedSat, 0.22f)
-            } else {
-                opaqueAccent
-            }
-
+            val shared = com.cypher.shared.theme.ThemePaletteMath.deriveFromAccent(accentArgb)
             return DerivedThemeColors(
-                accent = calibratedAccent,
-                background = colorAtLuminance(hue, sat(0.85f, 0.34f), 0.009f),
-                card = colorAtLuminance(hue, sat(0.78f, 0.30f), 0.022f),
-                separator = colorAtLuminance(hue, sat(0.65f, 0.28f), 0.085f),
-                textPrimary = colorAtLuminance(hue, sat(0.10f, 0.05f), 0.91f),
-                textSecondary = colorAtLuminance(hue, sat(0.24f, 0.14f), 0.50f),
-                glassColor1 = calibratedAccent,
-                glassColor2 = colorAtLuminance(hue, sat(0.80f, 0.65f), 0.12f),
-                glassColor3 = colorAtLuminance(hue, sat(0.85f, 0.45f), 0.025f)
+                accent = shared.accent,
+                background = shared.background,
+                card = shared.card,
+                separator = shared.border,
+                textPrimary = shared.textPrimary,
+                textSecondary = shared.textSecondary,
+                glassColor1 = shared.glassColor1,
+                glassColor2 = shared.glassColor2,
+                glassColor3 = shared.glassColor3
             )
         }
     }

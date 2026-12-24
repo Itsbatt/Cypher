@@ -164,6 +164,7 @@ data class UiState(
     val sleepTimerMinutes: Int? = null,
     val sleepTimerRemainingSeconds: Int? = null,
     val connectServerDialogOpen: Boolean = false,
+    val editingTrackMetadataId: String? = null,
     /** Último estado reportado por el móvil conectado vía Cypher Connect. */
     val connectedPhone: com.cypher.desktop.connect.PhoneStatus? = null,
     /** True cuando el PC actúa como mando remoto del móvil (estilo Spotify Connect). */
@@ -228,6 +229,7 @@ class AppState {
     private var embedJob: Job? = null
     private var resolveJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var searchOnlineJob: Job? = null
     private var sleepAtSongEnd: Boolean = false
     /** YouTube Music cookie session (same InnerTube mechanism as Android). */
     private var youtubeSession: YouTubeMusicSession? = null
@@ -306,8 +308,20 @@ class AppState {
             }
         }
         player.onCrossfadeTriggered = {
-            if (!sleepAtSongEnd) {
+            if (!sleepAtSongEnd && hasNextForAutoAdvance()) {
                 playNext(auto = true)
+            }
+        }
+        player.onPlaybackError = { failedTrack, _ ->
+            scope.launch {
+                val streamCacheDir = Storage.dataDir.resolve("stream-cache").toString()
+                if (failedTrack.path.startsWith(streamCacheDir)) {
+                    runCatching { File(failedTrack.path).delete() }
+                }
+                if (canFallbackToYtDlp(failedTrack)) {
+                    lastFallbackTrackId = failedTrack.id
+                    fallbackToYouTube(failedTrack)
+                }
             }
         }
         YouTubeEmbed.onEnded = {
@@ -329,8 +343,23 @@ class AppState {
             }
         }
         // Windows media keys and the system flyout drive the same queue as the app.
-        smtc.onPlay = { player.resume() }
-        smtc.onPause = { player.pause() }
+        smtc.onPlay = {
+            if (!player.state.value.playing && !player.hasActiveEngine()) {
+                togglePlayback()
+            } else {
+                player.resume()
+            }
+        }
+        smtc.onPause = {
+            if (remoteJob?.isActive == true && player.state.value.playing) {
+                remoteJob?.cancel()
+                YouTubeMusic.cancelActive()
+                player.stop()
+                _state.update { it.copy(notice = null) }
+            } else {
+                player.pause()
+            }
+        }
         smtc.onNext = { playNext() }
         smtc.onPrevious = { playPrevious() }
         smtc.onSeek = { ms ->
@@ -351,10 +380,18 @@ class AppState {
         if (com.cypher.desktop.core.DesktopUpdater.isMsiInstalled()) {
             checkForUpdates()
         }
+        restorePlaybackSession()
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(5_000L)
+                if (playback.value.playing) persistPlaybackSession()
+            }
+        }
     }
 
     /** Called when the window closes so Windows drops the media session. */
     fun shutdown() {
+        persistPlaybackSession(force = true)
         sleepTimerJob?.cancel()
         connectServer.close()
         globalHotkeys.close()
@@ -689,6 +726,45 @@ class AppState {
         }
     }
 
+    /**
+     * Handles files or folders dropped onto the desktop window:
+     * - `.cypherpack` -> imports portable backup
+     * - `.zip` / `.csv` / `.json` -> analyzes Spotify export or JSON backup
+     * - directories -> scans folder into library
+     * - audio files -> reads metadata, adds to library, and starts playing them
+     */
+    fun handleDroppedFiles(files: List<File>) {
+        if (files.isEmpty()) return
+        val packs = files.filter { it.isFile && it.extension.equals("cypherpack", ignoreCase = true) }
+        packs.forEach { importCypherPack(it) }
+
+        val folders = files.filter { it.isDirectory }
+        folders.firstOrNull()?.let { scanFolder(it) }
+
+        val spotifyFiles = files.filter {
+            it.isFile && it.extension.lowercase() in setOf("csv", "zip")
+        }
+        if (spotifyFiles.isNotEmpty()) {
+            select(Screen.IMPORT)
+            analyzeSpotifyFiles(spotifyFiles)
+        }
+
+        val audioExtensions = setOf("mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "webm", "wma")
+        val audioFiles = files.filter { it.isFile && it.extension.lowercase() in audioExtensions }
+        if (audioFiles.isNotEmpty()) {
+            scope.launch {
+                val scanned = withContext(Dispatchers.IO) {
+                    audioFiles.mapNotNull { Scanner.read(it) }
+                }
+                if (scanned.isNotEmpty()) {
+                    importTracks(scanned)
+                    playQueue(scanned.map { it.id })
+                    _state.update { it.copy(notice = "Reproduciendo ${scanned.size} pista(s) arrastrada(s)") }
+                }
+            }
+        }
+    }
+
     suspend fun rescan(): Int = withContext(Dispatchers.IO) {
         val folder = _state.value.data.libraryFolder?.let(::File) ?: return@withContext 0
         val found = Scanner.scan(folder)
@@ -958,28 +1034,38 @@ class AppState {
             .filter { it.isNotEmpty() }
             .joinToString(" ")
         if (query.isEmpty()) return
+        searchOnlineJob?.cancel()
         _state.update { it.copy(onlineBusy = true, onlineQuery = query, onlineStatus = "Buscando «$query»…") }
-        scope.launch {
+        searchOnlineJob = scope.launch {
             val configured = _state.value.data.preferences.ytDlpPath
             val artistsDeferred = async {
                 runCatching { com.cypher.desktop.core.YouTubeArtistClient.searchArtists(query, limit = 4) }
                     .getOrDefault(emptyList())
             }
-            val first = runCatching { YouTubeMusic.search(query, limit = 20, configured = configured) }
+            val first = runCatching {
+                withContext(Dispatchers.IO) {
+                    YouTubeMusic.search(query, limit = 20, configured = configured)
+                }
+            }
             var hits = first.getOrDefault(emptyList())
             var failure = first.exceptionOrNull()?.message
 
-            if (hits.isEmpty() && first.isSuccess) {
+            if (hits.isEmpty() && first.isSuccess && isActive) {
                 // YouTube Music finds the song, not the upload, once the tags are gone.
                 val cleaned = cleanSearchQuery(query)
                 if (cleaned.isNotEmpty() && cleaned != query) {
-                    val retry = runCatching { YouTubeMusic.search(cleaned, limit = 20, configured = configured) }
+                    val retry = runCatching {
+                        withContext(Dispatchers.IO) {
+                            YouTubeMusic.search(cleaned, limit = 20, configured = configured)
+                        }
+                    }
                     hits = retry.getOrDefault(emptyList())
                     failure = retry.exceptionOrNull()?.message
                 }
             }
 
             val artistHits = artistsDeferred.await()
+            if (!isActive) return@launch
             // ytsearch lists the same upload under several ids.
             val unique = hits.distinctBy { it.videoId }
             _state.update { current ->
@@ -1274,9 +1360,20 @@ class AppState {
                 }
                 return@launch
             }
-            val hits = withContext(Dispatchers.IO) {
+            val rawHits = withContext(Dispatchers.IO) {
                 runCatching { YouTubeMusic.radio(seed, limit = 25, configured = configured) }
                     .getOrDefault(emptyList())
+            }
+            val hits = withContext(Dispatchers.Default) {
+                com.cypher.shared.recommendations.RecommendationDiversifier.diversifyRecommendations(
+                    candidates = rawHits,
+                    idOf = { it.videoId },
+                    artistOf = { it.artist },
+                    seedArtist = artist,
+                    seedId = seed,
+                    maxPerArtist = 2,
+                    limit = 25
+                )
             }
             if (hits.isEmpty()) {
                 _state.update {
@@ -1418,6 +1515,8 @@ class AppState {
     }
 
     private fun startOnline(index: Int, initialPositionMs: Long = 0L) {
+        pendingRestoreSession = null
+        lastFallbackTrackId = null
         val hit = _state.value.onlineQueue.getOrNull(index) ?: return
         _state.update {
             it.copy(
@@ -1753,15 +1852,39 @@ class AppState {
         playQueue(if (shuffled) ids.shuffled() else ids)
     }
 
-    /** Last resort: the local file is gone, so look the same song up and stream it natively. */
+    @Volatile
+    private var lastFallbackTrackId: String? = null
+
+    internal fun canFallbackToYtDlp(track: Track): Boolean {
+        if (track.id == lastFallbackTrackId) return false
+        val streamCacheDir = Storage.dataDir.resolve("stream-cache").toString()
+        if (track.path.startsWith(streamCacheDir)) return false
+        return track.title.isNotBlank() ||
+            track.artist.isNotBlank() ||
+            track.id.startsWith("yt:") ||
+            track.id.startsWith("yt_")
+    }
+
+    /** Last resort: local file missing or unplayable, so look the same song up and stream it via yt-dlp. */
     private fun fallbackToYouTube(track: Track) {
+        lastFallbackTrackId = track.id
         _state.update {
             it.copy(
                 onlineBusy = true,
-                notice = "Buscando «${track.title}» en YouTube Music…"
+                notice = "Buscando «${track.title}» en YouTube Music (yt-dlp)…"
             )
         }
         scope.launch {
+            val directVideoId = when {
+                track.id.startsWith("yt:") -> track.id.removePrefix("yt:").substringBefore(':')
+                track.id.startsWith("yt_") -> track.id.removePrefix("yt_").substringBefore(':')
+                else -> null
+            }?.takeIf { it.length == 11 }
+            if (directVideoId != null) {
+                _state.update { it.copy(onlineBusy = false) }
+                playNativeStream(directVideoId, track.title, track.artist, track.durationMs, track.artwork, customTrackId = track.id)
+                return@launch
+            }
             val query = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
             val result = runCatching { YouTubeMusic.search(query, limit = 5, configured = _state.value.data.preferences.ytDlpPath) }
             val hit = result.getOrDefault(emptyList()).firstOrNull()
@@ -1769,7 +1892,7 @@ class AppState {
                 _state.update {
                     it.copy(
                         onlineBusy = false,
-                        notice = "«${track.title}» no está en disco ni en YouTube Music."
+                        notice = "«${track.title}» no se pudo reproducir ni encontrar con yt-dlp."
                     )
                 }
                 delay(1500)
@@ -1781,7 +1904,9 @@ class AppState {
         }
     }
 
-    private fun startTrack(trackId: String) {
+    private fun startTrack(trackId: String, initialPositionMs: Long = 0L) {
+        pendingRestoreSession = null
+        lastFallbackTrackId = null
         flushListening()
         val data = snapshot()
         val track = data.track(trackId)
@@ -1789,6 +1914,20 @@ class AppState {
             val remote = data.remoteTrack(trackId)
             if (remote != null && remote.source == "YOUTUBE") {
                 startRemoteYouTube(remote)
+                return
+            }
+            if (remote != null && (remote.title.isNotBlank() || remote.artist.isNotBlank())) {
+                fallbackToYouTube(
+                    Track(
+                        id = remote.id,
+                        title = remote.title,
+                        artist = remote.artist,
+                        album = remote.album,
+                        durationMs = remote.durationMs,
+                        path = "",
+                        artwork = remote.artworkUrl
+                    )
+                )
                 return
             }
             if (remote != null) {
@@ -1811,7 +1950,7 @@ class AppState {
         }
         playStartedAt = System.currentTimeMillis()
         playStartedTrack = track
-        player.play(track)
+        player.play(track, initialPositionMs = initialPositionMs)
         mutate { data ->
             data.copy(recent = (listOf(track.id) + data.recent.filterNot { it == track.id }).take(24))
         }
@@ -1936,7 +2075,20 @@ class AppState {
         }
     }
 
+    private fun hasNextForAutoAdvance(): Boolean {
+        val current = _state.value
+        val repeat = current.data.preferences.repeat
+        if (current.queue.isNotEmpty()) {
+            return repeat != "OFF" || current.queueIndex < current.queue.lastIndex || current.data.preferences.autoplay
+        }
+        if (current.onlineQueue.isNotEmpty() && current.onlineIndex >= 0) {
+            return repeat != "OFF" || current.onlineIndex < current.onlineQueue.lastIndex || current.data.preferences.autoplay
+        }
+        return false
+    }
+
     private fun extendWithAutoplay() {
+        if (autoplayJob?.isActive == true) return
         val seed = playback.value.track ?: run {
             player.stop()
             flushListening()
@@ -1961,14 +2113,17 @@ class AppState {
                 return@launch
             }
             val existingVids = _state.value.onlineQueue.map { it.videoId }.toSet() + vid
-            val radioHits = withContext(Dispatchers.IO) {
-                val rawHits = YouTubeMusic.radio(vid, limit = 15, configured = configured)
+            val rawHits = withContext(Dispatchers.IO) {
+                YouTubeMusic.radio(vid, limit = 15, configured = configured)
                     .filterNot { it.videoId in existingVids }
+            }
+            val radioHits = withContext(Dispatchers.Default) {
                 com.cypher.shared.recommendations.RecommendationDiversifier.diversifySequence(
                     tracks = rawHits,
                     idOf = { it.videoId },
                     artistOf = { it.artist },
-                    seedArtist = seed.artist
+                    seedArtist = seed.artist,
+                    maxPerArtist = 2
                 )
             }
             if (radioHits.isEmpty()) {
@@ -2002,15 +2157,129 @@ class AppState {
         togglePlayback()
     }
 
+    @Volatile
+    private var pendingRestoreSession: com.cypher.desktop.core.SavedPlaybackSession? = null
+
+    private fun restorePlaybackSession() {
+        val session = com.cypher.desktop.core.PlaybackSessionStore.load() ?: return
+        val track = session.track ?: return
+        val data = snapshot()
+        val validQueue = session.queue.filter { data.track(it) != null || data.remoteTrack(it) != null }
+        val safeQueueIndex = if (validQueue.isNotEmpty()) {
+            session.queueIndex.coerceIn(0, validQueue.lastIndex)
+        } else -1
+        val safeOnlineIndex = if (session.onlineQueue.isNotEmpty()) {
+            session.onlineIndex.coerceIn(0, session.onlineQueue.lastIndex)
+        } else -1
+        pendingRestoreSession = session.copy(
+            queue = validQueue,
+            queueIndex = safeQueueIndex,
+            onlineIndex = safeOnlineIndex
+        )
+        _state.update {
+            it.copy(
+                queue = validQueue,
+                queueIndex = safeQueueIndex,
+                onlineQueue = session.onlineQueue.map { h ->
+                    MusicHit(
+                        videoId = h.videoId,
+                        title = h.title,
+                        artist = h.artist,
+                        durationMs = h.durationMs,
+                        thumbnail = h.thumbnail
+                    )
+                },
+                onlineIndex = safeOnlineIndex,
+                onlineListName = session.onlineListName
+            )
+        }
+        player.restorePreview(track, session.positionMs, session.durationMs)
+    }
+
+    private fun persistPlaybackSession(force: Boolean = false) {
+        val pb = playback.value
+        val track = pb.track ?: pendingRestoreSession?.track ?: return
+        val ui = _state.value
+        val session = com.cypher.desktop.core.SavedPlaybackSession(
+            track = track,
+            queue = ui.queue,
+            queueIndex = ui.queueIndex,
+            onlineQueue = ui.onlineQueue.take(150).map { h ->
+                com.cypher.desktop.core.SavedOnlineHit(
+                    videoId = h.videoId,
+                    title = h.title,
+                    artist = h.artist,
+                    durationMs = h.durationMs,
+                    thumbnail = h.thumbnail
+                )
+            },
+            onlineIndex = ui.onlineIndex,
+            onlineListName = ui.onlineListName,
+            positionMs = pb.positionMs.coerceAtLeast(0L),
+            durationMs = pb.durationMs.coerceAtLeast(track.durationMs),
+            savedAt = System.currentTimeMillis()
+        )
+        if (force) {
+            com.cypher.desktop.core.PlaybackSessionStore.save(session)
+        } else {
+            scope.launch(Dispatchers.IO) {
+                com.cypher.desktop.core.PlaybackSessionStore.save(session)
+            }
+        }
+    }
+
     fun togglePlayback() {
         if (isControllingPhone()) {
             connectServer.enqueuePhoneCommand("toggle")
+            return
+        }
+        val restored = pendingRestoreSession
+        if (restored != null && _state.value.embed == null) {
+            pendingRestoreSession = null
+            when {
+                restored.queue.isNotEmpty() && restored.queueIndex in restored.queue.indices -> {
+                    startTrack(restored.queue[restored.queueIndex], initialPositionMs = restored.positionMs)
+                }
+                restored.onlineQueue.isNotEmpty() && restored.onlineIndex in restored.onlineQueue.indices -> {
+                    startOnline(restored.onlineIndex, initialPositionMs = restored.positionMs)
+                }
+                restored.track != null -> {
+                    player.play(restored.track, initialPositionMs = restored.positionMs)
+                }
+            }
             return
         }
         val embed = _state.value.embed
         if (embed != null) {
             YouTubeEmbed.command("toggle")
             player.external(YouTubeEmbed.positionMs, embed.durationMs, !YouTubeEmbed.playing)
+            return
+        }
+        if (remoteJob?.isActive == true && player.state.value.playing) {
+            remoteJob?.cancel()
+            YouTubeMusic.cancelActive()
+            player.stop()
+            _state.update { it.copy(notice = null) }
+            return
+        }
+        if (!player.state.value.playing && !player.hasActiveEngine()) {
+            val ui = _state.value
+            when {
+                ui.queue.isNotEmpty() && ui.queueIndex in ui.queue.indices -> {
+                    startTrack(ui.queue[ui.queueIndex], initialPositionMs = player.state.value.positionMs)
+                }
+                ui.onlineQueue.isNotEmpty() && ui.onlineIndex in ui.onlineQueue.indices -> {
+                    startOnline(ui.onlineIndex, initialPositionMs = player.state.value.positionMs)
+                }
+                else -> {
+                    val currentTrack = player.state.value.track
+                    if (currentTrack != null) {
+                        player.play(currentTrack, initialPositionMs = player.state.value.positionMs)
+                    } else {
+                        snapshot().tracks.firstOrNull()?.let { playQueue(listOf(it.id)) }
+                    }
+                }
+            }
             return
         }
         if (_state.value.queue.isEmpty()) {
@@ -2032,6 +2301,14 @@ class AppState {
         if (embed != null) {
             val total = YouTubeEmbed.durationMs.takeIf { it > 0 } ?: embed.durationMs
             YouTubeEmbed.command("seek:${(total * fraction.coerceIn(0f, 1f)).toLong()}")
+            return
+        }
+        val restored = pendingRestoreSession
+        if (restored != null && _state.value.embed == null && restored.track != null) {
+            val dur = restored.durationMs.takeIf { it > 0L } ?: restored.track.durationMs
+            val targetMs = (dur * fraction.coerceIn(0f, 1f)).toLong().coerceAtLeast(0L)
+            pendingRestoreSession = restored.copy(positionMs = targetMs)
+            player.restorePreview(restored.track, targetMs, dur)
             return
         }
         player.seek(fraction)
@@ -2067,8 +2344,9 @@ class AppState {
 
         remoteJob?.cancel()
         // A skipped song leaves yt-dlp running in the background: it keeps downloading into
-        // the cache and holds memory. Kill it before starting the next one.
-        YouTubeMusic.cancelActive()
+        // the cache and holds memory. Kill it before starting the next one, except if
+        // preBufferNext is already downloading this exact videoId.
+        YouTubeMusic.cancelActive(exceptVideoId = videoId)
         remoteJob = scope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
@@ -2323,8 +2601,19 @@ class AppState {
                 return@launch
             }
 
-            val hits = withContext(Dispatchers.IO) {
+            val rawHits = withContext(Dispatchers.IO) {
                 YouTubeMusic.radio(videoId, limit = 25, configured = _state.value.data.preferences.ytDlpPath)
+            }
+            val hits = withContext(Dispatchers.Default) {
+                com.cypher.shared.recommendations.RecommendationDiversifier.diversifyRecommendations(
+                    candidates = rawHits,
+                    idOf = { it.videoId },
+                    artistOf = { it.artist },
+                    seedArtist = seedTrack.artist,
+                    seedId = videoId,
+                    maxPerArtist = 2,
+                    limit = 25
+                )
             }
             if (hits.isEmpty()) {
                 _state.update { it.copy(radioLoading = false, notice = "No se pudieron obtener canciones recomendadas.") }
@@ -2445,6 +2734,79 @@ class AppState {
         _state.update { it.copy(connectServerDialogOpen = false) }
     }
 
+    fun openTrackMetadataEditor(trackId: String) {
+        _state.update { it.copy(editingTrackMetadataId = trackId) }
+    }
+
+    fun closeTrackMetadataEditor() {
+        _state.update { it.copy(editingTrackMetadataId = null) }
+    }
+
+    /** Updates track metadata, cover artwork and `.lrc` lyrics locally (and tags on disk for local files). */
+    fun updateTrackMetadata(
+        trackId: String,
+        title: String,
+        artist: String,
+        album: String,
+        artwork: String?,
+        lrcText: String
+    ) {
+        val now = System.currentTimeMillis()
+        val localFile = snapshot().track(trackId)?.path?.let(::File)?.takeIf { it.isFile }
+        mutate { data ->
+            val updatedTracks = data.tracks.map { t ->
+                if (t.id == trackId) {
+                    t.copy(
+                        title = title.ifBlank { t.title },
+                        artist = artist,
+                        album = album,
+                        artwork = artwork ?: t.artwork,
+                        updatedAt = now
+                    )
+                } else t
+            }
+            val updatedRemote = data.remoteTracks.map { r ->
+                if (r.id == trackId) {
+                    r.copy(
+                        title = title.ifBlank { r.title },
+                        artist = artist,
+                        album = album,
+                        artworkUrl = artwork ?: r.artworkUrl,
+                        updatedAt = now
+                    )
+                } else r
+            }
+            val updatedLyrics = if (lrcText.isNotBlank()) {
+                val synced = com.cypher.shared.lyrics.LrcParser.isSynced(lrcText)
+                val doc = LyricDoc(
+                    trackId = trackId,
+                    lrc = lrcText,
+                    source = if (synced) "SYNCED" else "LOCAL",
+                    synced = synced,
+                    fetchedAt = now,
+                    updatedAt = now
+                )
+                data.lyrics.filterNot { it.trackId == trackId } + doc
+            } else {
+                data.lyrics
+            }
+            data.copy(tracks = updatedTracks, remoteTracks = updatedRemote, lyrics = updatedLyrics)
+        }
+        if (localFile != null) {
+            scope.launch {
+                runCatching {
+                    val audio = org.jaudiotagger.audio.AudioFileIO.read(localFile)
+                    val tag = audio.tagOrCreateAndSetDefault
+                    if (title.isNotBlank()) tag.setField(org.jaudiotagger.tag.FieldKey.TITLE, title)
+                    if (artist.isNotBlank()) tag.setField(org.jaudiotagger.tag.FieldKey.ARTIST, artist)
+                    if (album.isNotBlank()) tag.setField(org.jaudiotagger.tag.FieldKey.ALBUM, album)
+                    audio.commit()
+                }
+            }
+        }
+        _state.update { it.copy(notice = "Metadatos guardados") }
+    }
+
     // ---- Control remoto del móvil desde el PC (Cypher Connect bidireccional)
 
     @Volatile
@@ -2538,42 +2900,11 @@ class AppState {
         connectServer.enqueuePhoneCommand("play_queue", index.toString())
     }
 
-    private fun extractVideoId(id: String): String = when {
-        id.startsWith("yt:") -> id.removePrefix("yt:").substringBefore(":")
-        id.startsWith("yt_") -> id.removePrefix("yt_").substringBefore(":")
-        else -> ""
-    }
+    private fun extractVideoId(id: String): String =
+        com.cypher.desktop.connect.ConnectPhonePayloadBuilder.extractVideoId(id)
 
-    private fun payloadForTrackId(trackId: String): com.cypher.desktop.connect.PhoneTrackPayload? {
-        val data = snapshot()
-        val local = data.track(trackId)
-        if (local != null) {
-            val vid = extractVideoId(local.id)
-            return com.cypher.desktop.connect.PhoneTrackPayload(
-                videoId = vid,
-                query = listOf(local.artist, local.title).filter { it.isNotBlank() }.joinToString(" "),
-                title = local.title,
-                artist = local.artist,
-                album = local.album,
-                artwork = local.artwork?.takeIf { it.startsWith("http") },
-                durationMs = local.durationMs
-            )
-        }
-        val remote = data.remoteTrack(trackId)
-        if (remote != null) {
-            val vid = remote.videoId.ifBlank { extractVideoId(remote.id) }
-            return com.cypher.desktop.connect.PhoneTrackPayload(
-                videoId = vid,
-                query = listOf(remote.artist, remote.title).filter { it.isNotBlank() }.joinToString(" "),
-                title = remote.title,
-                artist = remote.artist,
-                album = remote.album,
-                artwork = remote.artworkUrl,
-                durationMs = remote.durationMs
-            )
-        }
-        return null
-    }
+    private fun payloadForTrackId(trackId: String): com.cypher.desktop.connect.PhoneTrackPayload? =
+        com.cypher.desktop.connect.ConnectPhonePayloadBuilder.payloadForTrackId(snapshot(), trackId)
 
     private fun sendTrackIdsToPhone(ids: List<String>, startIndex: Int) {
         val payloads = ids.take(100).mapNotNull { payloadForTrackId(it) }
@@ -2587,17 +2918,7 @@ class AppState {
     }
 
     private fun sendHitsToPhone(hits: List<MusicHit>, startIndex: Int) {
-        val payloads = hits.take(100).map { hit ->
-            com.cypher.desktop.connect.PhoneTrackPayload(
-                videoId = hit.videoId,
-                query = listOf(hit.artist, hit.title).filter { it.isNotBlank() }.joinToString(" "),
-                title = hit.title,
-                artist = hit.artist,
-                album = "YouTube Music",
-                artwork = hit.thumbnail ?: "https://i.ytimg.com/vi/${hit.videoId}/hqdefault.jpg",
-                durationMs = hit.durationMs
-            )
-        }
+        val payloads = com.cypher.desktop.connect.ConnectPhonePayloadBuilder.payloadsForHits(hits)
         if (payloads.isEmpty()) return
         connectServer.enqueuePhoneCommand(
             action = "play_tracks",
@@ -3206,6 +3527,7 @@ class AppState {
     private fun startRemoteYouTube(remote: RemoteTrack) {
         val videoKey = remote.videoKey()
         if (!remote.available || videoKey.isBlank()) {
+            player.stop()
             _state.update { it.copy(notice = "«${remote.title}» ya no está disponible en YouTube Music.") }
             return
         }

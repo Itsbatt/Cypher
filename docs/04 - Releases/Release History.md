@@ -2,7 +2,7 @@
 type: release-index
 status: active
 created: 2026-12-18
-updated: 2026-12-21
+updated: 2026-12-24
 ---
 
 # Release History
@@ -11,10 +11,11 @@ updated: 2026-12-21
 
 ---
 
-## Android (`:app`) — Última versión: `v1.7.4` (`versionCode 38`)
+## Android (`:app`) — Última versión: `v1.7.5` (`versionCode 39`)
 
 | Versión | Tag | Fecha aprox. | Hitos principales | Nota detallada |
 |---|---|---|---|---|
+| **1.7.5** | `v1.7.5` | 2026-12-24 | Modo sin conexión automático, `DownloadForegroundService`, editor de metadatos/letras, volumen remoto con botones físicos, `ThemePaletteMath` compartido y extracción `IFramePlaybackController` / `CypherForwardingPlayer` | [RELEASE_NOTES_v1.7.5.md](../releases/RELEASE_NOTES_v1.7.5.md) |
 | **1.7.4** | `v1.7.4` | 2026-12-21 | Cypher Connect bidireccional (PC ↔ móvil), tema adaptativo WCAG con botón custom, fix FGS Android 15/16, Ajustes por categorías | [RELEASE_NOTES_v1.7.4.md](../releases/RELEASE_NOTES_v1.7.4.md) |
 | **1.7.3** | `v1.7.3` | 2026-12-20 | Desenfoque `RenderEffect` real en menús, cierre sincronizado de portada, descargas estables, ajustes y `AvatarCrop` | [RELEASE_NOTES_v1.7.3.md](../releases/RELEASE_NOTES_v1.7.3.md) |
 | **1.7.2** | `v1.7.2` | 2026-12-14 | Reproducción *IFrame-first*, respaldo automático `ExoPlayer`, fix pausas iniciales en playlists | [RELEASE_NOTES_v1.7.2.md](../releases/RELEASE_NOTES_v1.7.2.md) |
@@ -28,10 +29,11 @@ updated: 2026-12-21
 
 ---
 
-## Windows PC (`:desktop`) — Última versión: `v1.7.2`
+## Windows PC (`:desktop`) — Última versión: `v1.7.3`
 
 | Versión | Tag | Hitos principales | Nota detallada |
 |---|---|---|---|
+| **1.7.3** | `pc-v1.7.3` | 2026-12-24 | Decodificador FLAC integrado (`jflac`), persistencia de sesión (`PlaybackSessionStore`), editor de metadatos/letras, fallback de portadas y búsqueda YTM, estabilidad de cola/SMTC y `GetMessage` en hotkeys | [PC-1.7.3.md](../releases/PC-1.7.3.md) |
 | **1.7.2** | `pc-v1.7.2` | Control remoto PC → móvil (selector de dispositivos Cypher Connect), color Connect adaptativo y nuevos Ajustes por categorías | [PC-1.7.2.md](../releases/PC-1.7.2.md) |
 | **1.7.1** | `pc-v1.7.1` | Surface blur `cypherGlass` en menús/cola, liberación de memoria en bandeja, `DesktopAvatarCropDialog` y recomendaciones | [PC-1.7.1.md](../releases/PC-1.7.1.md) |
 | **1.7.0** | `pc-v1.7.0` | Cliente `YouTubeMusicAccount`, `.cypherpack` íntegro, Spotify alineado con Android, ConnectServer/RPC | [PC-1.7.0.md](../releases/PC-1.7.0.md) |

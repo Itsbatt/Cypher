@@ -115,6 +115,9 @@ fun viewOf(data: LibraryData, id: String): TrackView? {
         return TrackView(it.id, it.title, it.artist, it.album, it.durationMs, art)
     }
     data.remoteTrack(id)?.let {
+        val videoKey = it.videoKey()
+        val artUrl = it.artworkUrl?.takeIf { url -> url.isNotBlank() }
+            ?: videoKey.takeIf { k -> k.isNotBlank() }?.let { k -> "https://i.ytimg.com/vi/$k/hqdefault.jpg" }
         return TrackView(
             it.id,
             it.title.ifBlank { "Canción importada" },
@@ -122,9 +125,9 @@ fun viewOf(data: LibraryData, id: String): TrackView? {
             it.album,
             it.durationMs,
             null,
-            it.artworkUrl,
+            artUrl,
             playable = it.source == "YOUTUBE" && it.available &&
-                it.videoKey().isNotBlank()
+                videoKey.isNotBlank()
         )
     }
     return null

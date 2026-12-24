@@ -108,7 +108,7 @@ fun FullscreenKaraokeView(
             }
     ) {
         // Ambient reactive liquid backdrop with Spicy-Lyrics-style dark contrast scrim
-        LiquidBackdrop(colors = coverColors, prefs = prefs)
+        LiquidBackdrop(colors = coverColors, prefs = prefs, active = playback.playing)
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.40f)))
 
         // Main stage: Album artwork + track info on the left, giant synced lyrics on the right

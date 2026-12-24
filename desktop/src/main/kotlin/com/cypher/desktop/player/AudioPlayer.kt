@@ -36,6 +36,8 @@ class AudioPlayer {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var crossfadeJob: Job? = null
+    private var decodeJob: Job? = null
+    private val playGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -97,6 +99,9 @@ class AudioPlayer {
     /** Called when a real file starts, so the embedded YouTube session can stand down. */
     var onLocalPlay: (() -> Unit)? = null
 
+    /** Called when playback of [Track] fails (missing/corrupt file, unsupported codec, expired URL). */
+    var onPlaybackError: ((Track, String) -> Unit)? = null
+
     private var crossfadeTriggeredForCurrent = false
 
     fun initialize() {
@@ -109,11 +114,18 @@ class AudioPlayer {
         }
     }
 
+    fun hasActiveEngine(): Boolean = player != null || usingVlc
+
     /**
-     * Shows a track in the UI without decoding audio. Used by `--screenshots`, so the
-     * screenshots are the real window with a real player state, not a mock component.
+     * Shows a track in the UI without decoding audio. Used by `--screenshots` and while
+     * resolving a remote stream, so the UI shows the incoming track immediately without
+     * letting the outgoing engine keep driving progress or fire a duplicate `onFinished`.
      */
     fun preview(track: Track, positionMs: Long = 0, durationMs: Long = 0) {
+        playGeneration.incrementAndGet()
+        decodeJob?.cancel()
+        crossfadeJob?.cancel()
+        retireCurrentEngine(allowCrossfade = true)
         _state.update {
             it.copy(
                 track = track,
@@ -126,77 +138,136 @@ class AudioPlayer {
         }
     }
 
+    /** Restores the last saved track & position in paused state without decoding audio yet. */
+    fun restorePreview(track: Track, positionMs: Long = 0, durationMs: Long = 0) {
+        _state.update {
+            it.copy(
+                track = track,
+                playing = false,
+                positionMs = positionMs.coerceAtLeast(0L),
+                durationMs = durationMs.takeIf { ms -> ms > 0 } ?: track.durationMs,
+                error = null,
+                stopped = false
+            )
+        }
+    }
+
     fun play(track: Track, initialPositionMs: Long = 0L) {
+        val gen = playGeneration.incrementAndGet()
         onLocalPlay?.invoke()
         if (!available) initialize()
         if (!available) {
+            retireCurrentEngine(allowCrossfade = false)
             _state.update {
-                it.copy(track = track, error = "No se pudo iniciar el motor de audio en este equipo")
+                it.copy(track = track, playing = false, error = "No se pudo iniciar el motor de audio en este equipo")
             }
             return
         }
         val remote = track.path.startsWith("http://") || track.path.startsWith("https://")
         if (!remote && !File(track.path).isFile) {
-            _state.update { it.copy(track = track, playing = false, durationMs = track.durationMs, error = "Archivo no disponible en este equipo") }
+            reportError(track, "Archivo no disponible en este equipo")
             return
         }
-        // FLAC, OGG, Opus and WebM have no JavaFX decoder: VLC plays them when it is
-        // installed, instead of failing with "formato no soportado".
         val unsupported = !remote && File(track.path).extension.lowercase() in VlcEngine.JAVA_FX_UNSUPPORTED
-        if (!remote && (unsupported || !available) && vlc.isAvailable) {
-            playWithVlc(track, initialPositionMs)
-            return
+        if (!remote && unsupported) {
+            val sourceFile = File(track.path)
+            if (EmbeddedAudioDecoder.canDecodeNativelyOrWithFfmpeg(sourceFile)) {
+                decodeJob?.cancel()
+                retireCurrentEngine(allowCrossfade = true)
+                _state.update { it.copy(track = track, playing = true, error = null, positionMs = 0, stopped = false) }
+                decodeJob = scope.launch(Dispatchers.IO) {
+                    val wavFile = EmbeddedAudioDecoder.decodeToWav(sourceFile)
+                    if (gen != playGeneration.get()) return@launch
+                    if (wavFile != null) {
+                        playJavaFxSource(track, wavFile.toURI().toString(), initialPositionMs, gen)
+                    } else if (vlc.isAvailable) {
+                        playWithVlc(track, initialPositionMs)
+                    } else {
+                        reportError(track, "No se pudo decodificar el archivo ${sourceFile.extension.uppercase()}")
+                    }
+                }
+                return
+            } else if (vlc.isAvailable) {
+                playWithVlc(track, initialPositionMs)
+                return
+            }
         }
-        crossfadeTriggeredForCurrent = false
+        decodeJob?.cancel()
+        val source = if (remote) track.path else File(track.path).toURI().toString()
+        playJavaFxSource(track, source, initialPositionMs, gen)
+    }
+
+    private fun playJavaFxSource(
+        track: Track,
+        source: String,
+        initialPositionMs: Long,
+        gen: Long = playGeneration.get()
+    ) {
+        if (usingVlc) {
+            vlc.stop()
+            usingVlc = false
+        }
         javafx.application.Platform.runLater {
+            if (gen != playGeneration.get()) return@runLater
             runCatching {
                 val oldPlayer = player
                 crossfadeJob?.cancel()
+                crossfadeTriggeredForCurrent = false
 
-                val source = if (remote) track.path else File(track.path).toURI().toString()
                 val media = javafx.scene.media.Media(source)
                 val newPlayer = javafx.scene.media.MediaPlayer(media)
 
                 val targetVol = calculateEffectiveVolume()
-                val shouldCrossfade = crossfadeSeconds > 0 && oldPlayer != null &&
+                val oldIsPlaying = oldPlayer != null &&
                         oldPlayer.status == javafx.scene.media.MediaPlayer.Status.PLAYING
+                val existingOutgoingPlaying = outgoingPlayer != null &&
+                        outgoingPlayer?.status == javafx.scene.media.MediaPlayer.Status.PLAYING
+                val shouldCrossfade = crossfadeSeconds > 0 && (oldIsPlaying || existingOutgoingPlaying)
 
-                if (shouldCrossfade) {
-                    outgoingPlayer?.stop()
-                    outgoingPlayer?.dispose()
-                    outgoingPlayer = oldPlayer
-                    newPlayer.volume = 0.0
-                } else {
-                    oldPlayer?.stop()
-                    oldPlayer?.dispose()
-                    outgoingPlayer?.stop()
-                    outgoingPlayer?.dispose()
+                if (oldPlayer != null) {
+                    oldPlayer.setOnEndOfMedia(null)
+                    oldPlayer.setOnError(null)
+                    oldPlayer.setOnReady(null)
+                    if (crossfadeSeconds > 0 && oldIsPlaying) {
+                        disposeMediaPlayerOnFx(outgoingPlayer)
+                        outgoingPlayer = oldPlayer
+                    } else {
+                        oldPlayer.stop()
+                        oldPlayer.dispose()
+                    }
+                }
+                if (!shouldCrossfade) {
+                    disposeMediaPlayerOnFx(outgoingPlayer)
                     outgoingPlayer = null
                     newPlayer.volume = targetVol.toDouble()
+                } else {
+                    newPlayer.volume = 0.0
                 }
 
                 player = newPlayer.apply {
                     applyEqualizerTo(this)
 
                     setOnEndOfMedia {
-                        _state.update { it.copy(playing = false, positionMs = totalDuration.toMillis().toLong()) }
-                        onFinished?.invoke()
+                        if (player !== newPlayer) return@setOnEndOfMedia
+                        val cb = onFinished
+                        if (cb != null) {
+                            cb.invoke()
+                        } else {
+                            _state.update { it.copy(playing = false, positionMs = totalDuration.toMillis().toLong()) }
+                        }
                     }
                     setOnError {
+                        if (player !== newPlayer) return@setOnError
                         // The usual reason is a container JavaFX cannot decode: hand the
                         // file to VLC once before reporting a failure.
                         if (usingVlc.not() && vlc.isAvailable && File(track.path).isFile) {
                             playWithVlc(track, _state.value.positionMs)
                             return@setOnError
                         }
-                        _state.update { current ->
-                            current.copy(
-                                playing = false,
-                                error = "No se pudo leer el archivo (${error?.message ?: "formato no soportado"})"
-                            )
-                        }
+                        reportError(track, "No se pudo leer el archivo (${error?.message ?: "formato no soportado"})")
                     }
                     currentTimeProperty().addListener { _, _, value ->
+                        if (player !== newPlayer) return@addListener
                         val posMs = value.toMillis().toLong()
                         _state.update { it.copy(positionMs = posMs) }
 
@@ -210,6 +281,7 @@ class AudioPlayer {
                         }
                     }
                     setOnReady {
+                        if (player !== newPlayer) return@setOnReady
                         val total = totalDuration.toMillis().toLong().takeIf { it > 0 } ?: track.durationMs
                         _state.update { current ->
                             current.copy(durationMs = total)
@@ -255,7 +327,7 @@ class AudioPlayer {
                     }
                 }
             }.onFailure { error ->
-                _state.update { it.copy(error = "No se pudo reproducir: ${error.message}") }
+                reportError(track, "No se pudo reproducir: ${error.message}")
             }
         }
     }
@@ -291,7 +363,17 @@ class AudioPlayer {
     /** Explicit pause, used by the Windows media controls as well as the in-app button. */
     fun pause() {
         crossfadeJob?.cancel()
-        if (usingVlc) vlc.pause() else player?.pause()
+        if (usingVlc) {
+            vlc.pause()
+        } else {
+            player?.pause()
+            val out = outgoingPlayer
+            if (out != null) {
+                val action = Runnable { runCatching { out.pause() } }
+                if (javafx.application.Platform.isFxApplicationThread()) action.run()
+                else runCatching { javafx.application.Platform.runLater(action) }
+            }
+        }
         _state.update { it.copy(playing = false, stopped = false) }
     }
 
@@ -307,15 +389,10 @@ class AudioPlayer {
     }
 
     fun stop() {
+        playGeneration.incrementAndGet()
+        decodeJob?.cancel()
         crossfadeJob?.cancel()
-        outgoingPlayer?.stop()
-        outgoingPlayer?.dispose()
-        outgoingPlayer = null
-        player?.stop()
-        if (usingVlc) {
-            vlc.stop()
-            usingVlc = false
-        }
+        retireCurrentEngine(allowCrossfade = false)
         _state.update { it.copy(playing = false, positionMs = 0, stopped = true) }
     }
 
@@ -351,24 +428,33 @@ class AudioPlayer {
                 outgoingPlayer = null
             }
         }
+        val vlcGen = playGeneration.incrementAndGet()
         usingVlc = true
         vlc.onPosition = { position, duration ->
-            _state.update {
-                it.copy(positionMs = position, durationMs = if (duration > 0) duration else it.durationMs)
+            if (usingVlc && vlcGen == playGeneration.get()) {
+                _state.update {
+                    it.copy(positionMs = position, durationMs = if (duration > 0) duration else it.durationMs)
+                }
             }
         }
         vlc.onFinished = {
-            _state.update { it.copy(playing = false) }
-            onFinished?.invoke()
+            if (usingVlc && vlcGen == playGeneration.get()) {
+                val cb = onFinished
+                if (cb != null) {
+                    cb.invoke()
+                } else {
+                    _state.update { it.copy(playing = false) }
+                }
+            }
         }
         vlc.onError = { message ->
-            _state.update { it.copy(playing = false, error = message) }
+            if (usingVlc && vlcGen == playGeneration.get()) {
+                reportError(track, message)
+            }
         }
         if (!vlc.play(File(track.path), calculateEffectiveVolume(), initialPositionMs)) {
             usingVlc = false
-            _state.update {
-                it.copy(track = track, playing = false, error = "No se pudo reproducir con VLC")
-            }
+            reportError(track, "No se pudo reproducir con VLC")
             return
         }
         _state.update {
@@ -380,6 +466,77 @@ class AudioPlayer {
                 error = null,
                 stopped = false
             )
+        }
+    }
+
+    private fun reportError(track: Track, message: String) {
+        playGeneration.incrementAndGet()
+        decodeJob?.cancel()
+        crossfadeJob?.cancel()
+        retireCurrentEngine(allowCrossfade = false)
+        _state.update { current ->
+            current.copy(track = track, playing = false, error = message)
+        }
+        onPlaybackError?.invoke(track, message)
+    }
+
+    private fun retireCurrentEngine(allowCrossfade: Boolean) {
+        if (usingVlc) {
+            vlc.stop()
+            usingVlc = false
+        }
+        val currentPlayer = player
+        player = null
+        val currentOutgoing = outgoingPlayer
+        if (!allowCrossfade) {
+            crossfadeTriggeredForCurrent = false
+            outgoingPlayer = null
+            disposeMediaPlayer(currentOutgoing)
+            disposeMediaPlayer(currentPlayer)
+            return
+        }
+        if (currentPlayer != null) {
+            val action = Runnable {
+                runCatching {
+                    currentPlayer.setOnEndOfMedia(null)
+                    currentPlayer.setOnError(null)
+                    currentPlayer.setOnReady(null)
+                    val isPlaying = currentPlayer.status == javafx.scene.media.MediaPlayer.Status.PLAYING
+                    if (crossfadeSeconds > 0 && isPlaying) {
+                        disposeMediaPlayerOnFx(outgoingPlayer)
+                        outgoingPlayer = currentPlayer
+                    } else {
+                        currentPlayer.stop()
+                        currentPlayer.dispose()
+                    }
+                }
+            }
+            if (javafx.application.Platform.isFxApplicationThread()) {
+                action.run()
+            } else {
+                runCatching { javafx.application.Platform.runLater(action) }
+            }
+        }
+    }
+
+    private fun disposeMediaPlayer(mp: javafx.scene.media.MediaPlayer?) {
+        if (mp == null) return
+        val action = Runnable { disposeMediaPlayerOnFx(mp) }
+        if (javafx.application.Platform.isFxApplicationThread()) {
+            action.run()
+        } else {
+            runCatching { javafx.application.Platform.runLater(action) }
+        }
+    }
+
+    private fun disposeMediaPlayerOnFx(mp: javafx.scene.media.MediaPlayer?) {
+        if (mp == null) return
+        runCatching {
+            mp.setOnEndOfMedia(null)
+            mp.setOnError(null)
+            mp.setOnReady(null)
+            mp.stop()
+            mp.dispose()
         }
     }
 

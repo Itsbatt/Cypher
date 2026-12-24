@@ -86,12 +86,11 @@ class YouTubeStreamResolver(
                 Log.w(TAG, "yt-dlp tier 2 failed: $msg, falling back to tier 3...")
             }
 
-            // TIER 3: yt-dlp with tv_embedded,android_vr (avoids heavy quickjs web player extraction).
+            // TIER 3: yt-dlp default client selection (no restrictive --extractor-args).
             try {
                 val request = YoutubeDLRequest(targetUrl).apply {
                     addOption("-f", "bestaudio[protocol^=http]/bestaudio/best")
                     addOption("-g")
-                    addOption("--extractor-args", "youtube:player_client=tv,android,mweb")
                     addOption("--socket-timeout", "8")
                     addOption("--no-playlist")
                     addOption("--no-warnings")

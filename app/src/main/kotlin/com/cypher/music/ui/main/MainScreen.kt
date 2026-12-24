@@ -79,12 +79,15 @@ import com.cypher.music.ui.components.CypherMiniPlayer
 import com.cypher.music.ui.components.CypherNavBar
 import com.cypher.music.ui.components.CypherNowPlayingModal
 import com.cypher.music.data.LocalThemePreferences
+import com.cypher.music.data.Playlist
 import com.cypher.music.ui.components.CypherTab
 import com.cypher.music.ui.components.CreatePlaylistDialog
 import com.cypher.music.ui.components.YouTubeLoginDialog
 import com.cypher.music.ui.components.UsernameDialog
+import com.cypher.music.ui.screens.DownloadsSectionView
 import com.cypher.music.ui.screens.LibraryScreen
 import com.cypher.music.ui.screens.ListenNowScreen
+import com.cypher.music.ui.screens.PlaylistDetailScreen
 import com.cypher.music.ui.screens.SearchScreen
 import com.cypher.music.ui.screens.SettingsScreen
 import com.cypher.music.ui.theme.AmbientArtworkColors
@@ -135,6 +138,8 @@ fun MainScreen(
     var showRemoteSheet by remember { mutableStateOf(false) }
     val isNowPlayingExpanded by viewModel.isNowPlayingExpanded.collectAsState()
     val isSettingsOpen by viewModel.isSettingsOpen.collectAsState()
+    val isOffline by viewModel.isOffline.collectAsState()
+    var selectedOfflinePlaylist by remember { mutableStateOf<Playlist?>(null) }
     val reducedMotion by viewModel.reducedMotion.collectAsState()
     val themePrefs by viewModel.themePreferences.collectAsState()
 
@@ -232,9 +237,14 @@ fun MainScreen(
         ThemeResolver.resolve(themePrefs, artworkPalette)
     }
 
+    // Reset offline drill-down whenever connectivity changes.
+    LaunchedEffect(isOffline) {
+        selectedOfflinePlaylist = null
+    }
+
     // Dynamic reactive bottom padding: adapts to navigation bar, dock, and miniplayer
     val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockHeight = 64.dp
+    val dockHeight = if (isOffline) 0.dp else 64.dp
     val miniPlayerHeight = 62.dp
     val isPlayerActive = playerState.currentTrack != null
     val bottomContentPadding = navBarBottomInset + dockHeight + (if (isPlayerActive) miniPlayerHeight + 10.dp else 0.dp) + 24.dp
@@ -267,14 +277,27 @@ fun MainScreen(
     }
 
     // System Back Gesture handling with nested levels
-    BackHandler(enabled = isSettingsOpen || isNowPlayingExpanded || selectedPlaylist != null || librarySection != null || selectedArtist != null || selectedAlbum != null) {
-        when {
-            isSettingsOpen -> viewModel.setSettingsOpen(false)
-            isNowPlayingExpanded -> viewModel.setNowPlayingExpanded(false)
-            selectedArtist != null -> dismissArtist()
-            selectedPlaylist != null -> viewModel.selectPlaylist(null)
-            selectedAlbum != null -> viewModel.selectAlbum(null)
-            librarySection != null -> viewModel.setLibrarySection(null)
+    BackHandler(
+        enabled = if (isOffline) {
+            isNowPlayingExpanded || selectedOfflinePlaylist != null
+        } else {
+            isSettingsOpen || isNowPlayingExpanded || selectedPlaylist != null || librarySection != null || selectedArtist != null || selectedAlbum != null
+        }
+    ) {
+        if (isOffline) {
+            when {
+                isNowPlayingExpanded -> viewModel.setNowPlayingExpanded(false)
+                selectedOfflinePlaylist != null -> selectedOfflinePlaylist = null
+            }
+        } else {
+            when {
+                isSettingsOpen -> viewModel.setSettingsOpen(false)
+                isNowPlayingExpanded -> viewModel.setNowPlayingExpanded(false)
+                selectedArtist != null -> dismissArtist()
+                selectedPlaylist != null -> viewModel.selectPlaylist(null)
+                selectedAlbum != null -> viewModel.selectAlbum(null)
+                librarySection != null -> viewModel.setLibrarySection(null)
+            }
         }
     }
 
@@ -384,6 +407,76 @@ fun MainScreen(
             ) {
             val librarySortState by viewModel.librarySort.collectAsState()
             val addedDatesState by viewModel.trackAddedDates.collectAsState()
+            if (isOffline) {
+                val downloadedIds = remember(downloadedTracks) {
+                    downloadedTracks.map { it.id }.toSet()
+                }
+                val activeOfflinePlaylist = selectedOfflinePlaylist
+                if (activeOfflinePlaylist != null) {
+                    val offlinePlaylist = remember(activeOfflinePlaylist, downloadedIds) {
+                        activeOfflinePlaylist.copy(
+                            tracks = activeOfflinePlaylist.tracks.filter { downloadedIds.contains(it.id) }
+                        )
+                    }
+                    PlaylistDetailScreen(
+                        playlist = offlinePlaylist,
+                        currentTrackId = playerState.currentTrack?.id,
+                        favoriteTrackIds = favoriteTrackIds,
+                        themeColors = themeColors,
+                        bottomPadding = bottomContentPadding,
+                        onBack = { selectedOfflinePlaylist = null },
+                        onSharePlaylist = { viewModel.openSharePlaylist(it) },
+                        onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
+                        onPlayAll = { tracks -> if (tracks.isNotEmpty()) viewModel.playTrack(tracks.first(), tracks) },
+                        onShuffleAll = { tracks ->
+                            val shuffled = tracks.shuffled()
+                            if (shuffled.isNotEmpty()) viewModel.playTrack(shuffled.first(), shuffled)
+                        },
+                        onPlayNext = { viewModel.enqueueNext(it) },
+                        onAddToQueue = { viewModel.addToQueue(it) },
+                        onAddToPlaylist = { viewModel.openAddToPlaylistSheet(it) },
+                        onToggleFavorite = { viewModel.toggleFavorite(it) },
+                        onRemoveTrack = { plId, trkId -> viewModel.removeTrackFromPlaylist(plId, trkId) },
+                        onReorderTracks = { plId, trks -> viewModel.reorderPlaylistTracks(plId, trks) },
+                        onUpdateDetails = { plId, name, desc -> viewModel.updatePlaylistDetails(plId, name, desc) },
+                        onChangeCover = { plId, uri -> viewModel.setPlaylistCover(plId, uri) },
+                        onDeletePlaylist = { plId ->
+                            viewModel.deletePlaylist(plId)
+                            selectedOfflinePlaylist = null
+                        },
+                        onViewArtist = {},
+                        onViewAlbum = {},
+                        onDownloadPlaylist = {},
+                        onDeletePlaylistDownloads = { pl ->
+                            viewModel.deletePlaylistDownloads(pl) {
+                                Toast.makeText(context, "Descargas eliminadas de «${pl.name}»", Toast.LENGTH_SHORT).show()
+                                selectedOfflinePlaylist = null
+                            }
+                        },
+                        onRetrySync = {}
+                    )
+                } else {
+                    DownloadsSectionView(
+                        downloadedTracks = downloadedTracks,
+                        downloadedPlaylists = downloadedPlaylistsState,
+                        failedDownloads = failedDownloadsState,
+                        knownTracks = localTracks + favoriteTracks,
+                        currentTrackId = playerState.currentTrack?.id,
+                        favoriteTrackIds = favoriteTrackIds,
+                        themeColors = themeColors,
+                        bottomPadding = bottomContentPadding,
+                        onBack = {},
+                        onTrackClick = { track, queue -> viewModel.playTrack(track, queue) },
+                        onPlayNext = { viewModel.enqueueNext(it) },
+                        onAddToQueue = { viewModel.addToQueue(it) },
+                        onAddToPlaylist = { viewModel.openAddToPlaylistSheet(it) },
+                        onToggleFavorite = { viewModel.toggleFavorite(it) },
+                        onOpenPlaylist = { pl -> selectedOfflinePlaylist = pl },
+                        onRetryDownload = { viewModel.retryDownload(it) },
+                        isOfflineMode = true
+                    )
+                }
+            } else {
             when (currentTab) {
                 CypherTab.LISTEN_NOW -> {
                     ListenNowScreen(
@@ -467,7 +560,12 @@ fun MainScreen(
                         onDownloadPlaylist = { pl ->
                             Toast.makeText(context, "Descargando «${pl.name}» (${pl.tracks.size} canciones)...", Toast.LENGTH_SHORT).show()
                             viewModel.downloadPlaylist(pl) { count ->
-                                Toast.makeText(context, "Completado: $count canciones descargadas de «${pl.name}»", Toast.LENGTH_SHORT).show()
+                                val msg = if (count > 0) {
+                                    "Completado: $count canciones descargadas de «${pl.name}»"
+                                } else {
+                                    "No se pudieron descargar canciones nuevas de «${pl.name}»"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         },
                         onDeletePlaylistDownloads = { pl ->
@@ -515,6 +613,7 @@ fun MainScreen(
                 }
             }
             }
+            }
         }
 
         var modalDragProgress by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
@@ -554,18 +653,24 @@ fun MainScreen(
                     }
 
                     // Solid Floating Capsule Navigation Dock (Inicio, Biblioteca, Buscar)
-                    CypherNavBar(
-                        currentTab = currentTab,
-                        onTabSelected = { tab ->
-                            if (currentTab == tab && tab == CypherTab.LIBRARY) {
-                                viewModel.setLibrarySection(null)
-                                viewModel.selectPlaylist(null)
-                            }
-                            viewModel.selectTab(tab)
-                        },
-                        themePrefs = themePrefs,
-                        accentColor = themeColors.accent
-                    )
+                    if (!isOffline) {
+                        CypherNavBar(
+                            currentTab = currentTab,
+                            onTabSelected = { tab ->
+                                if (currentTab == tab && tab == CypherTab.LIBRARY) {
+                                    viewModel.setLibrarySection(null)
+                                    viewModel.selectPlaylist(null)
+                                }
+                                viewModel.selectTab(tab)
+                            },
+                            themePrefs = themePrefs,
+                            accentColor = themeColors.accent
+                        )
+                    } else {
+                        androidx.compose.foundation.layout.Spacer(
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        )
+                    }
                 }
 
                 // Fullscreen Now Playing Sheet (synchronized shared-element transition from/to MiniPlayer)
@@ -639,7 +744,7 @@ fun MainScreen(
 
         // Settings Screen
         AnimatedVisibility(
-            visible = isSettingsOpen,
+            visible = isSettingsOpen && !isOffline,
             enter = slideInVertically(initialOffsetY = { it }),
             exit = slideOutVertically(targetOffsetY = { it })
         ) {
@@ -855,7 +960,7 @@ fun MainScreen(
         // Discreet GitHub release notice, floating above the dock. A same-version
         // rebuild is only surfaced inside Settings so it never interrupts launch.
         val showUpdateNotice = if (updateState.rebuild) isSettingsOpen else !isSettingsOpen
-        if (updateState.visible && showUpdateNotice && !isWrappedOpen &&
+        if (!isOffline && updateState.visible && showUpdateNotice && !isWrappedOpen &&
             !currentUser?.displayName.isNullOrBlank()
         ) {
             UpdateBanner(

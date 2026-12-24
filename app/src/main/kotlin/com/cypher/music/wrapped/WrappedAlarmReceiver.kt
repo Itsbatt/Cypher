@@ -73,7 +73,7 @@ class WrappedAlarmReceiver : BroadcastReceiver() {
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_apple_music_note)
+                .setSmallIcon(R.drawable.ic_cypher_note)
                 .setContentTitle("Tu Cypher Wrapped $year ya está aquí")
                 .setContentText("Mira tus minutos, tus canciones y tu artista del año.")
                 .setStyle(

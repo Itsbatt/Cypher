@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBackIosNew
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Refresh
@@ -73,7 +74,8 @@ fun DownloadsSectionView(
     onAddToPlaylist: (Track) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
-    onRetryDownload: (Track) -> Unit
+    onRetryDownload: (Track) -> Unit,
+    isOfflineMode: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -105,18 +107,25 @@ fun DownloadsSectionView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(
+                        start = if (isOfflineMode) 20.dp else 12.dp,
+                        end = 12.dp,
+                        top = 8.dp,
+                        bottom = 8.dp
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.Filled.ArrowBackIosNew,
-                            contentDescription = "Atrás",
-                            tint = themeColors.accent,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    if (!isOfflineMode) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.Filled.ArrowBackIosNew,
+                                contentDescription = "Atrás",
+                                tint = themeColors.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     Text(
                         text = "Música descargada",
@@ -143,6 +152,33 @@ fun DownloadsSectionView(
                         contentDescription = "Exportar a Música",
                         tint = themeColors.textPrimary,
                         modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
+        if (isOfflineMode) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(themeColors.accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudOff,
+                        contentDescription = null,
+                        tint = themeColors.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Sin conexión a internet · Mostrando solo música descargada",
+                        color = themeColors.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
@@ -268,7 +304,7 @@ fun DownloadsSectionView(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (track != null) {
+                    if (track != null && !isOfflineMode) {
                         IconButton(onClick = { onRetryDownload(track) }) {
                             Icon(
                                 imageVector = Icons.Filled.Refresh,

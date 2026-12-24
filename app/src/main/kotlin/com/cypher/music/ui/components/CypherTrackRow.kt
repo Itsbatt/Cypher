@@ -382,10 +382,9 @@ fun CypherTrackRow(
             onViewArtist = { onViewArtist?.invoke() },
             onViewAlbum = { onViewAlbum?.invoke() },
             onDownload = {
-                Toast.makeText(context, "Descargando \"${track.title}\" con yt-dlp...", Toast.LENGTH_SHORT).show()
-                scope.launch {
-                    val file = MediaCacheManager.downloadTrackOffline(context, track)
-                    if (file != null) {
+                Toast.makeText(context, "Descargando \"${track.title}\"…", Toast.LENGTH_SHORT).show()
+                com.cypher.music.service.DownloadForegroundService.enqueueTrack(context, track) { ok ->
+                    if (ok) {
                         Toast.makeText(context, "Descargado: \"${track.title}\"", Toast.LENGTH_SHORT).show()
                     } else {
                         Toast.makeText(context, "Error al descargar \"${track.title}\"", Toast.LENGTH_SHORT).show()

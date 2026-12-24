@@ -2,7 +2,7 @@
 type: changelog
 status: active
 created: 2026-12-18
-updated: 2026-12-20
+updated: 2026-12-24
 ---
 
 # Technical Changelog
@@ -10,6 +10,29 @@ updated: 2026-12-20
 > Registro técnico cronológico basado en el historial real de Git en `main`.
 
 ---
+
+## 2026-12-24 — Android `v1.7.5` / PC `v1.7.3`
+- **Shared (`:shared`):**
+  - `ThemePaletteMath` (`shared/src/commonMain/kotlin/com/cypher/shared/theme/`) unificando el cálculo de paletas adaptativas entre Android y PC.
+  - `RecommendationDiversifier` ampliado con límite `maxPerArtist` y `diversifyRecommendations` con tests en `RecommendationDiversifierTest.kt`.
+- **Android (`v1.7.5`, `versionCode 39`):**
+  - `DownloadForegroundService.kt` (`FOREGROUND_SERVICE_DATA_SYNC` en `AndroidManifest.xml`) integrado con `MediaCacheManager.kt` para descargas persistentes en segundo plano.
+  - `TrackMetadataEditorDialog.kt` accesible desde `CypherContextMenu.kt`.
+  - Control de volumen remoto mediante teclas físicas (`MainActivity.onKeyDown`/`onKeyUp` + `CypherConnectManager.adjustVolumeBy`).
+  - Extracción de `IFramePlaybackController.kt` y `CypherForwardingPlayer.kt` desde `MusicPlayerManager.kt`, mejoras en `PlaybackService.kt`, Tier 3 en `YouTubeStreamResolver.kt`, modularización de `SettingsScreen.kt` en `ui/screens/settings/` e icono `ic_cypher_note.xml` en `WrappedAlarmReceiver.kt`.
+- **Desktop (`pc-v1.7.3`):**
+  - `EmbeddedAudioDecoder.kt` (`org.jflac:jflac-codec:1.5.2`) para reproducción FLAC nativa sin VLC + `EmbeddedAudioDecoderTest.kt`.
+  - `PlaybackSessionStore.kt` para persistencia de sesión/cola + `PlaybackSessionStoreTest.kt` y `AppStateTest.kt`.
+  - `TrackMetadataEditor.kt`, `PlayerDock.kt`, `ConnectPhonePayloadBuilder.kt`, fallback de miniaturas en `ArtworkStore.kt`, corrección de `SearchPanel` en `App.kt`, mejoras de estabilidad de cola/`yt-dlp`/SMTC en `AudioPlayer.kt` y `YouTubeMusic.kt`, Drag & Drop / `SingleInstance` en `Main.kt` y `GetMessage` bloqueante en `GlobalHotkeys.kt`.
+
+## 2026-12-21 — Modo sin conexión automático (Android)
+- **Detección reactiva de conectividad (`NetworkConnectivityMonitor.kt` + `MainViewModel.kt`):**
+  - Monitorización del estado de red mediante `ConnectivityManager.registerDefaultNetworkCallback` comprobando `NET_CAPABILITY_INTERNET` y `NET_CAPABILITY_VALIDATED`, expuesto como `isOffline: StateFlow<Boolean>`.
+- **Interfaz exclusiva de descargas sin internet (`MainScreen.kt` + `DownloadsSectionView.kt`):**
+  - Cuando `isOffline` es `true`, `MainScreen` oculta automáticamente la barra de navegación (`CypherNavBar`), Ajustes y el banner de actualización, mostrando únicamente `DownloadsSectionView` (con aviso de modo sin conexión) y `PlaylistDetailScreen` filtrada a las pistas descargadas si se abre una playlist descargada, manteniendo el reproductor (`CypherMiniPlayer` y `CypherNowPlayingModal`). Al recuperar la conexión, se restaura la interfaz completa automáticamente.
+- **Pruebas y verificación:**
+  - `NetworkConnectivityMonitorTest.kt` añadido en `app/src/test/java/com/cypher/music/network/`.
+  - `.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` — **BUILD SUCCESSFUL** (2m 23s).
 
 ## 2026-12-20 — Android `v1.7.3` / PC `v1.7.1`
 - **Desenfoque real (`RenderEffect`) y cierre sincronizado del reproductor (Android):**

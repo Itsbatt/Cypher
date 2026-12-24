@@ -86,7 +86,7 @@ fun ExpandedPlayer(playback: PlaybackState, ui: UiState, accent: Color, state: A
     // liquid-glass shader, the desktop reading of the phone's AGSL backdrop.
     val coverColors = rememberCoverPalette(bitmap, accent)
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0910))) {
-        LiquidBackdrop(colors = coverColors, prefs = prefs)
+        LiquidBackdrop(colors = coverColors, prefs = prefs, active = playback.playing)
         // A thin veil on top keeps white lyrics readable over a bright cover without
         // turning the glass back into a black wall.
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))

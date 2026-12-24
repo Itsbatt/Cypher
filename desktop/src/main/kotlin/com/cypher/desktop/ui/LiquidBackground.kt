@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -164,6 +165,9 @@ private fun liquidShader(width: Float, height: Float, seconds: Float, colors: Li
     return shader
 }
 
+/** True when the main desktop window is minimized to the taskbar; pauses background animations. */
+val LocalWindowMinimized = compositionLocalOf { false }
+
 /**
  * Paints the liquid backdrop. When the GPU cannot compile the shader the same colours are
  * laid out as a soft gradient, so the screen never falls back to a flat panel.
@@ -172,12 +176,15 @@ private fun liquidShader(width: Float, height: Float, seconds: Float, colors: Li
 fun LiquidBackdrop(
     colors: List<Color>,
     prefs: Preferences,
+    active: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val animate = !prefs.reduceMotion
+    val minimized = LocalWindowMinimized.current
+    val animate = !prefs.reduceMotion && active && !minimized
     var clock by remember { mutableLongStateOf(0L) }
     LaunchedEffect(animate) {
-        while (animate) {
+        if (!animate) return@LaunchedEffect
+        while (true) {
             // A plain 24 Hz timer, not the frame clock: with nothing else animating on
             // screen the window's frame clock stopped delivering frames and the backdrop
             // froze, which is exactly what "no movement" looked like.

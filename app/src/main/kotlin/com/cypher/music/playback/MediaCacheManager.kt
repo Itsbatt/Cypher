@@ -36,11 +36,14 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -686,66 +689,87 @@ object MediaCacheManager {
             if (isYouTube) {
                 val cleanVid = track.id.removePrefix("yt_").trim()
                 val targetUrl = if (cleanVid.startsWith("http")) cleanVid else "https://www.youtube.com/watch?v=$cleanVid"
-                val processId = "dl_${safeId}_${System.currentTimeMillis()}"
-
-                Log.d(TAG, "Starting yt-dlp download for $targetUrl -> safeId: $safeId")
+                Log.d(TAG, "Starting fast download for $targetUrl -> safeId: $safeId")
 
                 var downloadSuccess = false
 
-                // TIER 1: yt-dlp with android,ios,tv player clients (direct m4a/bestaudio, no forced ffmpeg transcode)
+                // TIER 1 (FAST): Pure-Kotlin InnerTube + Piped/Invidious stream resolution (~200ms)
+                // followed by direct OkHttp streaming, avoiding 3-45s Python/yt-dlp startup overhead.
                 try {
-                    val request = YoutubeDLRequest(targetUrl).apply {
-                        addOption("-o", "${vaultDir.absolutePath}/$safeId.%(ext)s")
-                        addOption("-f", "140/bestaudio[ext=m4a]/bestaudio/best")
-                        addOption("--extractor-args", "youtube:player_client=android,ios,tv")
-                        addOption("--no-playlist")
-                        addOption("--no-mtime")
-                        addOption("--no-warnings")
-                        addOption("--no-update")
-                        addOption("--geo-bypass")
+                    val resolved = StreamResolvers.resolve(cleanVid)
+                    if (resolved != null && resolved.url.isNotBlank() && !resolved.url.contains(".m3u8", ignoreCase = true)) {
+                        downloadSuccess = downloadStreamToFile(
+                            url = resolved.url,
+                            userAgent = resolved.userAgent ?: YouTubeHttp.ANDROID_USER_AGENT,
+                            vaultDir = vaultDir,
+                            safeId = safeId,
+                            trackId = track.id,
+                            onProgress = onProgress
+                        )
+                        Log.d(TAG, "Tier 1 fast download result for $cleanVid (source=${resolved.source}): $downloadSuccess")
                     }
+                } catch (t1Ex: kotlinx.coroutines.CancellationException) {
+                    throw t1Ex
+                } catch (t1Ex: Exception) {
+                    Log.w(TAG, "Tier 1 fast download failed (${t1Ex.message}), falling back to yt-dlp...")
+                }
 
-                    val res = withTimeoutOrNull(45_000L) {
-                        YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
-                            if (progress >= 0f) {
-                                val frac = (progress / 100f).coerceIn(0f, 1f)
-                                _downloadProgressMap.update { it + (track.id to frac) }
-                                onProgress(frac)
+                // TIER 2: yt-dlp default client selection (no restrictive --extractor-args so yt-dlp
+                // can use web_safari / web / tv / EJS freely when android_vr/tv return LOGIN_REQUIRED)
+                if (!downloadSuccess) {
+                    try {
+                        val processId = "dl_${safeId}_${System.currentTimeMillis()}"
+                        val request = YoutubeDLRequest(targetUrl).apply {
+                            addOption("-o", "${vaultDir.absolutePath}/$safeId.%(ext)s")
+                            addOption("-f", "140/bestaudio[ext=m4a]/bestaudio/best")
+                            addOption("--socket-timeout", "12")
+                            addOption("--no-playlist")
+                            addOption("--no-mtime")
+                            addOption("--no-warnings")
+                            addOption("--no-update")
+                            addOption("--geo-bypass")
+                        }
+
+                        val res = withTimeoutOrNull(45_000L) {
+                            YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
+                                if (progress >= 0f) {
+                                    val frac = (progress / 100f).coerceIn(0f, 1f)
+                                    _downloadProgressMap.update { it + (track.id to frac) }
+                                    onProgress(frac)
+                                }
                             }
                         }
-                    }
-                    if (res == null) {
-                        Log.w(TAG, "yt-dlp tier 1 timed out after 45s, destroying process $processId")
-                        runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
-                    } else {
-                        Log.d(TAG, "yt-dlp tier 1 completed with exit code: ${res.exitCode}")
-                    }
-                    downloadSuccess = (getOfflineTrackFile(context, track.id) != null)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    val msg = e.message.orEmpty()
-                    Log.w(TAG, "yt-dlp tier 1 error: $msg, attempting tier 2 fallback...")
-                    if (!msg.contains("CANNOT LINK EXECUTABLE")) {
-                        maybeUpdateYtDlp(context.applicationContext, force = true)
+                        if (res == null) {
+                            Log.w(TAG, "yt-dlp tier 2 timed out after 45s, destroying process $processId")
+                            runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+                        } else {
+                            Log.d(TAG, "yt-dlp tier 2 completed with exit code: ${res.exitCode}")
+                        }
+                        downloadSuccess = (getOfflineTrackFile(context, track.id) != null)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        val msg = e.message.orEmpty()
+                        Log.w(TAG, "yt-dlp tier 2 error: $msg, attempting tier 3 fallback...")
                     }
                 }
 
-                // TIER 2: yt-dlp with tv,android player clients and relaxed format
+                // TIER 3: yt-dlp with web_safari,mweb,android_vr and relaxed combined format
                 if (!downloadSuccess) {
                     try {
-                        val t2ProcessId = "${processId}_fb"
+                        val t3ProcessId = "dl_${safeId}_${System.currentTimeMillis()}_fb"
                         val fallbackReq = YoutubeDLRequest(targetUrl).apply {
                             addOption("-o", "${vaultDir.absolutePath}/$safeId.%(ext)s")
-                            addOption("-f", "bestaudio/best")
-                            addOption("--extractor-args", "youtube:player_client=tv,android")
+                            addOption("-f", "bestaudio*/best")
+                            addOption("--extractor-args", "youtube:player_client=web_safari,mweb,android_vr")
+                            addOption("--socket-timeout", "12")
                             addOption("--no-playlist")
                             addOption("--no-mtime")
                             addOption("--no-warnings")
                             addOption("--no-update")
                         }
                         val res2 = withTimeoutOrNull(45_000L) {
-                            YoutubeDL.getInstance().execute(fallbackReq, t2ProcessId) { progress, _, _ ->
+                            YoutubeDL.getInstance().execute(fallbackReq, t3ProcessId) { progress, _, _ ->
                                 if (progress >= 0f) {
                                     val frac = (progress / 100f).coerceIn(0f, 1f)
                                     _downloadProgressMap.update { it + (track.id to frac) }
@@ -754,78 +778,16 @@ object MediaCacheManager {
                             }
                         }
                         if (res2 == null) {
-                            Log.w(TAG, "yt-dlp tier 2 timed out after 45s, destroying process $t2ProcessId")
-                            runCatching { YoutubeDL.getInstance().destroyProcessById(t2ProcessId) }
+                            Log.w(TAG, "yt-dlp tier 3 timed out after 45s, destroying process $t3ProcessId")
+                            runCatching { YoutubeDL.getInstance().destroyProcessById(t3ProcessId) }
                         } else {
-                            Log.d(TAG, "yt-dlp tier 2 completed with exit code: ${res2.exitCode}")
+                            Log.d(TAG, "yt-dlp tier 3 completed with exit code: ${res2.exitCode}")
                         }
                         downloadSuccess = (getOfflineTrackFile(context, track.id) != null)
                     } catch (fbEx: kotlinx.coroutines.CancellationException) {
                         throw fbEx
                     } catch (fbEx: Exception) {
-                        Log.w(TAG, "yt-dlp tier 2 error: ${fbEx.message}, attempting tier 3 direct stream extraction...")
-                    }
-                }
-
-                // TIER 3: Direct stream extraction via yt-dlp -g + OkHttp streaming
-                if (!downloadSuccess) {
-                    try {
-                        val gProcessId = "${processId}_g"
-                        val gReq = YoutubeDLRequest(targetUrl).apply {
-                            addOption("-f", "140/bestaudio[ext=m4a]/bestaudio/best")
-                            addOption("-g")
-                            addOption("--extractor-args", "youtube:player_client=android,ios,tv")
-                            addOption("--no-playlist")
-                            addOption("--no-warnings")
-                            addOption("--no-update")
-                        }
-                        val gRes = withTimeoutOrNull(25_000L) {
-                            YoutubeDL.getInstance().execute(gReq, gProcessId)
-                        }
-                        if (gRes == null) {
-                            runCatching { YoutubeDL.getInstance().destroyProcessById(gProcessId) }
-                        }
-                        val directStreamUrl = gRes?.out?.trim()?.lines()?.firstOrNull { it.startsWith("http") }
-                        if (!directStreamUrl.isNullOrBlank()) {
-                            Log.d(TAG, "Tier 3 extracted stream URL, downloading with OkHttp...")
-                            downloadSuccess = downloadStreamToFile(
-                                url = directStreamUrl,
-                                userAgent = YouTubeHttp.ANDROID_USER_AGENT,
-                                vaultDir = vaultDir,
-                                safeId = safeId,
-                                trackId = track.id,
-                                onProgress = onProgress
-                            )
-                        }
-                    } catch (t3Ex: kotlinx.coroutines.CancellationException) {
-                        throw t3Ex
-                    } catch (t3Ex: Exception) {
-                        Log.e(TAG, "Tier 3 direct stream download failed: ${t3Ex.message}", t3Ex)
-                    }
-                }
-
-                // TIER 4: Pure-Kotlin InnerTube + Piped/Invidious fallback (works on all ABIs without yt-dlp)
-                if (!downloadSuccess) {
-                    try {
-                        Log.i(TAG, "Attempting Tier 4 Kotlin StreamResolvers fallback for $cleanVid...")
-                        val resolved = StreamResolvers.resolve(cleanVid)
-                        if (resolved != null && resolved.url.isNotBlank()) {
-                            downloadSuccess = downloadStreamToFile(
-                                url = resolved.url,
-                                userAgent = resolved.userAgent ?: YouTubeHttp.ANDROID_USER_AGENT,
-                                vaultDir = vaultDir,
-                                safeId = safeId,
-                                trackId = track.id,
-                                onProgress = onProgress
-                            )
-                            Log.i(TAG, "Tier 4 download result for $cleanVid (source=${resolved.source}): $downloadSuccess")
-                        } else {
-                            Log.w(TAG, "Tier 4 StreamResolvers returned null for $cleanVid")
-                        }
-                    } catch (t4Ex: kotlinx.coroutines.CancellationException) {
-                        throw t4Ex
-                    } catch (t4Ex: Exception) {
-                        Log.e(TAG, "Tier 4 StreamResolvers download failed: ${t4Ex.message}", t4Ex)
+                        Log.w(TAG, "yt-dlp tier 3 error: ${fbEx.message}")
                     }
                 }
             } else {
@@ -917,8 +879,10 @@ object MediaCacheManager {
             try {
                 body.byteStream().use { input ->
                     FileOutputStream(targetFile).use { output ->
-                        val buffer = ByteArray(16384)
+                        val buffer = ByteArray(65536)
                         var read: Int
+                        var lastReportedFrac = -1f
+                        var lastUpdateMs = 0L
                         while (input.read(buffer).also { read = it } != -1) {
                             output.write(buffer, 0, read)
                             downloadedBytes += read
@@ -927,8 +891,13 @@ object MediaCacheManager {
                             } else {
                                 (downloadedBytes.toFloat() / (4L * 1024L * 1024L)).coerceIn(0.05f, 0.95f)
                             }
-                            _downloadProgressMap.update { it + (trackId to frac) }
-                            onProgress(frac)
+                            val now = System.currentTimeMillis()
+                            if (frac - lastReportedFrac >= 0.02f || now - lastUpdateMs >= 150L || frac >= 1f) {
+                                lastReportedFrac = frac
+                                lastUpdateMs = now
+                                _downloadProgressMap.update { it + (trackId to frac) }
+                                onProgress(frac)
+                            }
                         }
                         output.flush()
                     }
@@ -958,22 +927,31 @@ object MediaCacheManager {
         val total = tracksToDownload.size
         if (total == 0) return@withContext 0
 
-        var downloadedCount = 0
+        val completedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val downloadedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val semaphore = Semaphore(3)
         _playlistProgressMap.update { it + (playlist.id to PlaylistDownloadProgress(0, total, "")) }
 
-        for ((index, track) in tracksToDownload.withIndex()) {
-            _playlistProgressMap.update { 
-                it + (playlist.id to PlaylistDownloadProgress(index + 1, total, track.title)) 
-            }
-            onProgress(index + 1, total, track.title)
-            val file = downloadTrackOffline(context, track)
-            if (file != null) {
-                downloadedCount++
+        coroutineScope {
+            for (track in tracksToDownload) {
+                launch {
+                    semaphore.withPermit {
+                        val file = downloadTrackOffline(context, track)
+                        if (file != null) {
+                            downloadedCount.incrementAndGet()
+                        }
+                        val done = completedCount.incrementAndGet()
+                        _playlistProgressMap.update {
+                            it + (playlist.id to PlaylistDownloadProgress(done, total, track.title))
+                        }
+                        onProgress(done, total, track.title)
+                    }
+                }
             }
         }
 
         _playlistProgressMap.update { it - playlist.id }
-        downloadedCount
+        downloadedCount.get()
     }
 
     /**

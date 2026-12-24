@@ -171,7 +171,7 @@ object ArtworkStore {
             try {
                 cachedFile(source)?.let { return@withLock it }
                 withContext(Dispatchers.IO) {
-                    val bytes = runCatching { download(source) }.getOrNull() ?: return@withContext null
+                    val bytes = downloadWithFallback(source) ?: return@withContext null
                     if (bytes.isEmpty()) return@withContext null
                     val target = cacheFile(source)
                     store(target, bytes)
@@ -212,13 +212,49 @@ object ArtworkStore {
             runCatching { cached.delete() }
         }
 
-        // 3. The service URL.
-        val bytes = runCatching { download(source) }.getOrNull()
+        // 3. The service URL (with automatic lower-resolution fallback if maxres/w1080 is 404).
+        val bytes = downloadWithFallback(source)
             ?: return Load(null, Status.OFFLINE, source)
         val load = decode(bytes, source)
         if (load.status == Status.AVAILABLE) store(cached, bytes)
         return load
     }
+
+    private fun downloadWithFallback(source: String): ByteArray? {
+        for (candidate in candidateUrls(source)) {
+            val bytes = runCatching { download(candidate) }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty() && isValidImage(bytes)) {
+                return bytes
+            }
+        }
+        return null
+    }
+
+    private fun isValidImage(bytes: ByteArray): Boolean = runCatching {
+        val image = org.jetbrains.skia.Image.makeFromEncoded(bytes)
+        image.width > 0 && image.height > 0
+    }.getOrDefault(false)
+
+    internal fun candidateUrls(source: String): List<String> = buildList {
+        add(source)
+        val ytMatch = YT_IMG_REGEX.find(source)
+        if (ytMatch != null) {
+            val videoId = ytMatch.groupValues[1]
+            listOf("sddefault.jpg", "hqdefault.jpg", "mqdefault.jpg", "default.jpg").forEach { quality ->
+                val fallback = "https://i.ytimg.com/vi/$videoId/$quality"
+                if (fallback != source) add(fallback)
+            }
+        } else if (source.contains("googleusercontent.com") || source.contains("ggpht.com")) {
+            val base = source.substringBefore("=").trimEnd()
+            if (base.isNotEmpty() && base != source) {
+                val medium = "$base=w544-h544-l90-rj"
+                if (medium != source) add(medium)
+                add(base)
+            }
+        }
+    }
+
+    private val YT_IMG_REGEX = Regex("""https?://i\.ytimg\.com/vi(?:_webp)?/([A-Za-z0-9_-]{6,})/""")
 
     private fun decode(bytes: ByteArray?, source: String): Load {
         if (bytes == null || bytes.isEmpty()) return Load(null, Status.CORRUPT, source)

@@ -230,4 +230,33 @@ class AppStateTest {
         assertEquals(localId, merged.playlist.id)
         assertTrue(merged.playlist.trackIds.contains("yt_vid1"))
     }
+
+    @Test
+    fun `ArtworkStore provides lower-resolution fallbacks for YouTube and Google thumbnails`() {
+        val ytFallbacks = com.cypher.desktop.core.ArtworkStore.candidateUrls(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"
+        )
+        assertEquals(
+            listOf(
+                "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+                "https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg",
+                "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+                "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg",
+                "https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg"
+            ),
+            ytFallbacks
+        )
+
+        val googleFallbacks = com.cypher.desktop.core.ArtworkStore.candidateUrls(
+            "https://lh3.googleusercontent.com/abc123=w1080-h1080-l90-rj"
+        )
+        assertEquals(
+            listOf(
+                "https://lh3.googleusercontent.com/abc123=w1080-h1080-l90-rj",
+                "https://lh3.googleusercontent.com/abc123=w544-h544-l90-rj",
+                "https://lh3.googleusercontent.com/abc123"
+            ),
+            googleFallbacks
+        )
+    }
 }

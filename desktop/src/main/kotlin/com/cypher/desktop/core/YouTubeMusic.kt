@@ -201,35 +201,85 @@ object YouTubeMusic {
     fun cachedAudio(videoId: String, configured: String? = null, onStatus: (String) -> Unit = {}): File {
         val dir = Storage.dataDir.resolve("stream-cache").toFile().apply { mkdirs() }
         cachedFile(dir, videoId)?.let { return it }
-        // Half-written files from a song the user skipped: they are not playable and they
-        // would be picked up again as if they were.
-        dir.listFiles()
-            ?.filter { it.isFile && it.name.startsWith("$videoId.") && it.name.endsWith(".part") }
-            ?.forEach { runCatching { it.delete() } }
 
-        val bin = requireBinary(configured)
-        val template = File(dir, "%(id)s.%(ext)s").absolutePath
-        onStatus("Descargando audio…")
-        run(
-            bin,
-            listOf(
-                "--no-warnings", "--no-playlist", "--no-progress",
-                "-f", "140/bestaudio[ext=m4a]/bestaudio[ext=mp3]/139/18/22/best[ext=mp4]/bestaudio/best",
-                "-o", template,
-                watchUrl(videoId)
-            ),
-            timeoutSeconds = 300
-        )
-        val file = cachedFile(dir, videoId)
-            ?: throw YouTubeMusicException("YouTube no entregó audio para este vídeo.")
-        if (file.extension.lowercase() !in PLAYABLE_AUDIO) {
-            throw YouTubeMusicException(
-                "YouTube solo ofreció audio en formato ${file.extension.uppercase()}, que el reproductor no admite. " +
-                    "Prueba con otra canción."
-            )
+        val existing = synchronized(inFlightDownloads) { inFlightDownloads[videoId] }
+        if (existing != null) {
+            onStatus("Cargando audio…")
+            return try {
+                existing.get()
+            } catch (e: java.util.concurrent.ExecutionException) {
+                throw (e.cause ?: e)
+            }
         }
-        pruneCache()
-        return file
+
+        val future = java.util.concurrent.CompletableFuture<File>()
+        val owner = synchronized(inFlightDownloads) {
+            val raced = inFlightDownloads[videoId]
+            if (raced != null) {
+                null
+            } else {
+                inFlightDownloads[videoId] = future
+                future
+            }
+        }
+        if (owner == null) {
+            val raced = synchronized(inFlightDownloads) { inFlightDownloads[videoId] }
+            if (raced != null) {
+                onStatus("Cargando audio…")
+                return try {
+                    raced.get()
+                } catch (e: java.util.concurrent.ExecutionException) {
+                    throw (e.cause ?: e)
+                }
+            }
+        }
+
+        try {
+            cachedFile(dir, videoId)?.let {
+                future.complete(it)
+                return it
+            }
+            // Half-written files from a song the user skipped: they are not playable and they
+            // would be picked up again as if they were.
+            dir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("$videoId.") && it.name.endsWith(".part") }
+                ?.forEach { runCatching { it.delete() } }
+
+            val bin = requireBinary(configured)
+            val template = File(dir, "%(id)s.%(ext)s").absolutePath
+            onStatus("Descargando audio…")
+            run(
+                bin,
+                listOf(
+                    "--no-warnings", "--no-playlist", "--no-progress",
+                    "-f", "140/bestaudio[ext=m4a]/bestaudio[ext=mp3]/139/18/22/best[ext=mp4]/bestaudio/best",
+                    "-o", template,
+                    watchUrl(videoId)
+                ),
+                timeoutSeconds = 300,
+                videoId = videoId
+            )
+            val file = cachedFile(dir, videoId)
+                ?: throw YouTubeMusicException("YouTube no entregó audio para este vídeo.")
+            if (file.extension.lowercase() !in PLAYABLE_AUDIO) {
+                throw YouTubeMusicException(
+                    "YouTube solo ofreció audio en formato ${file.extension.uppercase()}, que el reproductor no admite. " +
+                        "Prueba con otra canción."
+                )
+            }
+            pruneCache()
+            future.complete(file)
+            return file
+        } catch (t: Throwable) {
+            future.completeExceptionally(t)
+            throw t
+        } finally {
+            synchronized(inFlightDownloads) {
+                if (inFlightDownloads[videoId] === future) {
+                    inFlightDownloads.remove(videoId)
+                }
+            }
+        }
     }
 
     /** Extensions JavaFX can decode; anything else is not worth returning to the player. */
@@ -376,25 +426,30 @@ object YouTubeMusic {
     }
 
     /** yt-dlp processes still running. A skipped song must not keep downloading. */
-    private val active = java.util.Collections.synchronizedSet(mutableSetOf<Process>())
+    private val active = java.util.Collections.synchronizedMap(mutableMapOf<Process, String?>())
+    private val inFlightDownloads = mutableMapOf<String, java.util.concurrent.CompletableFuture<File>>()
 
     /**
-     * Stops every download in flight. Cancelling the coroutine is not enough: the blocking
-     * process survives, keeps writing into the cache and holds its memory while the next
-     * song starts its own download.
+     * Stops downloads in flight, optionally keeping an in-flight download for [exceptVideoId]
+     * (e.g. when `preBufferNext` is already fetching the next track that just became active).
      */
-    fun cancelActive() {
+    fun cancelActive(exceptVideoId: String? = null) {
         synchronized(active) {
-            active.forEach { process -> runCatching { process.destroyForcibly() } }
-            active.clear()
+            val iter = active.entries.iterator()
+            while (iter.hasNext()) {
+                val (process, vid) = iter.next()
+                if (exceptVideoId != null && vid == exceptVideoId) continue
+                runCatching { process.destroyForcibly() }
+                iter.remove()
+            }
         }
     }
 
-    private fun run(bin: File, args: List<String>, timeoutSeconds: Long): String {
+    private fun run(bin: File, args: List<String>, timeoutSeconds: Long, videoId: String? = null): String {
         val process = ProcessBuilder(listOf(bin.absolutePath) + args)
             .redirectErrorStream(false)
             .start()
-        active.add(process)
+        active[process] = videoId
         val errors = StringBuilder()
         val drain = Thread {
             runCatching {

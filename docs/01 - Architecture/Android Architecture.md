@@ -3,7 +3,7 @@ type: architecture
 scope: android
 status: verified
 created: 2026-12-18
-updated: 2026-12-19
+updated: 2026-12-21
 version: 1.7.2
 ---
 
@@ -28,10 +28,10 @@ version: 1.7.2
 4. **Capa de Red y Streaming (`network/`):**
    - **InnerTube / YouTube:** `YouTubeRepository.kt`, `YouTubeAccountManager.kt`, `YouTubeArtistClient.kt`, `YouTubeArtwork.kt`, `YouTubeMetadata.kt`, `innertube/InnerTubePager.kt`, `InnerTubePageParser.kt`.
    - **Resolución de streams (`network/streaming/`):** `InnertubeStreamApi.kt`, `ProxiedStreamResolver.kt` (Piped/Invidious), `ProxiedStreamParser.kt`, `StreamingTelemetry.kt`, `ResilientDns.kt`.
-   - **Otros servicios:** `LrcLibService.kt` (letras), `SpotifyImportService.kt` + `SpotifyExportParser.kt` + `TitleCleaner.kt`, `PlaylistShareService.kt`.
+   - **Otros servicios:** `LrcLibService.kt` (letras), `SpotifyImportService.kt` + `SpotifyExportParser.kt` + `TitleCleaner.kt`, `PlaylistShareService.kt`, `NetworkConnectivityMonitor.kt` (detección reactiva de modo sin conexión en `MainViewModel` / `MainScreen`).
 5. **Capa Multimedia (`playback/`, `service/`):**
-   - `MusicPlayerManager.kt` (singleton, 1.561 líneas) + `PlaybackService.kt` (`MediaLibraryService` para notificación y Android Auto).
-   - Controladores extraídos: `CypherMediaLibraryCallback.kt`, `PlaybackAudioEffectsController.kt` y `PlaybackQueueController.kt`.
+   - `MusicPlayerManager.kt` (singleton) + `PlaybackService.kt` (`MediaLibraryService` para notificación con renovación periódica de WakeLock y Android Auto).
+   - Controladores extraídos: `CypherMediaLibraryCallback.kt`, `PlaybackAudioEffectsController.kt`, `PlaybackQueueController.kt`, `IFramePlaybackController.kt` y `CypherForwardingPlayer.kt`.
    - Ver detalle completo en [[Media3 and ExoPlayer]].
 6. **Actualizaciones y Wrapped (`update/`, `wrapped/`):**
    - `GitHubUpdateClient.kt`, `UpdateAssetSelector.kt`, `UpdateInstaller.kt` (vía `FileProvider` + `REQUEST_INSTALL_PACKAGES`).
@@ -49,7 +49,7 @@ version: 1.7.2
 
 ## 3. Deuda Técnica Observada
 
-- **Modularización en curso de `MusicPlayerManager.kt` (reducido de 2.559 a 1.561 líneas):** Se extrajeron `CypherMediaLibraryCallback.kt`, `PlaybackAudioEffectsController.kt` y `PlaybackQueueController.kt`; aún concentra IFrame, ExoPlayer, audio focus y telemetría (ver [[Backlog]]).
+- **Modularización en curso de `MusicPlayerManager.kt`:** Se extrajeron `CypherMediaLibraryCallback.kt`, `PlaybackAudioEffectsController.kt`, `PlaybackQueueController.kt`, `IFramePlaybackController.kt` y `CypherForwardingPlayer.kt`; aún concentra ExoPlayer, audio focus y telemetría (ver [[Backlog]]).
 - **`navigation3` retirado (`TD-03`):** Eliminadas las dependencias sin uso de `androidx-navigation3-*` en `libs.versions.toml` y `app/build.gradle.kts`.
 
 ---

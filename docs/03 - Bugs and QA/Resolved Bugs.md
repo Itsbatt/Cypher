@@ -2,7 +2,7 @@
 type: qa
 status: resolved
 created: 2026-12-18
-updated: 2026-12-20
+updated: 2026-12-22
 ---
 
 # Resolved Bugs
@@ -28,6 +28,10 @@ updated: 2026-12-20
 - **`ForegroundServiceStartNotAllowedException` en Android 14+ (`PlaybackService.kt`):** `updateService()` verifica `isRunning` antes de contactar el servicio en segundo plano.
 
 ## Desktop / PC (`v1.3.2` – `v1.7.0` + working tree)
+
+- **Portadas de YouTube ausentes con placeholder de iniciales (`ArtworkStore.kt`, `Components.kt`):** Cuando una miniatura `i.ytimg.com/.../maxresdefault.jpg` o `googleusercontent.com/...=w1080...` devolvía 404, `ArtworkStore` dejaba la portada como `OFFLINE` y mostraba las 2 iniciales. Añadida cadena de fallback automática (`sddefault.jpg` → `hqdefault.jpg` → `mqdefault.jpg` → `default.jpg` para YouTube, y `=w544-h544-l90-rj` → URL base para Google/YTM) más fallback `hqdefault.jpg` en `viewOf` cuando `artworkUrl` está vacío. Verificado con `.\gradlew.bat :desktop:test :shared:jvmTest`.
+- **Barra de búsqueda superior sin resultados de YouTube Music (`App.kt`, `AppState.kt`):** `SearchPanel` usaba `remember(query, data)` sin incluir `ui.onlineQuery`, `ui.onlineHits` ni `ui.onlineArtistHits` en las claves de recomposición, bloqueaba nuevas búsquedas con `!ui.onlineBusy` durante el *debounce* y limitaba los resultados online a 4. Corregido añadiendo las claves de estado online a `remember`, ampliando a 10 resultados de YouTube Music en la lista con scroll (`LazyColumn`), disparando la búsqueda al pulsar Enter (`onSearch`), mostrando un indicador de carga/detalle de estado real y cancelando búsquedas previas en `AppState.searchOnline()` con ejecución en `Dispatchers.IO`. Verificado con `.\gradlew.bat :desktop:test :shared:jvmTest`.
+- **Pista siguiente pausada que reproduce la canción anterior al pulsar Play (`AudioPlayer.kt`, `AppState.kt`, `YouTubeMusic.kt`):** Al pasar a una pista remota (`preview`/`playNativeStream`), decodificada (`decodeJob`) o fallida (`stop`/`reportError`), el `MediaPlayer` saliente de JavaFX permanecía asignado en `player` mientras `PlaybackState.track` ya mostraba la nueva canción en pausa, provocando que `toggle()` reanudara el audio de la pista anterior y que `outgoingPlayer` siguiera disparando `currentTimeProperty` / `onCrossfadeTriggered`. Además, `playNativeStream()` invocaba `YouTubeMusic.cancelActive()` matando el `yt-dlp` lanzado por `preBufferNext()` para el mismo `videoId` (provocando colisiones de `.part` en Windows y paradas al iniciar), `preview()` no cancelaba `crossfadeJob`, `onCrossfadeTriggered` cortaba/duplicaba el final de cola sin `repeat`/`autoplay` y `smtc.onPlay`/`onPause` no contemplaban cargas remotas en curso. Corregido retirando el motor anterior, cancelando `crossfadeJob` en `preview()`, deduplicando descargas por `videoId` en `YouTubeMusic.cachedAudio` con `cancelActive(exceptVideoId)`, protegiendo `hasNextForAutoAdvance()` / `extendWithAutoplay()`, limpiando archivos corruptos de `stream-cache` en `onPlaybackError` y sincronizando `smtc.onPlay`/`onPause` con `remoteJob` y `!hasActiveEngine()`. Verificado con `.\gradlew.bat :desktop:test :shared:jvmTest`.
 
 - **Surface blur oculto en menú contextual y paneles planos (`TrackContextMenu.kt`, `App.kt`, `ExpandedPlayer.kt`):** Eliminado el fondo opaco `CypherColors.Surface` en `TrackContextMenuContent` que tapaba `.cypherGlass(...)`, aplicado `.cypherGlass(...)` al panel derecho (`RightPanel` / cola `COLA`) y a los menús desplegables de perfil y temporizador, y sincronizado `slideOutVertically` de `ExpandedPlayer` con `fadeOut(tween(220ms))`.
 - **Consumo de memoria UI/carátulas en segundo plano (`14a382d`):** Liberación de memoria de UI/artwork al ocultar en bandeja del sistema y caché de carátulas SMTC.

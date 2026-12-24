@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "com.cypher"
-    version = "1.7.2"
+    version = "1.7.3"
 
 kotlin {
     jvmToolchain(17)
@@ -41,6 +41,8 @@ dependencies {
     // Second audio engine: libVLC plays what JavaFX cannot (FLAC, OGG, Opus, WebM).
     // It uses the VLC installed on the machine; without VLC it is simply not used.
     implementation("uk.co.caprica:vlcj:4.8.2")
+    // Pure-JVM FLAC decoder so FLAC plays out-of-the-box even without VLC installed.
+    implementation("org.jflac:jflac-codec:1.5.2")
 
     testImplementation(kotlin("test"))
 }
@@ -142,7 +144,7 @@ compose.desktop {
                 "-XX:MaxHeapFreeRatio=25"
             )
             packageName = "CypherMusic"
-            packageVersion = "1.7.2"
+            packageVersion = "1.7.3"
             description = "Cypher Music Desktop"
             vendor = "itsbatt"
             windows {

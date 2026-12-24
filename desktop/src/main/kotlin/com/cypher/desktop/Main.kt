@@ -101,7 +101,7 @@ fun main(args: Array<String>) {
     var restoreAction: ((String?, Boolean) -> Unit)? = null
     var requestShow: ((String?, Boolean) -> Unit)? = null
     val isPrimary = com.cypher.desktop.core.SingleInstance.acquireOrNotify(
-        appDir = com.cypher.desktop.core.Storage.appDir.toFile(),
+        appDir = com.cypher.desktop.core.Storage.dataDir.toFile(),
         packPath = initialPackArg,
         onRestoreRequested = { packPath ->
             requestShow?.invoke(packPath, true)
@@ -181,7 +181,33 @@ fun main(args: Array<String>) {
                 undecorated = true
             ) {
                 androidx.compose.runtime.DisposableEffect(window) {
+                    val dropTarget = java.awt.dnd.DropTarget(
+                        window,
+                        java.awt.dnd.DnDConstants.ACTION_COPY,
+                        object : java.awt.dnd.DropTargetAdapter() {
+                            override fun drop(event: java.awt.dnd.DropTargetDropEvent) {
+                                runCatching {
+                                    event.acceptDrop(java.awt.dnd.DnDConstants.ACTION_COPY)
+                                    val transferable = event.transferable
+                                    if (transferable.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor)) {
+                                        @Suppress("UNCHECKED_CAST")
+                                        val dropped = transferable.getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor) as? List<java.io.File>
+                                        if (!dropped.isNullOrEmpty()) {
+                                            state.handleDroppedFiles(dropped)
+                                        }
+                                        event.dropComplete(true)
+                                    } else {
+                                        event.dropComplete(false)
+                                    }
+                                }.onFailure {
+                                    runCatching { event.dropComplete(false) }
+                                }
+                            }
+                        },
+                        true
+                    )
                     onDispose {
+                        runCatching { dropTarget.isActive = false }
                         WindowsChrome.cleanup(window)
                         restoreAction = null
                     }
@@ -242,26 +268,30 @@ fun main(args: Array<String>) {
                     window.toFront()
                 }
             }
-            CypherTheme(accent = androidx.compose.ui.graphics.Color(accent)) {
-                CypherApp(
-                    state = state,
-                    showWindowControls = true,
-                    isMaximized = nativeMaximized || windowState.placement == WindowPlacement.Maximized,
-                    onHeaderRegionChanged = { heightPx, rects ->
-                        WindowsChrome.updateHeaderRegion(window, heightPx, rects)
-                    },
-                    onMinimize = { WindowsChrome.minimize(window) },
-                    onToggleMaximize = { WindowsChrome.toggleMaximize(window) },
-                    onCloseWindow = {
-                        if (state.state.value.data.preferences.minimizeToTray) {
-                            hideToTray()
-                        } else {
-                            com.cypher.desktop.core.SingleInstance.release()
-                            state.shutdown()
-                            exitApplication()
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.cypher.desktop.ui.LocalWindowMinimized provides windowState.isMinimized
+            ) {
+                CypherTheme(accent = androidx.compose.ui.graphics.Color(accent)) {
+                    CypherApp(
+                        state = state,
+                        showWindowControls = true,
+                        isMaximized = nativeMaximized || windowState.placement == WindowPlacement.Maximized,
+                        onHeaderRegionChanged = { heightPx, rects ->
+                            WindowsChrome.updateHeaderRegion(window, heightPx, rects)
+                        },
+                        onMinimize = { WindowsChrome.minimize(window) },
+                        onToggleMaximize = { WindowsChrome.toggleMaximize(window) },
+                        onCloseWindow = {
+                            if (state.state.value.data.preferences.minimizeToTray) {
+                                hideToTray()
+                            } else {
+                                com.cypher.desktop.core.SingleInstance.release()
+                                state.shutdown()
+                                exitApplication()
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
         }

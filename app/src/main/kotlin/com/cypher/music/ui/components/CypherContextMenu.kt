@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.FileDownloadDone
 import androidx.compose.material.icons.filled.Person
@@ -35,7 +36,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -87,6 +90,7 @@ fun CypherContextMenu(
     val progressFraction = downloadProgressMap[track.id] ?: 0f
     val isDownloaded = track.isDownloaded || downloadedTrackIds.contains(track.id) || MediaCacheManager.isTrackDownloaded(context, track.id)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showMetadataEditor by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -315,9 +319,28 @@ fun CypherContextMenu(
                         onDismiss()
                     }
                 )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp, modifier = Modifier.padding(start = 54.dp))
+
+                ContextMenuItem(
+                    icon = Icons.Filled.Edit,
+                    title = "Editar metadatos y letra",
+                    onClick = {
+                        showMetadataEditor = true
+                    }
+                )
             }
         }
         }
+    }
+
+    if (showMetadataEditor) {
+        TrackMetadataEditorDialog(
+            track = track,
+            onDismiss = {
+                showMetadataEditor = false
+                onDismiss()
+            }
+        )
     }
 }
 

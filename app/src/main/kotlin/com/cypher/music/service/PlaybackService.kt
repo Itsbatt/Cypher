@@ -26,6 +26,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
@@ -68,6 +70,7 @@ class PlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(Dispatchers.Main + Job())
     private var isNoisyReceiverRegistered = false
     private var wakeLockObserverJob: Job? = null
+    private var wakeLockRenewalJob: Job? = null
     private var playbackWakeLock: PowerManager.WakeLock? = null
     private var hasPromotedForeground = false
 
@@ -106,7 +109,7 @@ class PlaybackService : MediaLibraryService() {
             .setChannelName(R.string.notification_channel_playback)
             .setNotificationId(NOTIFICATION_ID)
             .build()
-        provider.setSmallIcon(R.drawable.ic_apple_music_note)
+        provider.setSmallIcon(R.drawable.ic_cypher_note)
         return provider
     }
 
@@ -132,7 +135,7 @@ class PlaybackService : MediaLibraryService() {
                 "Cypher Playback",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Apple Music Audio Controls"
+                description = "Controles de reproducción de Cypher"
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
@@ -153,7 +156,7 @@ class PlaybackService : MediaLibraryService() {
             createNotificationChannel()
             val track = MusicPlayerManager.activeInstance?.state?.value?.currentTrack
             val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_apple_music_note)
+                .setSmallIcon(R.drawable.ic_cypher_note)
                 .setContentTitle(track?.title?.ifBlank { "Cypher" } ?: "Cypher")
                 .setContentText(track?.artist?.ifBlank { "Reproducción lista" } ?: "Reproducción lista")
                 .setSilent(true)
@@ -185,25 +188,48 @@ class PlaybackService : MediaLibraryService() {
         val manager = MusicPlayerManager.getInstance(this)
         wakeLockObserverJob?.cancel()
         wakeLockObserverJob = serviceScope.launch {
+            var lastTrackId: String? = null
             manager.state.collect { snapshot ->
+                val trackId = snapshot.currentTrack?.id
                 val wantsWakeLock = snapshot.currentTrack != null &&
                     (snapshot.isPlaying || snapshot.isBuffering)
-                if (wantsWakeLock) acquirePlaybackWakeLock() else releasePlaybackWakeLock()
+                if (wantsWakeLock) {
+                    val trackChanged = trackId != null && trackId != lastTrackId
+                    lastTrackId = trackId
+                    acquirePlaybackWakeLock(forceRenew = trackChanged)
+                    startWakeLockRenewalLoop()
+                } else {
+                    lastTrackId = null
+                    wakeLockRenewalJob?.cancel()
+                    wakeLockRenewalJob = null
+                    releasePlaybackWakeLock()
+                }
             }
         }
     }
 
-    private fun acquirePlaybackWakeLock() {
-        if (playbackWakeLock?.isHeld == true) return
+    private fun startWakeLockRenewalLoop() {
+        if (wakeLockRenewalJob?.isActive == true) return
+        wakeLockRenewalJob = serviceScope.launch {
+            while (isActive) {
+                delay(20 * 60 * 1000L)
+                acquirePlaybackWakeLock(forceRenew = true)
+            }
+        }
+    }
+
+    private fun acquirePlaybackWakeLock(forceRenew: Boolean = false) {
+        if (!forceRenew && playbackWakeLock?.isHeld == true) return
         try {
             val pm = getSystemService(PowerManager::class.java) ?: return
-            playbackWakeLock = pm.newWakeLock(
+            val lock = playbackWakeLock ?: pm.newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK,
                 "cypher:playback"
             ).apply {
                 setReferenceCounted(false)
-                acquire(30 * 60 * 1000L)
-            }
+            }.also { playbackWakeLock = it }
+            // Calling acquire(timeout) extends/refreshes the 30-minute timeout without dropping the lock.
+            lock.acquire(30 * 60 * 1000L)
         } catch (e: Exception) {
             playbackWakeLock = null
         }
@@ -273,6 +299,7 @@ class PlaybackService : MediaLibraryService() {
         isRunning = false
         hasPromotedForeground = false
         wakeLockObserverJob?.cancel()
+        wakeLockRenewalJob?.cancel()
         serviceScope.cancel()
         releasePlaybackWakeLock()
         if (isNoisyReceiverRegistered) {

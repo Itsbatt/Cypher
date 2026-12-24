@@ -92,11 +92,14 @@ class LibraryViewModel(
     }
 
     fun downloadTrack(track: Track, onComplete: ((Boolean) -> Unit)? = null) {
-        viewModelScope.launch {
-            val file = MediaCacheManager.downloadTrackOffline(getApplication(), track)
-            refreshDownloadedTracks()
-            onComplete?.invoke(file != null)
-        }
+        com.cypher.music.service.DownloadForegroundService.enqueueTrack(
+            context = getApplication(),
+            track = track,
+            onComplete = { success ->
+                refreshDownloadedTracks()
+                onComplete?.invoke(success)
+            }
+        )
     }
 
     fun deleteDownloadedTrack(trackId: String, onComplete: ((Boolean) -> Unit)? = null) {
@@ -112,17 +115,15 @@ class LibraryViewModel(
         onProgress: ((current: Int, total: Int, trackTitle: String) -> Unit)? = null,
         onComplete: ((Int) -> Unit)? = null
     ) {
-        viewModelScope.launch {
-            val count = MediaCacheManager.downloadPlaylistOffline(
-                getApplication(),
-                playlist,
-                onProgress = { cur, tot, title ->
-                    onProgress?.invoke(cur, tot, title)
-                }
-            )
-            refreshDownloadedTracks()
-            onComplete?.invoke(count)
-        }
+        com.cypher.music.service.DownloadForegroundService.enqueuePlaylist(
+            context = getApplication(),
+            playlist = playlist,
+            onProgress = onProgress,
+            onComplete = { count ->
+                refreshDownloadedTracks()
+                onComplete?.invoke(count)
+            }
+        )
     }
 
     fun deletePlaylistDownloads(playlist: Playlist, onComplete: (() -> Unit)? = null) {

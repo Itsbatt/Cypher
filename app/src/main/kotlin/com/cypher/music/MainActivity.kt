@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Log
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -75,6 +76,28 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // Wrapped alarm is scheduled once on Dispatchers.IO inside CypherApplication.onCreate().
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val connect = com.cypher.music.playback.CypherConnectManager.getInstance(this)
+            if (connect.isRemoteActive.value && connect.isConnected.value) {
+                val delta = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 0.05f else -0.05f
+                connect.adjustVolumeBy(delta)
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val connect = com.cypher.music.playback.CypherConnectManager.getInstance(this)
+            if (connect.isRemoteActive.value && connect.isConnected.value) {
+                return true
+            }
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

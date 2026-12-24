@@ -18,11 +18,7 @@ fun Color.contrastingContentColor(): Color =
  */
 fun Color.vividConnectAccent(): Color {
     val argb = 0xFF000000L or (this.toArgb().toLong() and 0x00FFFFFFL)
-    val hsv = HsvColor.fromArgb(argb)
-    if (hsv.saturation < 0.08f) return Color(0xFFFFFFFF)
-    val vividSat = (hsv.saturation + 0.30f).coerceIn(0.55f, 0.88f)
-    val vividVal = maxOf(hsv.value, 0.96f).coerceIn(0.92f, 1.0f)
-    return Color(HsvColor(hsv.hue, vividSat, vividVal).toArgb())
+    return Color(com.cypher.shared.theme.ThemePaletteMath.vividConnectArgb(argb))
 }
 
 data class ResolvedThemeColors(

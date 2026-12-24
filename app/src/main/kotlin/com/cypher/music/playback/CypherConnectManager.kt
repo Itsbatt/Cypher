@@ -407,6 +407,10 @@ class CypherConnectManager private constructor(private val context: Context) {
     fun playNext() = sendAction("next")
     fun playPrevious() = sendAction("previous")
     fun seek(fraction: Float) = sendAction("seek", fraction.toString())
+    fun adjustVolumeBy(delta: Float) {
+        setVolume(_remoteVolume.value + delta)
+    }
+
     fun setVolume(volume: Float) {
         val level = volume.coerceIn(0f, 1f)
         _remoteVolume.value = level

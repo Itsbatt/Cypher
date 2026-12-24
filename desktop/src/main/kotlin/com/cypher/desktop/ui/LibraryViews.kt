@@ -30,7 +30,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -333,7 +333,7 @@ internal fun ArtistProfileView(artistName: String, ui: UiState, accent: Color, s
 
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, "Volver", tint = CypherColors.TextSecondary) }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = CypherColors.TextSecondary) }
             Text("PERFIL DE ARTISTA · YOUTUBE MUSIC", color = CypherColors.TextTertiary, fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(10.dp))
@@ -568,7 +568,7 @@ private fun YouTubeAlbumDetailView(
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Rounded.ArrowBack, "Volver", tint = CypherColors.TextPrimary)
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = CypherColors.TextPrimary)
             }
             Text("Discografía", color = CypherColors.TextSecondary, fontSize = 13.sp)
         }
@@ -676,7 +676,7 @@ private fun CollectionHeader(kind: String, name: String, tracks: List<Track>, ac
     val data = state.snapshot()
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, "Volver", tint = CypherColors.TextSecondary) }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = CypherColors.TextSecondary) }
             Column {
                 Text(kind, color = CypherColors.TextTertiary, fontSize = 10.sp, letterSpacing = 1.2.sp)
                 Text(name, color = CypherColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -754,7 +754,7 @@ fun PlaylistsView(ui: UiState, accent: Color, state: AppState) {
                 Modifier.size(46.dp).background(accent.copy(alpha = 0.22f), RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.PlaylistPlay, null, tint = accent, modifier = Modifier.size(24.dp))
+                Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null, tint = accent, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
@@ -842,7 +842,7 @@ fun PlaylistsView(ui: UiState, accent: Color, state: AppState) {
             // No early return: the enclosing Column is still composing, so bailing out
             // here corrupted the composer stack as soon as the first playlist existed.
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                EmptyState(Icons.Rounded.PlaylistPlay, "Sin playlists", "Pulsa «Nueva playlist» arriba para crear la primera.", accent)
+                EmptyState(Icons.AutoMirrored.Rounded.PlaylistPlay, "Sin playlists", "Pulsa «Nueva playlist» arriba para crear la primera.", accent)
             }
         } else {
             LazyVerticalGrid(
@@ -893,7 +893,7 @@ private fun PlaylistCard(playlist: Playlist, data: LibraryData, accent: Color, o
                     modifier = Modifier.fillMaxSize()
                 )
             } else if (covers.isEmpty()) {
-                Icon(Icons.Rounded.PlaylistPlay, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(36.dp))
+                Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(36.dp))
             } else if (covers.size < 4) {
                 Artwork(covers.first(), 160, accent)
             } else {
@@ -934,7 +934,7 @@ private fun PlaylistDetail(playlist: Playlist, ui: UiState, accent: Color, state
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { state.select(Screen.PLAYLISTS) }) {
-                Icon(Icons.Rounded.ArrowBack, "Volver", tint = CypherColors.TextSecondary)
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = CypherColors.TextSecondary)
             }
             Text(
                 "PLAYLIST", color = CypherColors.TextTertiary, fontSize = 9.sp,
@@ -1329,7 +1329,7 @@ private fun PlaylistShelfCard(playlist: Playlist, data: LibraryData, accent: Col
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
                 )
             } else if (first != null) Artwork(first, 58, accent)
-            else Icon(Icons.Rounded.PlaylistPlay, null, tint = accent, modifier = Modifier.size(26.dp))
+            else Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null, tint = accent, modifier = Modifier.size(26.dp))
         }
         Spacer(Modifier.height(8.dp))
         Text(playlist.name, color = CypherColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1344,7 +1344,7 @@ private fun PlaylistRow(playlist: Playlist, accent: Color, onOpen: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(38.dp).background(accent.copy(alpha = 0.18f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.PlaylistPlay, null, tint = accent, modifier = Modifier.size(18.dp))
+            Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null, tint = accent, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(10.dp))
         Text(playlist.name, color = CypherColors.TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))

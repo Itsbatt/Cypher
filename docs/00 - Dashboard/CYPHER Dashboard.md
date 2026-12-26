@@ -2,9 +2,9 @@
 type: dashboard
 status: active
 created: 2026-12-18
-updated: 2026-12-24
-android_version: 1.7.5
-pc_version: 1.7.3
+updated: 2026-12-26
+android_version: 1.7.6
+pc_version: 1.7.4
 ---
 
 # CYPHER Dashboard
@@ -17,8 +17,8 @@ pc_version: 1.7.3
 
 | Métrica | Valor Verificado | Fuente en Repositorio |
 |---|---|---|
-| **Última versión Android** | `v1.7.5` (`versionCode 39`) | `app/build.gradle.kts` |
-| **Última versión PC** | `v1.7.3` (`CypherMusic-1.7.3.msi` / Portable) | `desktop/build.gradle.kts` |
+| **Última versión Android** | `v1.7.6` (`versionCode 40`) | `app/build.gradle.kts` |
+| **Última versión PC** | `v1.7.4` (`desktop-rs` Rust nativo — `CypherMusic-1.7.4-windows-portable.zip`) | `desktop-rs/Cargo.toml` |
 | **Rama principal** | `main` | `git branch` |
 | **Stack Kotlin / Compose** | Kotlin `2.3.20` · Compose Multiplatform `1.10.1` · AGP `9.0.1` | `gradle/libs.versions.toml` |
 | **Toolchain JVM** | Java `17` (`jvmToolchain(17)`) | `app/build.gradle.kts`, `desktop/build.gradle.kts`, `shared/build.gradle.kts` |

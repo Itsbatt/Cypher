@@ -208,6 +208,7 @@ private fun ColorPickerDialog(
     val current = Color.hsv(hue, saturation, brightness)
 
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        TextInputDismissContainer {
         Column(
             Modifier.width(352.dp)
                 .background(CypherColors.Surface, RoundedCornerShape(20.dp))
@@ -298,7 +299,7 @@ private fun ColorPickerDialog(
                         unfocusedContainerColor = CypherColors.Pill.copy(alpha = 0.35f),
                         cursorColor = accent
                     ),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).trackTextInputFocus()
                 )
             }
 
@@ -311,6 +312,7 @@ private fun ColorPickerDialog(
                     Text("Aplicar", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
+        }
         }
     }
 }

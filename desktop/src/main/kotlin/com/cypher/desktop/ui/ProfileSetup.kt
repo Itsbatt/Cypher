@@ -86,6 +86,7 @@ fun ProfileSetupDialog(
         onDismissRequest = { if (!firstRun) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        TextInputDismissContainer {
         Column(
             Modifier
                 .width(440.dp)
@@ -177,7 +178,7 @@ fun ProfileSetupDialog(
                             focusedTextColor = CypherColors.TextPrimary,
                             unfocusedTextColor = CypherColors.TextPrimary
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus()
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -213,6 +214,7 @@ fun ProfileSetupDialog(
                     )
                 }
             }
+        }
         }
     }
 }

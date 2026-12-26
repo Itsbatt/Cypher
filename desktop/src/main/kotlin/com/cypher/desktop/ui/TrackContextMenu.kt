@@ -196,6 +196,7 @@ private fun PlaylistSubmenuPanel(
                 .clip(RoundedCornerShape(8.dp))
                 .background(CypherColors.Card.copy(alpha = 0.75f))
                 .border(1.dp, CypherColors.Border.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                .keepTextFocusOnClick()
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -204,7 +205,7 @@ private fun PlaylistSubmenuPanel(
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).trackTextInputFocus(),
                 textStyle = TextStyle(color = CypherColors.TextPrimary, fontSize = 12.sp),
                 cursorBrush = SolidColor(accent),
                 singleLine = true,

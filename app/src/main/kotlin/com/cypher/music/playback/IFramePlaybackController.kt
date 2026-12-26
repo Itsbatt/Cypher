@@ -56,6 +56,9 @@ internal class IFramePlaybackController(
     var lastSecondReportAt: Long = 0L
         private set
 
+    val isAttached: Boolean
+        get() = youTubePlayer != null
+
     fun shouldIgnorePause(): Boolean =
         TrackTransitionGuard.shouldIgnorePause(
             loadedVideoId = loadedYouTubeVideoId,
@@ -91,9 +94,13 @@ internal class IFramePlaybackController(
             player.setVolume(targetVol)
             player.loadVideo(videoId, startSeconds)
         } else {
-            Log.w("AppleMusicPlayer", "youTubePlayer not attached yet, queued as pending: $videoId")
+            Log.w("AppleMusicPlayer", "youTubePlayer not attached (headless/Android Auto), falling back to ExoPlayer: $videoId")
             pendingYouTubeVideoId = videoId
             pendingYouTubeStartSeconds = startSeconds
+            val current = getCurrentTrack()
+            if (current != null) {
+                onErrorFallbackToExo(current, videoId, PlayerConstants.PlayerError.UNKNOWN)
+            }
         }
     }
 

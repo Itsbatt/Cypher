@@ -106,6 +106,7 @@ fun YouTubeView(ui: UiState, accent: Color, state: AppState) {
                 }),
                 modifier = Modifier
                     .weight(1f)
+                    .trackTextInputFocus()
                     .onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
                             if (!ui.onlineBusy && ui.onlineQuery.isNotBlank()) state.searchOnline()
@@ -152,6 +153,7 @@ fun YouTubeView(ui: UiState, accent: Color, state: AppState) {
                 }),
                 modifier = Modifier
                     .weight(1f)
+                    .trackTextInputFocus()
                     .onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
                             if (!ui.onlineBusy && ui.onlineQuery.isNotBlank()) state.searchOnline()

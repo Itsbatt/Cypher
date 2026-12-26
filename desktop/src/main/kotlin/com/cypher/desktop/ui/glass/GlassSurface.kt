@@ -331,6 +331,9 @@ class GlassBackdrop internal constructor(val image: Image) {
 /** The backdrop shared by every panel of one window, rebuilt only when it changes. */
 val LocalGlassBackdrop = compositionLocalOf<GlassBackdrop?> { null }
 
+/** Shared animation clock for all glass panels under one [GlassBackdropProvider]. */
+val LocalGlassTime = compositionLocalOf<Float?> { null }
+
 /**
  * Time for the sheen. Driven by frames (not by recomposition): the value is read inside
  * the draw block, so a new frame repaints the surface without recomposing the tree —
@@ -338,8 +341,10 @@ val LocalGlassBackdrop = compositionLocalOf<GlassBackdrop?> { null }
  */
 @Composable
 fun rememberGlassTime(): Float {
+    val minimized = com.cypher.desktop.ui.LocalWindowMinimized.current
     var time by remember { mutableStateOf(0f) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(minimized) {
+        if (minimized) return@LaunchedEffect
         val start = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
@@ -367,7 +372,7 @@ fun Modifier.cypherGlass(
     val backdrop = LocalGlassBackdrop.current
     val window = LocalWindowInfo.current.containerSize
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val time = rememberGlassTime()
+    val time = LocalGlassTime.current ?: rememberGlassTime()
     val pixelsPerDp = androidx.compose.ui.platform.LocalDensity.current
 
     this
@@ -378,6 +383,7 @@ fun Modifier.cypherGlass(
             val radiusPx = cornerRadiusDp * pixelsPerDp.density
             val windowWidth = window.width.toFloat().takeIf { it > 1f } ?: size.width
             val windowHeight = window.height.toFloat().takeIf { it > 1f } ?: size.height
+            val paint = Paint().apply { isAntiAlias = true }
             onDrawBehind {
                 val shader = if (backdrop != null && GlassSupport.degradedReason == null) {
                     buildShader(
@@ -402,18 +408,21 @@ fun Modifier.cypherGlass(
                     return@onDrawBehind
                 }
                 val started = System.nanoTime()
-                drawIntoCanvas { canvas ->
-                    val native = canvas.nativeCanvas
-                    val count = native.save()
-                    native.clipRRect(RRect.makeXYWH(0f, 0f, size.width, size.height, radiusPx))
-                    native.drawRect(
-                        org.jetbrains.skia.Rect.makeWH(size.width, size.height),
-                        Paint().apply {
-                            this.shader = shader
-                            isAntiAlias = true
-                        }
-                    )
-                    native.restoreToCount(count)
+                try {
+                    drawIntoCanvas { canvas ->
+                        val native = canvas.nativeCanvas
+                        val count = native.save()
+                        native.clipRRect(RRect.makeXYWH(0f, 0f, size.width, size.height, radiusPx))
+                        paint.shader = shader
+                        native.drawRect(
+                            org.jetbrains.skia.Rect.makeWH(size.width, size.height),
+                            paint
+                        )
+                        paint.shader = null
+                        native.restoreToCount(count)
+                    }
+                } finally {
+                    shader.close()
                 }
                 GlassSupport.Perf.record((System.nanoTime() - started) / 1_000_000.0)
             }
@@ -499,7 +508,9 @@ fun GlassBackdropProvider(
     val backdrop = remember(mode, imagePath, accent) {
         GlassBackdrop.build(mode, imagePath, accent)
     }
+    val sharedTime = rememberGlassTime()
     androidx.compose.runtime.CompositionLocalProvider(
-        LocalGlassBackdrop provides backdrop
+        LocalGlassBackdrop provides backdrop,
+        LocalGlassTime provides sharedTime
     ) { Box { content() } }
 }

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="Cypher Music Desktop"
+      Manufacturer="Cypher"
+      Version="1.7.4.0"
+      UpgradeCode="7c1f9a52-6f1b-4c59-9b0e-2f5f2f7b6a10"
+      Scope="perUser">
+
+    <MajorUpgrade DowngradeErrorMessage="Ya hay una versión más reciente de Cypher Music Desktop instalada." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="CypherIcon.ico" SourceFile="..\..\..\..\desktop\packaging\cypher.ico" />
+    <Property Id="ARPPRODUCTICON" Value="CypherIcon.ico" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="Cypher Music Desktop">
+        <Component Id="MainExecutable" Guid="*">
+          <File Id="CypherDesktopExe" Source="..\..\..\target\release\cypher-desktop.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="YtDlpTool" Guid="*">
+          <File Id="YtDlpExe" Source="..\..\..\..\desktop\src\main\resources\native\yt-dlp.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="AppIconFile" Guid="*">
+          <File Id="CypherIco" Source="..\..\..\..\desktop\packaging\cypher.ico" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppProgramsFolder" Name="Cypher Music Desktop">
+        <Component Id="StartMenuShortcut" Guid="*">
+          <Shortcut
+              Id="CypherStartMenuShortcut"
+              Name="Cypher Music Desktop"
+              Description="Reproductor local-first nativo en Rust"
+              Target="[INSTALLFOLDER]cypher-desktop.exe"
+              WorkingDirectory="INSTALLFOLDER"
+              Icon="CypherIcon.ico" />
+          <RemoveFolder Id="RemoveAppProgramsFolder" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\Cypher\CypherDesktop" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="Cypher Music Desktop" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="YtDlpTool" />
+      <ComponentRef Id="AppIconFile" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Package>
+</Wix>

@@ -70,6 +70,8 @@ class SmtcBridge {
         pendingError = error
         pendingPosition = positionMs
         pendingDuration = durationMs
+        // Avoid spawning cypher-smtc.exe at startup before any track is loaded.
+        if (track == null && !ready) return
         if (!ensureStarted()) return
         push(forceTimeline = false)
     }

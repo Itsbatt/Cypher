@@ -169,7 +169,8 @@ fun CypherApp(
     onHeaderRegionChanged: (Int, List<WindowsChrome.HeaderRect>) -> Unit = { _, _ -> },
     onMinimize: () -> Unit = {},
     onToggleMaximize: () -> Unit = {},
-    onCloseWindow: () -> Unit = {}
+    onCloseWindow: () -> Unit = {},
+    keyboardController: AppKeyboardController? = null
 ) {
     val ui by state.state.collectAsState()
     val playback by state.playback.collectAsState()
@@ -206,6 +207,9 @@ fun CypherApp(
         }
     }
 
+    val activeKeyboard = keyboardController ?: remember { AppKeyboardController() }
+    val isWindowManaged = keyboardController != null
+
     CompositionLocalProviderCompat(surface, card) {
         CypherBackground(background, accent) {
             // One backdrop texture per window; every glass panel samples this same one.
@@ -214,9 +218,40 @@ fun CypherApp(
                 imagePath = background.image,
                 accent = accent
             ) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
+            val searchFocus = remember { FocusRequester() }
+            androidx.compose.runtime.DisposableEffect(activeKeyboard, state, searchFocus) {
+                activeKeyboard.bind(state, searchFocus)
+                onDispose { activeKeyboard.unbind(state) }
+            }
+            var wasSearchOpen by remember { mutableStateOf(ui.searchOpen) }
+            LaunchedEffect(ui.searchOpen) {
+                if (wasSearchOpen && !ui.searchOpen) {
+                    activeKeyboard.textFocusTracker.clearAllTextFocus()
+                }
+                wasSearchOpen = ui.searchOpen
+            }
+            TextInputDismissContainer(
+                modifier = Modifier.fillMaxSize(),
+                tracker = activeKeyboard.textFocusTracker,
+                provideFocusSink = true,
+                onOutsideTextPress = {
+                    if (ui.searchOpen) state.closeSearch()
+                }
+            ) {
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (!isWindowManaged) {
+                            Modifier
+                                .onPreviewKeyEvent(activeKeyboard::onPreviewKeyEvent)
+                                .onKeyEvent(activeKeyboard::onKeyEvent)
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
                 val wideRight = maxWidth >= 1080.dp
-                val searchFocus = remember { FocusRequester() }
                 // The rail itself grows (54 -> 212) and pushes the content, exactly as the
                 // two menu references: the names and counts never cover the library.
                 var railHover by remember { mutableStateOf(false) }
@@ -228,89 +263,7 @@ fun CypherApp(
                 val panelWidth = 301.dp
 
                 val compactWidth = maxWidth < 900.dp
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .focusable()
-                        .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && (event.key == Key.K || event.key == Key.F)) {
-                                searchFocus.requestFocus()
-                                state.openSearch()
-                                true
-                            } else if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.L) {
-                                state.toggleRightPanel()
-                                true
-                            } else if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.One) {
-                                state.select(Screen.HOME)
-                                true
-                            } else if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.Two) {
-                                state.select(Screen.LIBRARY)
-                                true
-                            } else if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.Three) {
-                                state.select(Screen.FAVORITES)
-                                true
-                            } else if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.Four) {
-                                state.select(Screen.PLAYLISTS)
-                                true
-                            } else if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.Five) {
-                                state.select(Screen.SETTINGS)
-                                true
-                            } else if (event.type == KeyEventType.KeyDown && event.key == Key.F11) {
-                                state.setFullscreenKaraoke(!ui.fullscreenKaraoke)
-                                true
-                            } else if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                                when {
-                                    ui.filePicker != null -> {
-                                        state.closeFilePicker()
-                                        true
-                                    }
-                                    ui.fullscreenKaraoke -> {
-                                        state.setFullscreenKaraoke(false)
-                                        true
-                                    }
-                                    ui.playerExpanded -> {
-                                        state.collapsePlayer()
-                                        true
-                                    }
-                                    ui.searchOpen -> {
-                                        state.closeSearch()
-                                        true
-                                    }
-                                    else -> false
-                                }
-                            } else false
-                        }
-                        .onKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown || event.isCtrlPressed) return@onKeyEvent false
-                            when (event.key) {
-                                Key.Spacebar -> {
-                                    state.togglePlayback()
-                                    true
-                                }
-                                Key.DirectionLeft -> {
-                                    if (event.isShiftPressed) state.playPrevious() else state.seekDeltaMs(-5000L)
-                                    true
-                                }
-                                Key.DirectionRight -> {
-                                    if (event.isShiftPressed) state.playNext() else state.seekDeltaMs(5000L)
-                                    true
-                                }
-                                Key.DirectionUp -> {
-                                    state.setVolume((playback.volume + 0.05f).coerceIn(0f, 1f))
-                                    true
-                                }
-                                Key.DirectionDown -> {
-                                    state.setVolume((playback.volume - 0.05f).coerceIn(0f, 1f))
-                                    true
-                                }
-                                Key.M -> {
-                                    state.toggleMute()
-                                    true
-                                }
-                                else -> false
-                            }
-                        }
-                ) {
+                Column(Modifier.fillMaxSize()) {
                     AppTopBar(
                         ui = ui,
                         accent = accent,
@@ -501,6 +454,7 @@ fun CypherApp(
                             .padding(top = 64.dp, end = 16.dp)
                     )
                 }
+            }
             }
             }
         }
@@ -955,6 +909,7 @@ private fun AppTopBar(
                 Modifier
                     .widthIn(max = 504.dp)
                     .fillMaxWidth()
+                    .keepTextFocusOnClick()
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInWindow()
                         centerRect = WindowsChrome.HeaderRect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
@@ -1002,6 +957,7 @@ private fun AppTopBar(
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(searchFocus)
+                            .trackTextInputFocus()
                             .onFocusChanged {
                                 searchFocused = it.isFocused
                                 if (it.isFocused) state.openSearch()
@@ -1022,7 +978,7 @@ private fun AppTopBar(
                         }
                     )
                     if (ui.query.isNotBlank()) {
-                        IconButton(onClick = { state.setQuery("") }, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { state.setQuery(""); searchFocus.requestFocus() }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Rounded.Close, "Limpiar", tint = CypherColors.TextTertiary, modifier = Modifier.size(16.dp))
                         }
                     } else if (!compactWidth) {

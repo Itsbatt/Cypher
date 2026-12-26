@@ -56,17 +56,48 @@ fun importBackgroundPicture(source: File): String? = runCatching {
     target.toAbsolutePath().toString()
 }.getOrNull()
 
-private val backgroundCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap?>()
+private const val MAX_BG_DIM = 1920
+
+private val backgroundCache = object : LinkedHashMap<String, ImageBitmap?>(8, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap?>?): Boolean = size > 6
+}
 
 @Composable
 private fun rememberBackgroundBitmap(source: String?): ImageBitmap? {
     if (source.isNullOrBlank()) return null
     return remember(source) {
-        backgroundCache.getOrPut(source) {
-            runCatching {
-                org.jetbrains.skia.Image.makeFromEncoded(File(source).readBytes()).toComposeImageBitmap()
-            }.getOrNull()
+        synchronized(backgroundCache) {
+            if (backgroundCache.containsKey(source)) return@remember backgroundCache[source]
         }
+        val decoded = runCatching {
+            org.jetbrains.skia.Image.makeFromEncoded(File(source).readBytes()).use { image ->
+                if (image.width <= MAX_BG_DIM && image.height <= MAX_BG_DIM) {
+                    image.toComposeImageBitmap()
+                } else {
+                    val scale = MAX_BG_DIM.toFloat() / maxOf(image.width, image.height)
+                    val targetW = (image.width * scale).toInt().coerceAtLeast(1)
+                    val targetH = (image.height * scale).toInt().coerceAtLeast(1)
+                    org.jetbrains.skia.Surface.makeRasterN32Premul(targetW, targetH).use { surface ->
+                        org.jetbrains.skia.Paint().use { paint ->
+                            surface.canvas.drawImageRect(
+                                image,
+                                org.jetbrains.skia.Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
+                                org.jetbrains.skia.Rect.makeWH(targetW.toFloat(), targetH.toFloat()),
+                                org.jetbrains.skia.FilterMipmap(
+                                    org.jetbrains.skia.FilterMode.LINEAR,
+                                    org.jetbrains.skia.MipmapMode.LINEAR
+                                ),
+                                paint,
+                                true
+                            )
+                        }
+                        surface.makeImageSnapshot().use { it.toComposeImageBitmap() }
+                    }
+                }
+            }
+        }.getOrNull()
+        synchronized(backgroundCache) { backgroundCache[source] = decoded }
+        decoded
     }
 }
 

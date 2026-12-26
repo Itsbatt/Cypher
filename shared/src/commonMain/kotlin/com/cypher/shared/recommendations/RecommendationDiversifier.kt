@@ -61,13 +61,17 @@ object RecommendationDiversifier {
         var lastArtist = ""
         var bucketIdx = 0
 
+        val normalizedArtistCache = HashMap<T, String>(64)
+        fun normalizedArtistOf(item: T): String =
+            normalizedArtistCache.getOrPut(item) { normalizeArtist(artistOf(item)) }
+
         fun countOf(artist: String): Int = if (artist.isBlank()) 0 else (artistCounts[artist] ?: 0)
 
         fun pickMatching(predicate: (String) -> Boolean): T? {
             for (offset in buckets.indices) {
                 val q = buckets[(bucketIdx + offset) % buckets.size]
                 if (q.isEmpty()) continue
-                val candidate = q.firstOrNull { predicate(normalizeArtist(artistOf(it))) }
+                val candidate = q.firstOrNull { predicate(normalizedArtistOf(it)) }
                 if (candidate != null) {
                     q.remove(candidate)
                     bucketIdx = (bucketIdx + offset + 1) % buckets.size
@@ -94,7 +98,7 @@ object RecommendationDiversifier {
             if (picked == null) break
 
             result.add(picked)
-            val norm = normalizeArtist(artistOf(picked))
+            val norm = normalizedArtistOf(picked)
             if (norm.isNotBlank()) {
                 artistCounts[norm] = (artistCounts[norm] ?: 0) + 1
             }

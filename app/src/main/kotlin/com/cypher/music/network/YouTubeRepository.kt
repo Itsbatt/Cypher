@@ -27,6 +27,12 @@ import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 class YouTubeDns : Dns {
+    private data class CachedAddresses(val addresses: List<InetAddress>, val expiresAt: Long)
+
+    private val cache = object : LinkedHashMap<String, CachedAddresses>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedAddresses>?): Boolean = size > 64
+    }
+
     private val fallbackIps by lazy {
         FallbackEndpoints.YOUTUBE_FALLBACK_IPS.map { InetAddress.getByName(it) }
     }
@@ -39,6 +45,11 @@ class YouTubeDns : Dns {
     }
 
     override fun lookup(hostname: String): List<InetAddress> {
+        val now = System.currentTimeMillis()
+        synchronized(cache) {
+            cache[hostname]?.takeIf { it.expiresAt > now }?.let { return it.addresses }
+        }
+
         if (hostname.contains("youtube.com") || hostname.contains("googlevideo.com")) {
             try {
                 val encodedHost = java.net.URLEncoder.encode(hostname, "UTF-8")
@@ -62,7 +73,12 @@ class YouTubeDns : Dns {
                                     }
                                 }
                             }
-                            if (list.isNotEmpty()) return list
+                            if (list.isNotEmpty()) {
+                                synchronized(cache) {
+                                    cache[hostname] = CachedAddresses(list, now + DNS_CACHE_TTL_MS)
+                                }
+                                return list
+                            }
                         }
                     }
                 }
@@ -75,6 +91,9 @@ class YouTubeDns : Dns {
         return try {
             val systemResolved = Dns.SYSTEM.lookup(hostname)
             if (systemResolved.isNotEmpty() && systemResolved.none { it.hostAddress == "127.0.0.1" || it.hostAddress == "0.0.0.0" }) {
+                synchronized(cache) {
+                    cache[hostname] = CachedAddresses(systemResolved, now + DNS_CACHE_TTL_MS)
+                }
                 systemResolved
             } else {
                 fallbackIps
@@ -82,6 +101,10 @@ class YouTubeDns : Dns {
         } catch (e: Exception) {
             fallbackIps
         }
+    }
+
+    private companion object {
+        const val DNS_CACHE_TTL_MS = 5 * 60_000L
     }
 }
 

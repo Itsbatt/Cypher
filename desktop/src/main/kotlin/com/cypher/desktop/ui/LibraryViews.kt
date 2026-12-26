@@ -59,6 +59,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -797,38 +802,41 @@ fun PlaylistsView(ui: UiState, accent: Color, state: AppState) {
         if (activePanel == "CODE") {
             Spacer(Modifier.height(10.dp))
             SettingsCard {
+                val submitCode = {
+                    if (sharedCode.isNotBlank()) {
+                        state.importSharedPlaylist(sharedCode)
+                        sharedCode = ""
+                        activePanel = null
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     CypherField(
                         sharedCode, { sharedCode = it },
-                        "Pega el código o enlace cypher://p2p?d=…", accent, Modifier.weight(1f)
+                        "Pega el código o enlace cypher://p2p?d=…", accent, Modifier.weight(1f),
+                        onEnter = submitCode
                     )
-                    AddButton("Añadir", accent) {
-                        if (sharedCode.isNotBlank()) {
-                            state.importSharedPlaylist(sharedCode)
-                            sharedCode = ""
-                            activePanel = null
-                        }
-                    }
+                    AddButton("Añadir", accent, onClick = submitCode)
                 }
             }
         } else if (activePanel == "NEW") {
             Spacer(Modifier.height(10.dp))
             SettingsCard {
                 val isDuplicate = name.isNotBlank() && state.hasPlaylistName(name)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CypherField(name, { name = it }, "Nombre de la playlist", accent, Modifier.width(240.dp))
-                    CypherField(description, { description = it }, "Descripción (opcional)", accent, Modifier.weight(1f))
-                    AddButton("Crear", accent) {
-                        if (!isDuplicate && name.isNotBlank()) {
-                            val id = state.createPlaylist(name, description)
-                            if (id != null) {
-                                name = ""
-                                description = ""
-                                activePanel = null
-                                state.openPlaylist(id)
-                            }
+                val submitNewPlaylist = {
+                    if (!isDuplicate && name.isNotBlank()) {
+                        val id = state.createPlaylist(name, description)
+                        if (id != null) {
+                            name = ""
+                            description = ""
+                            activePanel = null
+                            state.openPlaylist(id)
                         }
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CypherField(name, { name = it }, "Nombre de la playlist", accent, Modifier.width(240.dp), onEnter = submitNewPlaylist)
+                    CypherField(description, { description = it }, "Descripción (opcional)", accent, Modifier.weight(1f), onEnter = submitNewPlaylist)
+                    AddButton("Crear", accent, onClick = submitNewPlaylist)
                 }
                 if (isDuplicate) {
                     Spacer(Modifier.height(6.dp))
@@ -1053,15 +1061,16 @@ private fun PlaylistDetail(playlist: Playlist, ui: UiState, accent: Color, state
         if (editing) {
             Spacer(Modifier.height(8.dp))
             SettingsCard {
-                CypherField(name, { name = it }, "Nombre", accent, Modifier.fillMaxWidth())
+                val saveEdits = {
+                    state.updatePlaylist(playlist.id, name, description)
+                    editing = false
+                }
+                CypherField(name, { name = it }, "Nombre", accent, Modifier.fillMaxWidth(), onEnter = saveEdits)
                 Spacer(Modifier.height(8.dp))
-                CypherField(description, { description = it }, "Descripción", accent, Modifier.fillMaxWidth())
+                CypherField(description, { description = it }, "Descripción", accent, Modifier.fillMaxWidth(), onEnter = saveEdits)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PrimaryButton("Guardar", accent) {
-                        state.updatePlaylist(playlist.id, name, description)
-                        editing = false
-                    }
+                    PrimaryButton("Guardar", accent, onClick = saveEdits)
                     TextButton(onClick = { editing = false }) { Text("Cancelar", color = CypherColors.TextSecondary, fontSize = 12.sp) }
                 }
             }
@@ -1278,6 +1287,15 @@ fun CypherField(
             unfocusedTextColor = CypherColors.TextPrimary
         ),
         modifier = modifier
+            .trackTextInputFocus()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
+                    onEnter()
+                    true
+                } else {
+                    false
+                }
+            }
     )
 }
 

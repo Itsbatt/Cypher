@@ -139,7 +139,7 @@ private fun YouTubePane(ui: UiState, accent: Color, state: AppState) {
                     focusedTextColor = CypherColors.TextPrimary,
                     unfocusedTextColor = CypherColors.TextPrimary
                 ),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).trackTextInputFocus()
             )
             Spacer(Modifier.width(8.dp))
             Button(

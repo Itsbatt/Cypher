@@ -116,8 +116,17 @@ object Storage {
     }
 
     fun save(data: LibraryData, file: Path = libraryFile) {
+        val encoded = json.encodeToString(data)
+        if (Files.exists(file)) {
+            val prevSize = runCatching { Files.size(file) }.getOrDefault(0L)
+            if (prevSize > 10_000L && encoded.length < prevSize / 4L) {
+                runCatching {
+                    Files.copy(file, file.resolveSibling("library-prev.json.bak"), StandardCopyOption.REPLACE_EXISTING)
+                }
+            }
+        }
         val tmp = file.resolveSibling("${file.fileName}.tmp")
-        Files.writeString(tmp, json.encodeToString(data))
+        Files.writeString(tmp, encoded)
         runCatching {
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }.onFailure {

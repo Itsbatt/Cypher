@@ -82,6 +82,9 @@ class InnertubeStreamApi(
      */
     fun fetchAudioUrl(videoId: String): String? = fetchAudioStream(videoId)?.url
 
+    @Volatile
+    private var preferredProfileName: String? = null
+
     /**
      * Resolves a direct stream URL along with the exact User-Agent expected by YouTube's CDN
      * for that client profile, preventing 403 Forbidden errors in ExoPlayer.
@@ -89,8 +92,13 @@ class InnertubeStreamApi(
     fun fetchAudioStream(videoId: String): ResolvedStream? {
         if (videoId.isBlank()) return null
 
+        val ordered = preferredProfileName?.let { preferred ->
+            val idx = profiles.indexOfFirst { it.name == preferred }
+            if (idx > 0) listOf(profiles[idx]) + profiles.filterIndexed { i, _ -> i != idx } else profiles
+        } ?: profiles
+
         var hlsFallback: ResolvedStream? = null
-        for (profile in profiles) {
+        for (profile in ordered) {
             val candidate = runCatching { queryClient(videoId, profile) }.getOrNull() ?: continue
             if (candidate.contains(".m3u8", ignoreCase = true)) {
                 if (hlsFallback == null && isReachableByExoPlayer(candidate, profile.ua)) {
@@ -99,6 +107,7 @@ class InnertubeStreamApi(
                 continue
             }
             if (isReachableByExoPlayer(candidate, profile.ua)) {
+                preferredProfileName = profile.name
                 return ResolvedStream(candidate, StreamSource.INNERTUBE, tier = 1, userAgent = profile.ua)
             }
         }

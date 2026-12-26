@@ -164,6 +164,7 @@ fun main(args: Array<String>) {
         // Unmount the Compose Window when hidden to tray so Skia/GPU surfaces, the UI tree,
         // and decoded bitmaps are released while the audio engine keeps running.
         if (isVisible) {
+            val keyboardController = remember { com.cypher.desktop.ui.AppKeyboardController() }
             Window(
                 visible = true,
                 onCloseRequest = {
@@ -178,7 +179,9 @@ fun main(args: Array<String>) {
                 title = "Cypher",
                 icon = painterResource("cypher.png"),
                 state = windowState,
-                undecorated = true
+                undecorated = true,
+                onPreviewKeyEvent = keyboardController::onPreviewKeyEvent,
+                onKeyEvent = keyboardController::onKeyEvent
             ) {
                 androidx.compose.runtime.DisposableEffect(window) {
                     val dropTarget = java.awt.dnd.DropTarget(
@@ -289,7 +292,8 @@ fun main(args: Array<String>) {
                                 state.shutdown()
                                 exitApplication()
                             }
-                        }
+                        },
+                        keyboardController = keyboardController
                     )
                 }
             }

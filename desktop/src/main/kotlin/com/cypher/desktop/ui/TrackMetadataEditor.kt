@@ -72,6 +72,7 @@ fun TrackMetadataDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        TextInputDismissContainer(modifier = Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -127,7 +128,7 @@ fun TrackMetadataDialog(
                         label = { Text("Título") },
                         singleLine = true,
                         colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus()
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
@@ -136,7 +137,7 @@ fun TrackMetadataDialog(
                         label = { Text("Artista") },
                         singleLine = true,
                         colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus()
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
@@ -145,7 +146,7 @@ fun TrackMetadataDialog(
                         label = { Text("Álbum") },
                         singleLine = true,
                         colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus()
                     )
 
                     Spacer(Modifier.height(12.dp))
@@ -227,7 +228,7 @@ fun TrackMetadataDialog(
                         minLines = 5,
                         maxLines = 8,
                         colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus()
                     )
 
                     Spacer(Modifier.height(16.dp))
@@ -262,6 +263,7 @@ fun TrackMetadataDialog(
                     }
                 }
             }
+        }
         }
     }
 }

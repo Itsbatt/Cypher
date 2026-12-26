@@ -46,18 +46,20 @@ class PlaylistRepository(
     private fun upsertTracksPreservingLocalState(tracks: List<Track>) {
         if (tracks.isEmpty()) return
         val now = System.currentTimeMillis()
-        roomDb.trackDao().insertTracksIgnore(tracks.map { it.toEntity() })
-        for (track in tracks) {
-            roomDb.trackDao().updateTrackMetadata(
-                id = track.id,
-                title = track.title,
-                artist = track.artist,
-                album = track.album,
-                durationMs = track.durationMs,
-                artworkUrl = track.artworkUrl,
-                streamUrl = track.streamUrl,
-                updatedAt = now
-            )
+        roomDb.runInTransaction {
+            roomDb.trackDao().insertTracksIgnore(tracks.map { it.toEntity() })
+            for (track in tracks) {
+                roomDb.trackDao().updateTrackMetadata(
+                    id = track.id,
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    durationMs = track.durationMs,
+                    artworkUrl = track.artworkUrl,
+                    streamUrl = track.streamUrl,
+                    updatedAt = now
+                )
+            }
         }
     }
 
@@ -69,12 +71,15 @@ class PlaylistRepository(
 
     private suspend fun reloadDataSync() = loadMutex.withLock {
         try {
-            val entities = roomDb.playlistDao().getAllPlaylists()
-            val domainPlaylists = entities.map { entity ->
-                val tracks = roomDb.playlistDao().getOrderedTracks(entity.id).map { it.toDomain() }
-                entity.toDomain(tracks)
+            val (domainPlaylists, recents) = roomDb.runInTransaction<Pair<List<Playlist>, List<RecentlyPlayedItem>>> {
+                val entities = roomDb.playlistDao().getAllPlaylists()
+                val playlists = entities.map { entity ->
+                    val tracks = roomDb.playlistDao().getOrderedTracks(entity.id).map { it.toDomain() }
+                    entity.toDomain(tracks)
+                }
+                val recentItems = roomDb.recentlyPlayedDao().getRecentlyPlayed(24).map { it.toDomain() }
+                playlists to recentItems
             }
-            val recents = roomDb.recentlyPlayedDao().getRecentlyPlayed(24).map { it.toDomain() }
 
             _playlists.value = domainPlaylists
             _recentlyPlayed.value = recents

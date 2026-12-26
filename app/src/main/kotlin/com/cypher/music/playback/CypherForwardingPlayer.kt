@@ -1,7 +1,9 @@
 package com.cypher.music.playback
 
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -26,7 +28,7 @@ internal class CypherForwardingPlayer(
     override fun getDuration(): Long {
         val cur = getState()
         return if (cur.currentTrack != null && !isExoOwningAudio()) {
-            cur.durationMs.coerceAtLeast(0L)
+            if (cur.durationMs > 0L) cur.durationMs else C.TIME_UNSET
         } else {
             super.getDuration()
         }
@@ -98,6 +100,46 @@ internal class CypherForwardingPlayer(
             onSeekToFraction(fraction)
         } else {
             super.seekTo(positionMs)
+        }
+    }
+
+    override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+        val cur = getState()
+        if (cur.currentTrack != null && !isExoOwningAudio()) {
+            val fraction = if (cur.durationMs > 0) positionMs.toFloat() / cur.durationMs else 0f
+            onSeekToFraction(fraction)
+        } else {
+            super.seekTo(mediaItemIndex, positionMs)
+        }
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        if (playWhenReady) {
+            play()
+        } else {
+            pause()
+        }
+    }
+
+    override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) {
+        if (shouldIgnoreExternalMediaItems(mediaItems)) return
+        super.setMediaItems(mediaItems, resetPosition)
+    }
+
+    override fun setMediaItems(
+        mediaItems: MutableList<MediaItem>,
+        startIndex: Int,
+        startPositionMs: Long
+    ) {
+        if (shouldIgnoreExternalMediaItems(mediaItems)) return
+        super.setMediaItems(mediaItems, startIndex, startPositionMs)
+    }
+
+    private fun shouldIgnoreExternalMediaItems(mediaItems: List<MediaItem>): Boolean {
+        if (mediaItems.isEmpty()) return false
+        return mediaItems.any { item ->
+            val uri = item.localConfiguration?.uri
+            uri == null || uri.scheme == "cypher"
         }
     }
 

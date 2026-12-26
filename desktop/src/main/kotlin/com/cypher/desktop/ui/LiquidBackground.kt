@@ -147,7 +147,13 @@ private fun uniformData(size: FloatArray, colors: List<Color>): Data {
 }
 
 private val shaderCache = object : LinkedHashMap<String, Shader?>(8, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Shader?>?) = size > 8
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Shader?>?): Boolean {
+        if (size > 8) {
+            eldest?.value?.close()
+            return true
+        }
+        return false
+    }
 }
 
 private fun liquidShader(width: Float, height: Float, seconds: Float, colors: List<Color>): Shader? {
@@ -159,7 +165,12 @@ private fun liquidShader(width: Float, height: Float, seconds: Float, colors: Li
         colors.joinToString("") { it.value.toString() }
     if (shaderCache.containsKey(key)) return shaderCache[key]
     val shader = runCatching {
-        effect.makeShader(uniformData(floatArrayOf(width, height, tick / 24f), colors), null, null)
+        val data = uniformData(floatArrayOf(width, height, tick / 24f), colors)
+        try {
+            effect.makeShader(data, null, null)
+        } finally {
+            data.close()
+        }
     }.getOrNull()
     shaderCache[key] = shader
     return shader

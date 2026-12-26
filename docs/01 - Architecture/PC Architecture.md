@@ -3,7 +3,7 @@ type: architecture
 scope: desktop
 status: verified
 created: 2026-12-18
-updated: 2026-12-21
+updated: 2026-12-25
 version: 1.7.0
 ---
 
@@ -31,7 +31,7 @@ version: 1.7.0
 | `player/SmtcBridge.kt` | Controles multimedia nativos de Windows (*System Media Transport Controls*) vía `cypher-smtc.exe` con caché de carátulas. |
 | `player/DiscordRpc.kt` | Discord Rich Presence mediante IPC nativo Win32. |
 | `player/GlobalHotkeys.kt` | Atajos multimedia globales en Windows mediante `GetMessage` bloqueante (cero CPU en reposo). |
-| `ui/` | Vistas Compose, `WindowsChrome.kt` (DWM oscuro + Aero Snap), `LiquidBackground.kt` y `glass/GlassSurface.kt` (SkSL). |
+| `ui/` | Vistas Compose, `KeyboardShortcuts.kt` (atajos de ventana completa con detección de foco de texto y desenfoque al pulsar fuera), `WindowsChrome.kt` (DWM oscuro + Aero Snap), `LiquidBackground.kt` y `glass/GlassSurface.kt` (SkSL). |
 
 ---
 
@@ -49,6 +49,12 @@ version: 1.7.0
 - **JVM Args en distribución:** `-Xmx768m`, `-XX:MaxMetaspaceSize=192m`, `-XX:+UseG1GC` (acotado para evitar crecimiento excesivo de heap al navegar carátulas).
 - **Formatos:** `CypherMusic-1.7.0.msi` (instalación por usuario con `upgradeUuid` estable) y `CypherMusic-1.7.0-windows-portable.zip` (modo portable autónomo en `data/`).
 - **Documentación detallada previa:** Ver `desktop/docs/ARQUITECTURA.md` e `INTEGRACION-WINDOWS.md`.
+- **Optimización de arranque, RAM y carga (2026-12-25):**
+  - `ArtworkStore.kt`: reescalado Skia a máx. 512 px al decodificar carátulas grandes, caché de memoria acotada a 48 MB y limpieza de `folderCache` al ocultar en bandeja.
+  - `Models.kt` (`LibraryData`): índices `@Transient` `by lazy` en O(1) para pistas, playlists, favoritos, remotas, letras y memoización de `albums`/`artists`.
+  - `Scanner.kt`: escaneo paralelo con `Semaphore` (2–4 hilos) y deduplicación de carátulas embebidas por hash SHA-1.
+  - `AudioPlayer.kt` / `SmtcBridge.kt` / `DiscordRpc.kt`: reproducción directa vía `VlcEngine` cuando VLC está instalado (sin decodificar a WAV temporal), arranque diferido de `cypher-smtc.exe` hasta la primera pista y bucle de `DiscordRpc` activo solo mientras reproduce.
+  - `GlassSurface.kt` / `LiquidBackground.kt`: pausa del reloj de cristal al minimizar, reutilización de `Paint` y cierre explícito de `Shader`/`Data` nativos de Skia.
 
 ---
 

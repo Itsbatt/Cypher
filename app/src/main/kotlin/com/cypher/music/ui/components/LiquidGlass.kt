@@ -202,6 +202,7 @@ fun LiquidGlassBackground(
         ),
         label = "LiquidGlassTime"
     )
+    val timeProvider = remember { { animTime } }
 
     // Native 100% GPU-accelerated AGSL RuntimeShader (Android 13 / API 33+).
     // android.graphics.RuntimeShader does not exist before API 33, so creating it
@@ -212,7 +213,7 @@ fun LiquidGlassBackground(
             col1 = col1,
             col2 = col2,
             col3 = col3,
-            time = animTime,
+            timeProvider = timeProvider,
             speed = config.animationSpeed,
             distortion = config.distortionScale,
             opacity = config.overallOpacity,
@@ -223,7 +224,7 @@ fun LiquidGlassBackground(
             col1 = col1,
             col2 = col2,
             col3 = col3,
-            time = animTime,
+            timeProvider = timeProvider,
             opacity = config.overallOpacity,
             modifier = modifier
         )
@@ -300,33 +301,33 @@ private fun LegacyLiquidGlassRenderer(
     col1: Color,
     col2: Color,
     col3: Color,
-    time: Float,
+    timeProvider: () -> Float,
     opacity: Float,
     modifier: Modifier
 ) {
-    val drift = (kotlin.math.sin(time / 100f) * 0.5f + 0.5f)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(IosDarkBackground)
             .drawWithCache {
                 val radius = size.maxDimension * 0.95f
-                val top = Brush.radialGradient(
-                    colors = listOf(col1.copy(alpha = opacity * 0.55f), Color.Transparent),
-                    center = androidx.compose.ui.geometry.Offset(size.width * (0.10f + 0.12f * drift), size.height * 0.08f),
-                    radius = radius
-                )
-                val side = Brush.radialGradient(
-                    colors = listOf(col2.copy(alpha = opacity * 0.45f), Color.Transparent),
-                    center = androidx.compose.ui.geometry.Offset(size.width * 0.95f, size.height * (0.50f + 0.18f * (1f - drift))),
-                    radius = radius
-                )
-                val bottom = Brush.radialGradient(
-                    colors = listOf(col3.copy(alpha = opacity * 0.35f), Color.Transparent),
-                    center = androidx.compose.ui.geometry.Offset(size.width * (0.30f + 0.10f * (1f - drift)), size.height * 0.96f),
-                    radius = radius
-                )
                 onDrawBehind {
+                    val drift = (kotlin.math.sin(timeProvider() / 100f) * 0.5f + 0.5f)
+                    val top = Brush.radialGradient(
+                        colors = listOf(col1.copy(alpha = opacity * 0.55f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(size.width * (0.10f + 0.12f * drift), size.height * 0.08f),
+                        radius = radius
+                    )
+                    val side = Brush.radialGradient(
+                        colors = listOf(col2.copy(alpha = opacity * 0.45f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(size.width * 0.95f, size.height * (0.50f + 0.18f * (1f - drift))),
+                        radius = radius
+                    )
+                    val bottom = Brush.radialGradient(
+                        colors = listOf(col3.copy(alpha = opacity * 0.35f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(size.width * (0.30f + 0.10f * (1f - drift)), size.height * 0.96f),
+                        radius = radius
+                    )
                     drawRect(brush = top)
                     drawRect(brush = side)
                     drawRect(brush = bottom)
@@ -346,13 +347,14 @@ private fun AgslLiquidGlassRenderer(
     col1: Color,
     col2: Color,
     col3: Color,
-    time: Float,
+    timeProvider: () -> Float,
     speed: Float,
     distortion: Float,
     opacity: Float,
     modifier: Modifier
 ) {
     val shader = remember { RuntimeShader(AGSL_LIQUID_GLASS) }
+    val brush = remember(shader) { ShaderBrush(shader) }
 
     Box(
         modifier = modifier
@@ -360,7 +362,6 @@ private fun AgslLiquidGlassRenderer(
             .background(IosDarkBackground)
             .drawWithCache {
                 shader.setFloatUniform("iResolution", size.width, size.height)
-                shader.setFloatUniform("iTime", time)
                 shader.setFloatUniform("iSpeed", speed)
                 shader.setFloatUniform("iDistortion", distortion)
                 shader.setFloatUniform("iOpacity", opacity)
@@ -369,8 +370,9 @@ private fun AgslLiquidGlassRenderer(
                 shader.setFloatUniform("color2", col2.red, col2.green, col2.blue, col2.alpha)
                 shader.setFloatUniform("color3", col3.red, col3.green, col3.blue, col3.alpha)
 
-                val brush = ShaderBrush(shader)
                 onDrawBehind {
+                    // Read animated time strictly in the Draw phase to avoid 60-120 Hz recomposition.
+                    shader.setFloatUniform("iTime", timeProvider())
                     drawRect(brush = brush)
                 }
             }

@@ -20,6 +20,8 @@ val forceWrappedInDebug = providers.gradleProperty("cypherForceWrapped").orNull 
   providers.environmentVariable("CYPHER_FORCE_WRAPPED").orNull == "true"
 // The emulator runs x86_64; shipping APKs stay ARM-only unless this flag is passed.
 val emulatorAbi = providers.gradleProperty("cypherEmulatorAbi").orNull == "true"
+val cypherCodename = providers.gradleProperty("cypherCodename").orNull
+  ?.trim()?.lowercase()?.replace(Regex("[^a-z0-9]"), "")?.takeIf { it.isNotEmpty() }
 val supportedAbis = buildList {
   add("arm64-v8a")
   add("armeabi-v7a")
@@ -35,8 +37,8 @@ android {
     targetSdk = 36
     // Nombre pedido para la publicación en la tienda. El código baja de nombre pero
     // sigue subiendo, porque Google no acepta un código repetido.
-    versionCode = 39
-    versionName = "1.7.5"
+    versionCode = 40
+    versionName = "1.7.6"
 
     // Identifies this exact compilation inside the APK. Two builds that only differ in
     // timestamp get a different id, so a rebuilt 1.0.6 can be told apart from the first one.
@@ -50,6 +52,14 @@ android {
 
     // Only honoured by debug builds; release builds keep the real date window.
     buildConfigField("boolean", "DEBUG_FORCE_WRAPPED", forceWrappedInDebug.toString())
+
+    if (cypherCodename != null) {
+      applicationIdSuffix = ".$cypherCodename"
+      versionNameSuffix = "-$cypherCodename"
+      manifestPlaceholders["appName"] = "Cypher ${cypherCodename.replaceFirstChar { it.uppercase() }}"
+    } else {
+      manifestPlaceholders["appName"] = "@string/app_name"
+    }
 
 
     ndk {

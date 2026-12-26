@@ -332,7 +332,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 playlistRepository.roomDb.playbackAnalyticsDao().deleteDemoAnalytics()
                 playlistRepository.roomDb.playlistDao().deleteDemoPlaylistCrossRefs()
                 playlistRepository.loadData()
-                refreshListeningStats()
             } catch (e: Exception) {
                 android.util.Log.w("MainViewModel", "Error cleaning demo tracks", e)
             }

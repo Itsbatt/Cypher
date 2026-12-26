@@ -17,6 +17,7 @@ import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
+import com.cypher.music.R
 import com.cypher.music.data.room.CypherDatabase
 import com.cypher.music.data.room.dbRead
 import com.cypher.music.data.room.toDomain
@@ -46,7 +47,8 @@ internal class CypherMediaLibraryCallback(
         } else if (!t.streamUrl.isNullOrEmpty() && (t.streamUrl.startsWith("content://") || t.streamUrl.startsWith("http"))) {
             Uri.parse(t.streamUrl)
         } else {
-            Uri.parse("cypher://track/${t.id}")
+            // Use the valid silent carrier URI so Media3 never feeds an unplayable custom scheme to ExoPlayer.
+            Uri.parse("android.resource://${context.packageName}/${R.raw.silence}")
         }
         return MediaItem.Builder()
             .setMediaId(t.id)
@@ -235,18 +237,22 @@ internal class CypherMediaLibraryCallback(
             )
         }
 
-        val pagedItems = if (pageSize > 0 && pageSize != Int.MAX_VALUE) {
-            val from = (page * pageSize).coerceIn(0, allMatchedItems.size)
-            val to = (from + pageSize).coerceIn(0, allMatchedItems.size)
-            allMatchedItems.subList(from, to)
-        } else {
-            allMatchedItems
-        }
+        val pagedItems = paginateItems(allMatchedItems, page, pageSize)
 
         Log.e("CypherAA", "<<< onGetChildren returning ${pagedItems.size} items (total ${allMatchedItems.size}) for '$parentId'")
         return Futures.immediateFuture(
             LibraryResult.ofItemList(ImmutableList.copyOf(pagedItems), params)
         )
+    }
+
+    private fun paginateItems(items: List<MediaItem>, page: Int, pageSize: Int): List<MediaItem> {
+        if (page < 0) return emptyList()
+        if (pageSize <= 0 || pageSize == Int.MAX_VALUE) return items
+        val fromLong = page.toLong() * pageSize.toLong()
+        if (fromLong >= items.size.toLong()) return emptyList()
+        val from = fromLong.toInt()
+        val to = (fromLong + pageSize.toLong()).coerceAtMost(items.size.toLong()).toInt()
+        return items.subList(from, to)
     }
 
     private fun loadLocalTracksInto(target: MutableList<MediaItem>) {
@@ -389,6 +395,7 @@ internal class CypherMediaLibraryCallback(
             .add(SessionCommand(SessionCommand.COMMAND_CODE_LIBRARY_GET_CHILDREN))
             .add(SessionCommand(SessionCommand.COMMAND_CODE_LIBRARY_GET_ITEM))
             .add(SessionCommand(SessionCommand.COMMAND_CODE_LIBRARY_SEARCH))
+            .add(SessionCommand(SessionCommand.COMMAND_CODE_LIBRARY_GET_SEARCH_RESULT))
             .build()
         val availablePlayerCommands = connectionResult.availablePlayerCommands.buildUpon()
             .addAll(
@@ -408,6 +415,203 @@ internal class CypherMediaLibraryCallback(
             .build()
     }
 
+    override fun onSearch(
+        session: MediaLibrarySession,
+        browser: MediaSession.ControllerInfo,
+        query: String,
+        params: MediaLibraryService.LibraryParams?
+    ): ListenableFuture<LibraryResult<Void>> {
+        Log.e("CypherAA", ">>> onSearch: query='$query' from ${browser.packageName}")
+        val matches = searchLibraryItems(query)
+        scope.launch(Dispatchers.Main) {
+            try {
+                session.notifySearchResultChanged(browser, query, matches.size, params)
+            } catch (_: Exception) {
+            }
+        }
+        return Futures.immediateFuture(LibraryResult.ofVoid(params))
+    }
+
+    override fun onGetSearchResult(
+        session: MediaLibrarySession,
+        browser: MediaSession.ControllerInfo,
+        query: String,
+        page: Int,
+        pageSize: Int,
+        params: MediaLibraryService.LibraryParams?
+    ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+        Log.e("CypherAA", ">>> onGetSearchResult: query='$query' page=$page pageSize=$pageSize")
+        val matches = searchLibraryItems(query)
+        val paged = paginateItems(matches, page, pageSize)
+        return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(paged), params))
+    }
+
+    private fun searchLibraryItems(rawQuery: String): List<MediaItem> {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return emptyList()
+        val results = mutableListOf<MediaItem>()
+        try {
+            val roomDb = CypherDatabase.getInstance(context)
+            val tracks = dbRead { roomDb.trackDao().searchTracks(query).map { it.toDomain() } }
+            for (t in tracks) {
+                results.add(createMediaItemFromTrack(t))
+            }
+            val playlists = dbRead { roomDb.playlistDao().searchPlaylists(query) }
+            for (pl in playlists) {
+                val count = dbRead { roomDb.playlistDao().getTrackCount(pl.id) }
+                results.add(
+                    buildFolderItem(
+                        mediaId = "pl_${pl.id}",
+                        title = pl.name ?: "Playlist",
+                        subtitle = "$count canciones",
+                        artworkUri = if (!pl.coverUri.isNullOrEmpty()) Uri.parse(pl.coverUri) else null,
+                        folderType = MediaMetadata.FOLDER_TYPE_TITLES,
+                        mediaType = MediaMetadata.MEDIA_TYPE_PLAYLIST
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Log.e("CypherAA", "Error searching library for '$query'", e)
+        }
+        return results
+    }
+
+    @Deprecated("Deprecated in Media3")
+    override fun onPlaybackResumption(
+        mediaSession: MediaSession,
+        controller: MediaSession.ControllerInfo
+    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        return onPlaybackResumption(mediaSession, controller, /* isForPlayback = */ true)
+    }
+
+    override fun onPlaybackResumption(
+        mediaSession: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        isForPlayback: Boolean
+    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        Log.e("CypherAA", ">>> onPlaybackResumption from ${controller.packageName} (isForPlayback=$isForPlayback)")
+        return try {
+            val restored = PlaybackSessionStore.load(context)
+            if (restored != null) {
+                val queue = restored.queue.ifEmpty { listOf(restored.track) }
+                val startIdx = restored.queueIndex.coerceIn(0, queue.lastIndex)
+                if (isForPlayback) {
+                    scope.launch(Dispatchers.Main) {
+                        onPlayTracks(queue[startIdx], queue)
+                    }
+                }
+                val items = queue.map { createMediaItemFromTrack(it) }
+                return Futures.immediateFuture(
+                    MediaSession.MediaItemsWithStartPosition(items, startIdx, restored.positionMs)
+                )
+            }
+            val roomDb = CypherDatabase.getInstance(context)
+            val fallbackTracks = dbRead {
+                val recents = roomDb.recentlyPlayedDao().getRecentlyPlayed(20).map { r ->
+                    roomDb.trackDao().getTrackById(r.extraId ?: r.id)?.toDomain() ?: Track(
+                        id = r.extraId ?: r.id,
+                        title = r.title ?: "Pista reciente",
+                        artist = r.subtitle ?: "Artista desconocido",
+                        album = "",
+                        durationMs = 0L,
+                        artworkUrl = r.artworkUrl,
+                        streamUrl = r.streamUrl ?: "",
+                        sourceType = runCatching { AudioSourceType.valueOf(r.sourceType ?: "YOUTUBE") }
+                            .getOrDefault(AudioSourceType.YOUTUBE)
+                    )
+                }
+                recents.ifEmpty { roomDb.trackDao().getFavoriteTracks().map { it.toDomain() } }
+            }
+            if (fallbackTracks.isNotEmpty()) {
+                if (isForPlayback) {
+                    scope.launch(Dispatchers.Main) {
+                        onPlayTracks(fallbackTracks.first(), fallbackTracks)
+                    }
+                }
+                val items = fallbackTracks.map { createMediaItemFromTrack(it) }
+                Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(items, 0, 0L))
+            } else {
+                Futures.immediateFailedFuture(UnsupportedOperationException("No playback history available"))
+            }
+        } catch (e: Exception) {
+            Log.e("CypherAA", "Error in onPlaybackResumption", e)
+            Futures.immediateFailedFuture(e)
+        }
+    }
+
+    private fun resolveLocalTrackById(mediaId: String): Pair<Track, List<Track>>? {
+        val numericId = mediaId.removePrefix("local_").toLongOrNull() ?: return null
+        val localTracks = mutableListOf<Track>()
+        try {
+            val projection = arrayOf(
+                MediaStore.Audio.Media._ID,
+                MediaStore.Audio.Media.TITLE,
+                MediaStore.Audio.Media.ARTIST,
+                MediaStore.Audio.Media.ALBUM,
+                MediaStore.Audio.Media.DURATION,
+                MediaStore.Audio.Media.ALBUM_ID,
+                MediaStore.Audio.Media.DATA
+            )
+            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+            val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                null,
+                sortOrder
+            )?.use { c ->
+                val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                val albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                val durCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val albumIdCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+                val dataCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+                while (c.moveToNext()) {
+                    val id = c.getLong(idCol)
+                    val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                    val artUri = ContentUris.withAppendedId(
+                        Uri.parse("content://media/external/audio/albumart"),
+                        c.getLong(albumIdCol)
+                    ).toString()
+                    val artist = c.getString(artistCol) ?: "Artista desconocido"
+                    localTracks.add(
+                        Track(
+                            id = "local_$id",
+                            title = c.getString(titleCol) ?: "Pista local",
+                            artist = if (artist == "<unknown>") "Artista desconocido" else artist,
+                            album = c.getString(albumCol) ?: "Álbum local",
+                            durationMs = c.getLong(durCol),
+                            artworkUrl = artUri,
+                            streamUrl = contentUri.toString(),
+                            sourceType = AudioSourceType.LOCAL,
+                            path = c.getString(dataCol)
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("CypherAA", "Error querying local track $mediaId", e)
+        }
+        val matched = localTracks.firstOrNull { it.id == mediaId }
+        if (matched != null) {
+            return matched to localTracks
+        }
+        val fallbackUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, numericId)
+        val fallbackTrack = Track(
+            id = mediaId,
+            title = "Pista local",
+            artist = "Artista desconocido",
+            album = "Álbum local",
+            durationMs = 0L,
+            artworkUrl = null,
+            streamUrl = fallbackUri.toString(),
+            sourceType = AudioSourceType.LOCAL
+        )
+        return fallbackTrack to listOf(fallbackTrack)
+    }
+
     override fun onAddMediaItems(
         mediaSession: MediaSession,
         controller: MediaSession.ControllerInfo,
@@ -418,33 +622,79 @@ internal class CypherMediaLibraryCallback(
         val updatedList = mediaItems.map { item ->
             try {
                 val plId = if (item.mediaId.startsWith("pl_")) item.mediaId.removePrefix("pl_") else item.mediaId
-                val pl = dbRead {
-                    roomDb.playlistDao().getPlaylistWithTracks(plId)?.toDomain()
-                        ?: roomDb.playlistDao().getPlaylistWithTracks(item.mediaId)?.toDomain()
-                }
-                if (pl != null && pl.tracks.isNotEmpty()) {
-                    scope.launch(Dispatchers.Main) {
-                        onPlayTracks(pl.tracks.first(), pl.tracks)
+                val orderedPlaylistTracks = dbRead {
+                    val existingPl = roomDb.playlistDao().getPlaylistById(plId)
+                        ?: roomDb.playlistDao().getPlaylistById(item.mediaId)
+                    if (existingPl != null) {
+                        roomDb.playlistDao().getOrderedTracks(existingPl.id).map { it.toDomain() }
+                    } else {
+                        emptyList()
                     }
-                    createMediaItemFromTrack(pl.tracks.first())
+                }
+                if (orderedPlaylistTracks.isNotEmpty()) {
+                    scope.launch(Dispatchers.Main) {
+                        onPlayTracks(orderedPlaylistTracks.first(), orderedPlaylistTracks)
+                    }
+                    createMediaItemFromTrack(orderedPlaylistTracks.first())
                 } else {
                     val track = dbRead {
                         roomDb.trackDao().getTrackById(item.mediaId)?.toDomain()
                     }
                     if (track != null) {
                         scope.launch(Dispatchers.Main) {
-                            val allPlaylists = dbRead {
-                                roomDb.playlistDao().getAllPlaylistsWithTracks().map { it.toDomain() }
+                            val queue = dbRead {
+                                val allPlaylists = roomDb.playlistDao().getAllPlaylistsWithTracks()
+                                val containing = allPlaylists.firstOrNull { p ->
+                                    p.tracks.any { it.id == track.id }
+                                }
+                                if (containing != null) {
+                                    roomDb.playlistDao().getOrderedTracks(containing.playlist.id).map { it.toDomain() }
+                                } else {
+                                    listOf(track)
+                                }
                             }
-                            val containingPlaylist = allPlaylists.firstOrNull { p ->
-                                p.tracks.any { it.id == track.id }
-                            }
-                            val queue = containingPlaylist?.tracks ?: listOf(track)
                             onPlayTracks(track, queue)
                         }
                         createMediaItemFromTrack(track)
                     } else {
-                        item
+                        // Resolve untracked recently-played items (shown in cat_recents)
+                        val recentTrack = dbRead {
+                            roomDb.recentlyPlayedDao().getRecentlyPlayed(50)
+                                .firstOrNull { it.extraId == item.mediaId || it.id == item.mediaId }
+                                ?.let { r ->
+                                    val domain = r.toDomain()
+                                    Track(
+                                        id = domain.extraId ?: domain.id,
+                                        title = domain.title,
+                                        artist = domain.subtitle,
+                                        album = "",
+                                        durationMs = 0L,
+                                        artworkUrl = domain.artworkUrl,
+                                        streamUrl = domain.streamUrl ?: "",
+                                        sourceType = domain.sourceType
+                                    )
+                                }
+                        }
+                        if (recentTrack != null) {
+                            scope.launch(Dispatchers.Main) {
+                                onPlayTracks(recentTrack, listOf(recentTrack))
+                            }
+                            createMediaItemFromTrack(recentTrack)
+                        } else if (item.mediaId.startsWith("local_")) {
+                            // Resolve MediaStore local tracks not persisted in Room
+                            val resolvedLocal = resolveLocalTrackById(item.mediaId)
+                            if (resolvedLocal != null) {
+                                val (localTrack, localQueue) = resolvedLocal
+                                scope.launch(Dispatchers.Main) {
+                                    onPlayTracks(localTrack, localQueue)
+                                }
+                                createMediaItemFromTrack(localTrack)
+                            } else {
+                                item
+                            }
+                        } else {
+                            item
+                        }
                     }
                 }
             } catch (_: Exception) {

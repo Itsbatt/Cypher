@@ -47,24 +47,18 @@ object DiscordRpc : AutoCloseable {
     private var currentPositionMs: Long = 0L
     private var currentDurationMs: Long = 0L
 
-    init {
-        start()
-    }
-
-    private fun start() {
-        workerJob?.cancel()
+    private fun ensureWorkerRunning() {
+        if (workerJob?.isActive == true) return
         workerJob = scope.launch {
             while (isActive) {
                 delay(2000)
-                if (!enabled) {
-                    disconnect()
-                    continue
+                if (!enabled || currentTrack == null || !currentPlaying) {
+                    if (!enabled) disconnect()
+                    break
                 }
-                if (currentTrack != null && currentPlaying) {
-                    ensureConnected()
-                    if (connected) {
-                        pushActivity()
-                    }
+                ensureConnected()
+                if (connected) {
+                    pushActivity()
                 }
             }
         }
@@ -77,15 +71,18 @@ object DiscordRpc : AutoCloseable {
         currentDurationMs = durationMs
 
         if (!enabled) {
+            workerJob?.cancel()
             disconnect()
             return
         }
 
         if (track == null || !playing) {
+            workerJob?.cancel()
             if (connected) clearActivity()
             return
         }
 
+        ensureWorkerRunning()
         scope.launch {
             ensureConnected()
             if (connected) {

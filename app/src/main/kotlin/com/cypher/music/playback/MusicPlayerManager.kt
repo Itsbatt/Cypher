@@ -20,6 +20,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
@@ -86,8 +87,8 @@ class MusicPlayerManager(private val context: Context) {
 
         // How long a track may stay in "loading" before it is retried, and how
         // many consecutive failures are tolerated before playback stops.
-        private const val STREAM_START_DEADLINE_MS = 15000L
-        private const val LOCAL_START_DEADLINE_MS = 15000L
+        private const val STREAM_START_DEADLINE_MS = 9000L
+        private const val LOCAL_START_DEADLINE_MS = 12000L
         private const val STALL_TICKS_BEFORE_RECOVERY = 20
         private const val MAX_CONSECUTIVE_FAILURES = 3
 
@@ -282,11 +283,22 @@ class MusicPlayerManager(private val context: Context) {
 
     private var lastSeekTimestamp = 0L
 
-    // 1. ExoPlayer with Persistent Streaming Cache
+    // 1. ExoPlayer with Persistent Streaming Cache & fast-start audio LoadControl
     private val mediaSourceFactory = MediaCacheManager.buildMediaSourceFactory(context)
+
+    private val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            15_000, // minBufferMs (down from 50s default to save RAM)
+            30_000, // maxBufferMs
+            1_000,  // bufferForPlaybackMs (faster start: 1s vs 2.5s)
+            2_000   // bufferForPlaybackAfterRebufferMs (faster recovery: 2s vs 5s)
+        )
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build()
 
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(mediaSourceFactory)
+        .setLoadControl(loadControl)
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -347,7 +359,12 @@ class MusicPlayerManager(private val context: Context) {
                 val dur = _state.value.durationMs
                 val frac = if (dur > 0) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
                 _playbackProgress.value = frac
-                _state.update { it.copy(currentPositionMs = pos) }
+
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastStatePositionPushAt >= 900L) {
+                    lastStatePositionPushAt = nowMs
+                    _state.update { it.copy(currentPositionMs = pos) }
+                }
 
                 effectsController.checkVolumeTransitions(pos, dur)
                 if (dur > 0 && (dur - pos) in 1000L..25000L) {
@@ -752,10 +769,27 @@ class MusicPlayerManager(private val context: Context) {
             am.mode == android.media.AudioManager.MODE_IN_COMMUNICATION
     }
 
+    private var lastPrecachedArtworkTrackId: String? = null
+
     private fun precacheNextTrack() {
         // IFrame-first playback streams directly via YouTubePlayerView, so resolving
         // direct URLs with InnerTube/yt-dlp in the background is unnecessary.
-        return
+        // Instead, pre-warm the next track's cover image in Coil's disk/memory cache
+        // so the next-track UI transition is instant.
+        val snapshot = _state.value
+        val nextIndex = snapshot.queueIndex + 1
+        val nextTrack = snapshot.queue.getOrNull(nextIndex) ?: return
+        if (nextTrack.id == lastPrecachedArtworkTrackId) return
+        val artUrl = nextTrack.artworkUrl?.takeIf { it.isNotBlank() } ?: return
+        lastPrecachedArtworkTrackId = nextTrack.id
+        runCatching {
+            val loader = coil.Coil.imageLoader(context)
+            val request = coil.request.ImageRequest.Builder(context)
+                .data(artUrl)
+                .size(512, 512)
+                .build()
+            loader.enqueue(request)
+        }
     }
 
     /**
@@ -882,45 +916,41 @@ class MusicPlayerManager(private val context: Context) {
             if (!started && !iframeController.userPausedDuringLoad && loadToken == loadAttemptToken) {
                 if (streaming) {
                     val videoId = extractVideoId(track.streamUrl.ifEmpty { track.id })
-                    if (iframeController.iframeRetryTrackId != track.id) {
+                    val watchdogMeta = MediaMetadata.Builder()
+                        .setTitle(track.title)
+                        .setArtist(track.artist)
+                        .setAlbumTitle(track.album)
+                        .setArtworkUri(track.artworkUrl?.let { Uri.parse(it) })
+                        .build()
+                    if (iframeController.isAttached &&
+                        iframeController.iframeRetryTrackId != track.id &&
+                        exoFallbackTrackId != track.id
+                    ) {
                         iframeController.iframeRetryTrackId = track.id
                         Log.w(
                             "AppleMusicPlayer",
                             "No start event for '${track.title}' in ${deadline}ms; retrying IFrame load"
                         )
-                        startStreamingViaIframe(
-                            track,
-                            videoId,
-                            MediaMetadata.Builder()
-                                .setTitle(track.title)
-                                .setArtist(track.artist)
-                                .setAlbumTitle(track.album)
-                                .setArtworkUri(track.artworkUrl?.let { Uri.parse(it) })
-                                .build(),
-                            _playbackPositionMs.value
-                        )
-                    } else if (exoFallbackTrackId != track.id) {
+                        startStreamingViaIframe(track, videoId, watchdogMeta, _playbackPositionMs.value)
+                        val retryStarted = awaitTrackStart(loadToken, deadline)
+                        if (retryStarted || iframeController.userPausedDuringLoad || loadToken != loadAttemptToken) {
+                            return@launch
+                        }
+                    }
+                    if (exoFallbackTrackId != track.id) {
                         exoFallbackTrackId = track.id
                         Log.w(
                             "AppleMusicPlayer",
                             "IFrame did not start for '${track.title}'; falling back to ExoPlayer stream"
                         )
-                        startStreamingViaExo(
-                            track,
-                            videoId,
-                            loadToken,
-                            MediaMetadata.Builder()
-                                .setTitle(track.title)
-                                .setArtist(track.artist)
-                                .setAlbumTitle(track.album)
-                                .setArtworkUri(track.artworkUrl?.let { Uri.parse(it) })
-                                .build(),
-                            _playbackPositionMs.value
-                        )
-                    } else {
-                        Log.w("AppleMusicPlayer", "No start event for '${track.title}' after IFrame + ExoPlayer")
-                        onTrackLoadFailed(track, "stream did not start in ${deadline}ms")
+                        startStreamingViaExo(track, videoId, loadToken, watchdogMeta, _playbackPositionMs.value)
+                        val exoStarted = awaitTrackStart(loadToken, deadline)
+                        if (exoStarted || iframeController.userPausedDuringLoad || loadToken != loadAttemptToken) {
+                            return@launch
+                        }
                     }
+                    Log.w("AppleMusicPlayer", "No start event for '${track.title}' after IFrame + ExoPlayer")
+                    onTrackLoadFailed(track, "stream did not start in ${deadline}ms")
                 } else {
                     Log.w("AppleMusicPlayer", "Playback did not start in ${deadline}ms; retrying '${track.title}' once")
                     _state.update { it.copy(isBuffering = true) }
@@ -987,10 +1017,18 @@ class MusicPlayerManager(private val context: Context) {
                 // if the user locks the screen.
                 ensurePlaybackService()
                 val videoId = extractVideoId(track.streamUrl.ifEmpty { track.id })
-                iframeController.prepareVideoLoad(videoId)
-                Log.d("AppleMusicPlayer", "Target YouTube videoId: $videoId (IFrame-first)")
                 silencePreviousAudio()
-                startStreamingViaIframe(track, videoId, metadata, safeStartMs)
+                if (!iframeController.isAttached) {
+                    // Cold start from Android Auto / notification without MainActivity WebView:
+                    // go straight to direct ExoPlayer stream instead of playing silence.
+                    exoFallbackTrackId = track.id
+                    Log.i("AppleMusicPlayer", "Headless playback for $videoId (no WebView); using ExoPlayer stream directly")
+                    startStreamingViaExo(track, videoId, loadToken, metadata, safeStartMs)
+                } else {
+                    iframeController.prepareVideoLoad(videoId)
+                    Log.d("AppleMusicPlayer", "Target YouTube videoId: $videoId (IFrame-first)")
+                    startStreamingViaIframe(track, videoId, metadata, safeStartMs)
+                }
             }
         } catch (e: Exception) {
             Log.e("AppleMusicPlayer", "Error in playTrack", e)

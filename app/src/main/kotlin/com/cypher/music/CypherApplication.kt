@@ -7,11 +7,8 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.cypher.music.network.YouTubeArtworkFallbackInterceptor
-import com.cypher.music.network.YouTubeDns
-import okhttp3.OkHttpClient
+import com.cypher.music.network.streaming.YouTubeHttp
 import java.util.concurrent.TimeUnit
-import com.yausername.ffmpeg.FFmpeg
-import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,20 +24,6 @@ class CypherApplication : Application(), ImageLoaderFactory {
         com.cypher.music.utils.DiagnosticsLog.installCrashHandler()
         appScope.launch {
             runCatching { com.cypher.music.wrapped.WrappedScheduler.schedule(this@CypherApplication) }
-            try {
-                YoutubeDL.getInstance().init(this@CypherApplication)
-                Log.i("CypherApplication", "YoutubeDL initialized successfully")
-            } catch (e: Exception) {
-                Log.e("CypherApplication", "Failed to initialize YoutubeDL", e)
-                com.cypher.music.utils.DiagnosticsLog.error("Descargas", "No se pudo inicializar yt-dlp", e)
-            }
-
-            try {
-                FFmpeg.getInstance().init(this@CypherApplication)
-                Log.i("CypherApplication", "FFmpeg initialized successfully")
-            } catch (e: Exception) {
-                Log.e("CypherApplication", "Failed to initialize FFmpeg", e)
-            }
 
             try {
                 com.cypher.music.playback.MediaCacheManager.syncDownloadedIds(this@CypherApplication)
@@ -49,7 +32,7 @@ class CypherApplication : Application(), ImageLoaderFactory {
             }
 
             try {
-                // Downloads interrupted by a reboot or a kill resume here.
+                // Downloads interrupted by a reboot or a kill resume here (initializes yt-dlp lazily only if needed).
                 com.cypher.music.playback.MediaCacheManager.resumePendingDownloads(this@CypherApplication)
             } catch (e: Exception) {
                 Log.e("CypherApplication", "Failed to resume pending downloads", e)
@@ -64,18 +47,19 @@ class CypherApplication : Application(), ImageLoaderFactory {
      */
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .crossfade(140)
-        // The same resilient DNS the streaming engine uses: some networks fail to
-        // resolve the Google image hosts, which left every cover as a placeholder.
+        .allowRgb565(true)
+        // Reuse the shared OkHttp connection pool & cached YouTubeDns.
         .okHttpClient {
-            OkHttpClient.Builder()
-                .dns(YouTubeDns())
+            YouTubeHttp.client.newBuilder()
+                .followRedirects(true)
+                .followSslRedirects(true)
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(20, TimeUnit.SECONDS)
                 .build()
         }
         .memoryCache {
             MemoryCache.Builder(this)
-                .maxSizePercent(0.20)
+                .maxSizePercent(0.12)
                 .build()
         }
         .diskCache {

@@ -1,10 +1,16 @@
 package com.cypher.desktop.core
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jaudiotagger.audio.AudioFileIO
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Reads a folder into [Track]s. Tags come from the files themselves, so the library
@@ -13,6 +19,7 @@ import java.security.MessageDigest
 object Scanner {
 
     private val extensions = setOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav")
+    private val artworkDir by lazy { Storage.dataDir.resolve("artwork").also { it.toFile().mkdirs() } }
 
     suspend fun scan(
         folder: File,
@@ -23,10 +30,26 @@ object Scanner {
             .onEnter { !it.name.startsWith(".") }
             .filter { it.isFile && it.extension.lowercase() in extensions }
             .toList()
-        val tracks = ArrayList<Track>(files.size)
-        files.forEachIndexed { index, file ->
-            readTrack(file)?.let { tracks.add(it) }
-            if (index % 25 == 0) onProgress(tracks.size)
+        if (files.isEmpty()) {
+            onProgress(0)
+            return@withContext emptyList()
+        }
+        val parallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        val gate = Semaphore(parallelism)
+        val found = AtomicInteger(0)
+        val tracks = coroutineScope {
+            files.map { file ->
+                async {
+                    gate.withPermit {
+                        val track = readTrack(file)
+                        if (track != null) {
+                            val count = found.incrementAndGet()
+                            if (count % 25 == 0) onProgress(count)
+                        }
+                        track
+                    }
+                }
+            }.awaitAll().filterNotNull()
         }
         onProgress(tracks.size)
         tracks
@@ -44,29 +67,32 @@ object Scanner {
         val album = tag?.getFirst("ALBUM").orEmpty()
         val seconds = runCatching { audio.audioHeader.trackLength.toLong() }.getOrDefault(0L)
         val artwork = runCatching { tag?.firstArtwork?.binaryData }.getOrNull()
+        val id = stableId(file.absolutePath)
         Track(
-            id = stableId(file.absolutePath),
+            id = id,
             title = title,
             artist = artist,
             album = album,
             durationMs = seconds * 1000L,
             path = file.absolutePath,
-            artwork = artwork?.let { storeArtwork(it, file) },
+            artwork = artwork?.let { storeArtwork(it) },
             addedAt = file.lastModified(),
             updatedAt = file.lastModified()
         )
     }.getOrNull()
 
-    /** Artwork is copied next to the data file so the UI can load it without tags. */
-    private fun storeArtwork(bytes: ByteArray, file: File): String? = runCatching {
-        val dir = Storage.dataDir.resolve("artwork").also { it.toFile().mkdirs() }
-        val target = dir.resolve("${stableId(file.absolutePath)}.img")
-        if (!target.toFile().exists()) target.toFile().writeBytes(bytes)
-        target.toString()
+    /** Artwork is deduplicated by content hash so album tracks share a single file on disk. */
+    private fun storeArtwork(bytes: ByteArray): String? = runCatching {
+        val hash = sha1Hex(bytes).take(24)
+        val target = artworkDir.resolve("$hash.img").toFile()
+        if (!target.exists()) target.writeBytes(bytes)
+        target.absolutePath
     }.getOrNull()
 
-    fun stableId(seed: String): String {
-        val digest = MessageDigest.getInstance("SHA-1").digest(seed.toByteArray())
-        return digest.joinToString("") { "%02x".format(it) }.take(24)
+    fun stableId(seed: String): String = sha1Hex(seed.toByteArray()).take(24)
+
+    private fun sha1Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-1").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
     }
 }

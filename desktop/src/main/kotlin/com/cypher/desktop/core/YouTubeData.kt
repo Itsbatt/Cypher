@@ -253,18 +253,23 @@ object YouTubeData {
             }
     }
 
+    private val httpClient by lazy {
+        java.net.http.HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(15))
+            .build()
+    }
+
     private fun httpGet(url: String, token: String): String {
-        val connection = (URI(url).toURL().openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 20_000
-            setRequestProperty("Authorization", "Bearer $token")
-            setRequestProperty("Accept", "application/json")
-        }
-        val status = connection.responseCode
-        val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        connection.disconnect()
+        val req = java.net.http.HttpRequest.newBuilder()
+            .uri(URI(url))
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/json")
+            .timeout(java.time.Duration.ofSeconds(20))
+            .GET()
+            .build()
+        val response = httpClient.send(req, java.net.http.HttpResponse.BodyHandlers.ofString(Charsets.UTF_8))
+        val status = response.statusCode()
+        val body = response.body().orEmpty()
         if (status !in 200..299) throw apiError(status, body)
         return body
     }

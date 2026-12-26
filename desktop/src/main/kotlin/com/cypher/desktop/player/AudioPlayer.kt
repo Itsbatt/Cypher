@@ -170,6 +170,11 @@ class AudioPlayer {
         }
         val unsupported = !remote && File(track.path).extension.lowercase() in VlcEngine.JAVA_FX_UNSUPPORTED
         if (!remote && unsupported) {
+            // Stream directly via VLC when installed (instant start, zero temp WAV decode).
+            if (vlc.isAvailable) {
+                playWithVlc(track, initialPositionMs)
+                return
+            }
             val sourceFile = File(track.path)
             if (EmbeddedAudioDecoder.canDecodeNativelyOrWithFfmpeg(sourceFile)) {
                 decodeJob?.cancel()
@@ -180,15 +185,10 @@ class AudioPlayer {
                     if (gen != playGeneration.get()) return@launch
                     if (wavFile != null) {
                         playJavaFxSource(track, wavFile.toURI().toString(), initialPositionMs, gen)
-                    } else if (vlc.isAvailable) {
-                        playWithVlc(track, initialPositionMs)
                     } else {
                         reportError(track, "No se pudo decodificar el archivo ${sourceFile.extension.uppercase()}")
                     }
                 }
-                return
-            } else if (vlc.isAvailable) {
-                playWithVlc(track, initialPositionMs)
                 return
             }
         }

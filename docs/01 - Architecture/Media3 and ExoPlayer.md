@@ -3,8 +3,8 @@ type: architecture
 scope: android-media
 status: verified
 created: 2026-12-18
-updated: 2026-12-19
-version: 1.7.2
+updated: 2026-12-26
+version: 1.7.5
 ---
 
 # Media3 and ExoPlayer
@@ -36,7 +36,8 @@ A partir de `v1.7.2` (`fd087a1`), Cypher Android restauró la estrategia **IFram
 ## 3. Suite DSP, Audio Focus y Políticas
 
 - **Normalización y Ecualizador:** `EqualizerManager.kt`, `AudioVolumeManager.kt` y `PlaybackAudioEffectsController.kt` (`LoudnessEnhancer` a -14 LUFS, ecualizador de 5 bandas, *Bass Boost*, volumen maestro, *crossfade* y *sleep timer*).
-- **Sesión y Cola:** `CypherMediaLibraryCallback.kt` (`MediaLibrarySession.Callback` para Android Auto) y `PlaybackQueueController.kt` (cola, *shuffle* con respaldo y repetición).
+- **Sesión y Cola:** `CypherMediaLibraryCallback.kt` (`MediaLibrarySession.Callback` para Android Auto con navegación paginada segura frente a overflow, orden real por `PlaylistTrackCrossRef.position`, resolución de pistas locales `MediaStore` y recientes no persistidas en `tracks`, búsqueda `onSearch`/`onGetSearchResult` y reanudación `onPlaybackResumption`), `CypherForwardingPlayer.kt` (intercepta `setPlayWhenReady`, `seekTo(index, pos)` y `setMediaItems` externos en modo IFrame) y `PlaybackQueueController.kt` (cola, *shuffle* con respaldo y repetición).
+- **Arranque en frío (Android Auto sin `MainActivity`):** Cuando el WebView de YouTube no está adjunto (`!iframeController.isAttached`), `MusicPlayerManager.playTrack()` y `IFramePlaybackController.loadVideo()` pasan directamente a stream directo en `ExoPlayer`, y el watchdog encadena correctamente el reintento IFrame → fallback `ExoPlayer` con espera real `awaitTrackStart()`.
 - **Políticas puras testeadas:** `PlaybackOutputPolicy.kt`, `PlaybackResilience.kt`, `SleepFade.kt`, `ResumePolicy`, `TrackTransitionGuard` (con tests unitarios en `app/src/test/java/com/cypher/music/playback/`).
 
 ---

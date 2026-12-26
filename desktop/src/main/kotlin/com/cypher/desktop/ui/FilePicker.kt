@@ -165,6 +165,7 @@ fun FilePickerDialog(config: FilePickerConfig, accent: Color, onDismiss: () -> U
     val validSelection = remember(selection, current) { selection.filter { it.exists() } }
 
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        TextInputDismissContainer {
         Column(
             Modifier.width(1180.dp).height(700.dp)
                 .background(CypherColors.Surface, RoundedCornerShape(22.dp))
@@ -252,6 +253,7 @@ fun FilePickerDialog(config: FilePickerConfig, accent: Color, onDismiss: () -> U
                     Box(
                         Modifier.fillMaxWidth().height(34.dp)
                             .background(CypherColors.Card, RoundedCornerShape(10.dp))
+                            .keepTextFocusOnClick()
                             .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
@@ -262,6 +264,7 @@ fun FilePickerDialog(config: FilePickerConfig, accent: Color, onDismiss: () -> U
                             textStyle = TextStyle(color = CypherColors.TextPrimary, fontSize = 11.sp),
                             cursorBrush = SolidColor(accent),
                             modifier = Modifier.fillMaxWidth().focusRequester(searchFocus)
+                                .trackTextInputFocus()
                                 .onPreviewKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
                                         val typed = File(typedPath.trim())
@@ -277,6 +280,7 @@ fun FilePickerDialog(config: FilePickerConfig, accent: Color, onDismiss: () -> U
                     Row(
                         Modifier.fillMaxWidth().height(34.dp)
                             .background(CypherColors.Card, RoundedCornerShape(10.dp))
+                            .keepTextFocusOnClick()
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -292,7 +296,7 @@ fun FilePickerDialog(config: FilePickerConfig, accent: Color, onDismiss: () -> U
                                 cursorBrush = SolidColor(accent),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                 keyboardActions = KeyboardActions(),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().trackTextInputFocus()
                             )
                         }
                         if (query.isNotEmpty()) IconButton({ query = "" }, Lucide.X, "Borrar búsqueda", CypherColors.TextTertiary, 24)
@@ -370,6 +374,7 @@ fun FilePickerDialog(config: FilePickerConfig, accent: Color, onDismiss: () -> U
                     }
                 }
             }
+        }
         }
     }
 }

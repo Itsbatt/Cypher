@@ -93,7 +93,7 @@ object ArtworkStore {
             bitmap?.let { it.width.toLong() * it.height.toLong() * 4L } ?: 0L
     }
 
-    private val memory = MemoryCache(96L * 1024 * 1024)
+    private val memory = MemoryCache(48L * 1024 * 1024)
     private val locks = ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
 
     private val cacheDir: File
@@ -156,6 +156,7 @@ object ArtworkStore {
     /** Clears the in-memory decoded bitmap cache (e.g. when the UI window is closed to tray). */
     fun clearMemory() {
         memory.clear()
+        folderCache.clear()
     }
 
     /**
@@ -231,8 +232,9 @@ object ArtworkStore {
     }
 
     private fun isValidImage(bytes: ByteArray): Boolean = runCatching {
-        val image = org.jetbrains.skia.Image.makeFromEncoded(bytes)
-        image.width > 0 && image.height > 0
+        org.jetbrains.skia.Image.makeFromEncoded(bytes).use { image ->
+            image.width > 0 && image.height > 0
+        }
     }.getOrDefault(false)
 
     internal fun candidateUrls(source: String): List<String> = buildList {
@@ -256,12 +258,41 @@ object ArtworkStore {
 
     private val YT_IMG_REGEX = Regex("""https?://i\.ytimg\.com/vi(?:_webp)?/([A-Za-z0-9_-]{6,})/""")
 
+    private const val MAX_DECODE_DIM = 512
+
     private fun decode(bytes: ByteArray?, source: String): Load {
         if (bytes == null || bytes.isEmpty()) return Load(null, Status.CORRUPT, source)
         return runCatching {
-            val image = org.jetbrains.skia.Image.makeFromEncoded(bytes)
-            if (image.width <= 0 || image.height <= 0) Load(null, Status.CORRUPT, source)
-            else Load(image.toComposeImageBitmap(), Status.AVAILABLE, source)
+            org.jetbrains.skia.Image.makeFromEncoded(bytes).use { image ->
+                if (image.width <= 0 || image.height <= 0) {
+                    Load(null, Status.CORRUPT, source)
+                } else if (image.width <= MAX_DECODE_DIM && image.height <= MAX_DECODE_DIM) {
+                    Load(image.toComposeImageBitmap(), Status.AVAILABLE, source)
+                } else {
+                    val scale = MAX_DECODE_DIM.toFloat() / maxOf(image.width, image.height)
+                    val targetW = (image.width * scale).toInt().coerceAtLeast(1)
+                    val targetH = (image.height * scale).toInt().coerceAtLeast(1)
+                    org.jetbrains.skia.Surface.makeRasterN32Premul(targetW, targetH).use { surface ->
+                        val canvas = surface.canvas
+                        org.jetbrains.skia.Paint().use { paint ->
+                            canvas.drawImageRect(
+                                image,
+                                org.jetbrains.skia.Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
+                                org.jetbrains.skia.Rect.makeWH(targetW.toFloat(), targetH.toFloat()),
+                                org.jetbrains.skia.FilterMipmap(
+                                    org.jetbrains.skia.FilterMode.LINEAR,
+                                    org.jetbrains.skia.MipmapMode.LINEAR
+                                ),
+                                paint,
+                                true
+                            )
+                        }
+                        surface.makeImageSnapshot().use { resized ->
+                            Load(resized.toComposeImageBitmap(), Status.AVAILABLE, source)
+                        }
+                    }
+                }
+            }
         }.getOrElse { Load(null, Status.CORRUPT, source) }
     }
 

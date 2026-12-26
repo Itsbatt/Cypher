@@ -163,7 +163,16 @@ class LocalMusicRepository(private val context: Context) {
      * Reading it once per library scan gives Wrapped real genre names instead of
      * guessing them. Any failure degrades to "no genre", never to a crash.
      */
+    @Volatile
+    private var cachedGenres: Map<Long, String> = emptyMap()
+    @Volatile
+    private var cachedGenresAt: Long = 0L
+
     private fun loadGenresByAudioId(): Map<Long, String> {
+        val now = System.currentTimeMillis()
+        if (cachedGenres.isNotEmpty() && now - cachedGenresAt < 5 * 60_000L) {
+            return cachedGenres
+        }
         val genres = HashMap<Long, String>()
         val resolver = context.contentResolver
         try {
@@ -204,6 +213,10 @@ class LocalMusicRepository(private val context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "Genre metadata unavailable; Wrapped will omit genres", e)
         }
+        if (genres.isNotEmpty()) {
+            cachedGenres = genres
+            cachedGenresAt = System.currentTimeMillis()
+        }
         return genres
     }
 
@@ -217,19 +230,19 @@ class LocalMusicRepository(private val context: Context) {
 
         // Check excluded folder patterns
         for (token in EXCLUDED_PATH_TOKENS) {
-            if (normalizedPath.contains("/$token/") || normalizedPath.contains("/$token") || normalizedPath.contains(token)) {
+            if (normalizedPath.contains(token)) {
                 return true
             }
         }
 
-        // Validate audio extension
-        val file = File(filePath)
-        val ext = file.extension.lowercase(Locale.ROOT)
+        // Validate audio extension without allocating File objects per track
+        val fileName = normalizedPath.substringAfterLast('/')
+        val ext = fileName.substringAfterLast('.', "")
         if (ext !in ALLOWED_EXTENSIONS) return true
 
         // Check junk filename regex (e.g. AUD-20230815-WA0001, PTT-2024...)
-        val fileName = file.name
-        if (JUNK_FILENAME_REGEX.matches(fileName)) return true
+        val rawFileName = filePath.replace('\\', '/').substringAfterLast('/')
+        if (JUNK_FILENAME_REGEX.matches(rawFileName)) return true
 
         // Reject .opus files from messaging paths
         if (ext == "opus" && (normalizedPath.contains("voice") || normalizedPath.contains("msg") || normalizedPath.contains("chat"))) {

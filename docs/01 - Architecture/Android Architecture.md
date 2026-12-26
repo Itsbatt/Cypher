@@ -3,7 +3,7 @@ type: architecture
 scope: android
 status: verified
 created: 2026-12-18
-updated: 2026-12-21
+updated: 2026-12-25
 version: 1.7.2
 ---
 
@@ -44,6 +44,12 @@ version: 1.7.2
 - **Scoped Storage:** `MediaCacheManager.kt` utiliza `ContextCompat.getExternalFilesDirs` priorizando tarjeta MicroSD extraíble y creando archivo `.nomedia`.
 - **Cifrado de preferencias:** `androidx.security:security-crypto:1.1.0` en dependencias para datos sensibles locales (como sesión/cookies de cuenta).
 - **Código 100 % Kotlin:** No existen archivos `.java` en `app/src/`.
+- **Optimización de arranque, RAM y carga (2026-12-25):**
+  - `CypherApplication.kt`: inicialización diferida de `YoutubeDL`/`FFmpeg`, caché de memoria Coil al 12 % con `RGB_565` y pool `OkHttpClient` compartido con `YouTubeHttp`.
+  - `YouTubeRepository.kt` (`YouTubeDns`) / `InnertubeStreamApi.kt`: caché DNS TTL en memoria (5 min) y preferencia dinámica del último perfil InnerTube funcional.
+  - `MusicPlayerManager.kt`: `DefaultLoadControl` optimizado (`15s–30s`, inicio en `1s`), precarga de carátula de siguiente pista y actualización de estado acotada a ~1 Hz.
+  - `LiquidGlass.kt`: lectura de `iTime` en fase *Draw* sin recomposición por frame y `ShaderBrush` memoizado.
+  - `PlaylistRepository.kt` / `LocalMusicRepository.kt`: transacciones Room en bloque y detección de archivos sin instanciar `File` por pista.
 
 ---
 

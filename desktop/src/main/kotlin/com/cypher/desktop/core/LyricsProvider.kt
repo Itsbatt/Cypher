@@ -28,8 +28,15 @@ object LyricsProvider {
 
     data class Result(val lines: List<LyricLine>, val status: Status)
 
-    private val memory = HashMap<String, Result>()
+    private val memory = object : LinkedHashMap<String, Result>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Result>?): Boolean = size > 128
+    }
     private val lock = Any()
+    private val httpClient by lazy {
+        java.net.http.HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(6))
+            .build()
+    }
 
     private val cacheDir: File
         get() = File(Storage.dataDir.toFile(), "lyrics-cache").also { it.mkdirs() }
@@ -128,21 +135,22 @@ object LyricsProvider {
 
     /** Returns the JSON body, NOT_FOUND for a 404, or null when the network failed. */
     private fun request(url: String): String? {
-        val connection = URI(url).toURL().openConnection() as HttpURLConnection
-        connection.connectTimeout = 6_000
-        connection.readTimeout = 10_000
-        connection.setRequestProperty("User-Agent", "CypherDesktop/1.0 (https://cypher.local)")
-        connection.setRequestProperty("Accept", "application/json")
         return try {
-            when (val code = connection.responseCode) {
+            val req = java.net.http.HttpRequest.newBuilder()
+                .uri(URI(url))
+                .header("User-Agent", "CypherDesktop/1.0 (https://cypher.local)")
+                .header("Accept", "application/json")
+                .timeout(java.time.Duration.ofSeconds(10))
+                .GET()
+                .build()
+            val response = httpClient.send(req, java.net.http.HttpResponse.BodyHandlers.ofString(Charsets.UTF_8))
+            when (response.statusCode()) {
                 404 -> NOT_FOUND
-                in 200..299 -> connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                in 200..299 -> response.body()
                 else -> null
             }
-        } catch (error: Exception) {
+        } catch (_: Exception) {
             null
-        } finally {
-            connection.disconnect()
         }
     }
 

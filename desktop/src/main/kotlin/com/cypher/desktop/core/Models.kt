@@ -293,25 +293,54 @@ data class LibraryData(
     val lyrics: List<LyricDoc> = emptyList(),
     val lastScanAt: Long = 0
 ) {
-    fun track(id: String): Track? = tracks.firstOrNull { it.id == id }
-    fun playlist(id: String): Playlist? = playlists.firstOrNull { it.id == id }
-    fun isFavorite(id: String): Boolean = favorites.contains(id)
-    fun remoteTrack(id: String): RemoteTrack? = remoteTracks.firstOrNull { it.id == id }
-    fun lyric(id: String): LyricDoc? = lyrics.firstOrNull { it.trackId == id }
+    @kotlinx.serialization.Transient
+    private val trackById: Map<String, Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        tracks.associateBy { it.id }
+    }
+
+    @kotlinx.serialization.Transient
+    private val playlistById: Map<String, Playlist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        playlists.associateBy { it.id }
+    }
+
+    @kotlinx.serialization.Transient
+    private val favoriteSet: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        favorites.toHashSet()
+    }
+
+    @kotlinx.serialization.Transient
+    private val remoteTrackById: Map<String, RemoteTrack> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        remoteTracks.associateBy { it.id }
+    }
+
+    @kotlinx.serialization.Transient
+    private val lyricByTrackId: Map<String, LyricDoc> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        lyrics.associateBy { it.trackId }
+    }
+
+    @kotlinx.serialization.Transient
+    val albums: List<AlbumGroup> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        tracks.groupBy { it.album.ifBlank { "Sin álbum" } }
+            .map { (name, list) -> AlbumGroup(name, list.first().artist, list) }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    @kotlinx.serialization.Transient
+    val artists: List<ArtistGroup> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        tracks.groupBy { it.artist.ifBlank { "Artista desconocido" } }
+            .map { (name, list) -> ArtistGroup(name, list) }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    fun track(id: String): Track? = trackById[id]
+    fun playlist(id: String): Playlist? = playlistById[id]
+    fun isFavorite(id: String): Boolean = id in favoriteSet
+    fun remoteTrack(id: String): RemoteTrack? = remoteTrackById[id]
+    fun lyric(id: String): LyricDoc? = lyricByTrackId[id]
     fun titleOf(id: String): String =
         track(id)?.title ?: remoteTrack(id)?.title ?: "Pista desconocida"
     fun artistOf(id: String): String =
         track(id)?.artist ?: remoteTrack(id)?.artist.orEmpty()
-
-    val albums: List<AlbumGroup>
-        get() = tracks.groupBy { it.album.ifBlank { "Sin álbum" } }
-            .map { (name, list) -> AlbumGroup(name, list.first().artist, list) }
-            .sortedBy { it.name.lowercase() }
-
-    val artists: List<ArtistGroup>
-        get() = tracks.groupBy { it.artist.ifBlank { "Artista desconocido" } }
-            .map { (name, list) -> ArtistGroup(name, list) }
-            .sortedBy { it.name.lowercase() }
 
     fun search(query: String): List<Track> {
         val q = query.trim().lowercase()

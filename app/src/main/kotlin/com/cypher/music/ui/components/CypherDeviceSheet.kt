@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +37,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +54,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cypher.music.playback.CypherConnectManager
+import com.cypher.music.playback.CypherTvConnectServer
 import com.cypher.music.ui.theme.vividConnectAccent
+import com.cypher.music.ui.utils.LocalIsTv
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,10 +67,10 @@ fun CypherDeviceSheet(
 ) {
     val context = LocalContext.current
     val connectManager = remember { CypherConnectManager.getInstance(context) }
-    val isConnected by connectManager.isConnected.collectAsState()
-    val isRemoteActive by connectManager.isRemoteActive.collectAsState()
-    val pcIp by connectManager.pcIp.collectAsState()
-    val isScanning by connectManager.isScanning.collectAsState()
+    val isConnected by connectManager.isConnected.collectAsStateWithLifecycle()
+    val isRemoteActive by connectManager.isRemoteActive.collectAsStateWithLifecycle()
+    val pcIp by connectManager.pcIp.collectAsStateWithLifecycle()
+    val isScanning by connectManager.isScanning.collectAsStateWithLifecycle()
 
     var manualIp by remember(pcIp) { mutableStateOf(pcIp ?: "") }
     var isConnectingManual by remember { mutableStateOf(false) }
@@ -89,6 +93,7 @@ fun CypherDeviceSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .cypherGlassSheetSurface(themePrefs)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 22.dp)
                 .padding(bottom = 36.dp, top = 12.dp)
         ) {
@@ -159,14 +164,22 @@ fun CypherDeviceSheet(
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
+                        val isTv = LocalIsTv.current
+                        val tvLanIp = remember(isTv) { if (isTv) CypherTvConnectServer.localLanIp() else null }
                         Text(
-                            "Este teléfono",
+                            if (isTv) "Esta televisión" else "Este teléfono",
                             color = Color.White,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            if (isLocalActive) "Dispositivo activo • Altavoces del móvil" else "Toca para escuchar en este teléfono",
+                            when {
+                                isTv && !tvLanIp.isNullOrBlank() ->
+                                    "Controlable desde el móvil • IP: $tvLanIp:${CypherTvConnectServer.DEFAULT_PORT}"
+                                isTv -> "Dispositivo activo • Altavoces de la TV"
+                                isLocalActive -> "Dispositivo activo • Altavoces del móvil"
+                                else -> "Toca para escuchar en este teléfono"
+                            },
                             color = if (isLocalActive) connectAccent else Color.White.copy(alpha = 0.45f),
                             fontSize = 12.sp
                         )

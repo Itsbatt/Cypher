@@ -88,6 +88,8 @@ import com.cypher.music.ui.components.PlaylistMosaicCover
 import com.cypher.music.ui.theme.IosDarkSurface
 import com.cypher.music.ui.theme.ResolvedThemeColors
 import com.cypher.music.ui.utils.AppHaptics
+import com.cypher.music.ui.utils.tvFocusHighlight
+import com.cypher.music.ui.utils.tvTextFieldFocusEscape
 import java.util.Locale
 
 @Composable
@@ -222,8 +224,8 @@ fun SearchScreen(
                     .clip(pillShape)
                     .background(IosDarkSurface.copy(alpha = 0.85f))
                     .border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = 0.12f),
+                        width = if (isSearchFocused) 2.dp else 1.dp,
+                        color = if (isSearchFocused) themeColors.accent else Color.White.copy(alpha = 0.12f),
                         shape = pillShape
                     )
                     .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -275,6 +277,14 @@ fun SearchScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .tvTextFieldFocusEscape(
+                                    onEnter = {
+                                        if (searchQuery.isNotBlank()) {
+                                            onExecuteSearch?.invoke(searchQuery)
+                                        }
+                                        focusManager.clearFocus()
+                                    }
+                                )
                                 .onFocusChanged { isSearchFocused = it.isFocused }
                         )
                     }
@@ -295,7 +305,9 @@ fun SearchScreen(
                                     AppHaptics.actionClick(themePrefs.hapticsEnabled)
                                     onQueryChange("")
                                 },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .tvFocusHighlight(accentColor = themeColors.accent, shape = CircleShape, focusedScale = 1.15f)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
@@ -311,7 +323,9 @@ fun SearchScreen(
                                 AppHaptics.actionClick(themePrefs.hapticsEnabled)
                                 startVoiceSearch()
                             },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier
+                                .size(28.dp)
+                                .tvFocusHighlight(accentColor = themeColors.accent, shape = CircleShape, focusedScale = 1.15f)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Mic,
@@ -645,6 +659,7 @@ fun SearchScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(96.dp)
+                                .tvFocusHighlight(accentColor = themeColors.accent, shape = catShape, focusedScale = 1.04f)
                                 .shadow(elevation = 4.dp, shape = catShape)
                                 .clip(catShape)
                                 .background(Brush.linearGradient(cat.gradientColors))
@@ -755,6 +770,7 @@ private fun RecentSearchChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
+            .tvFocusHighlight(accentColor = accentColor, shape = chipShape, focusedScale = 1.05f)
             .clip(chipShape)
             .background(IosDarkSurface.copy(alpha = 0.85f))
             .border(1.dp, Color.White.copy(alpha = 0.12f), chipShape)

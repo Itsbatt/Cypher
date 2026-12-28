@@ -49,6 +49,7 @@ import com.cypher.music.ui.theme.IosDarkBorder
 import com.cypher.music.ui.theme.IosDarkPill
 import com.cypher.music.ui.theme.ResolvedThemeColors
 import com.cypher.music.ui.utils.AppHaptics
+import com.cypher.music.ui.utils.tvFocusHighlight
 
 /**
  * Home. The header and the listening capsule are fixed; every other block is rendered in
@@ -141,6 +142,7 @@ fun ListenNowScreen(
                     iconSize = 24.dp,
                     contentDescription = "Ajustes y Perfil",
                     modifier = Modifier
+                        .tvFocusHighlight(accentColor = themeColors.accent, shape = CircleShape, focusedScale = 1.1f)
                         .shadow(elevation = 4.dp, shape = CircleShape)
                         .border(1.dp, IosDarkBorder, CircleShape)
                         .clickable {

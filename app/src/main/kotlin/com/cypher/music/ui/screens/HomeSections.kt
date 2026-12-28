@@ -50,6 +50,8 @@ import com.cypher.music.ui.theme.IosDarkCard
 import com.cypher.music.ui.theme.IosDarkPill
 import com.cypher.music.ui.theme.ResolvedThemeColors
 import com.cypher.music.ui.utils.AppHaptics
+import com.cypher.music.ui.utils.LocalIsTv
+import com.cypher.music.ui.utils.tvFocusHighlight
 
 @Composable
 private fun SectionTitle(text: String, themeColors: ResolvedThemeColors, modifier: Modifier = Modifier) {
@@ -104,14 +106,16 @@ fun HomeRecommendationsSection(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            itemsIndexed(topTracks) { index, track ->
+            itemsIndexed(topTracks, key = { _, track -> track.id }) { index, track ->
+                val isTv = LocalIsTv.current
                 val cardShape = RoundedCornerShape(22.dp)
                 val colors = gradientPalettes[index % gradientPalettes.size]
                 Box(
                     modifier = Modifier
                         .width(170.dp)
                         .height(230.dp)
-                        .shadow(elevation = 6.dp, shape = cardShape)
+                        .tvFocusHighlight(accentColor = themeColors.accent, shape = cardShape, focusedScale = 1.04f)
+                        .then(if (isTv) Modifier else Modifier.shadow(elevation = 6.dp, shape = cardShape))
                         .clip(cardShape)
                         .background(IosDarkCard)
                         .border(1.dp, Color.White.copy(alpha = 0.12f), cardShape)
@@ -127,7 +131,7 @@ fun HomeRecommendationsSection(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .blur(20.dp)
+                                .then(if (isTv) Modifier else Modifier.blur(20.dp))
                         )
                     } else {
                         Box(
@@ -228,10 +232,13 @@ fun HomeRecentsSection(
                 Column(
                     modifier = Modifier
                         .width(115.dp)
+                        .tvFocusHighlight(accentColor = themeColors.accent, shape = RoundedCornerShape(14.dp), focusedScale = 1.04f)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onPlayItem(item)
                         }
+                        .padding(3.dp)
                 ) {
                     ArtworkBox(
                         artworkUrl = item.displayArtworkUrl,
@@ -261,10 +268,11 @@ fun HomeRecentsSection(
 
 @Composable
 private fun ArtworkBox(artworkUrl: String?, contentDescription: String) {
+    val isTv = LocalIsTv.current
     Box(
         modifier = Modifier
             .size(115.dp)
-            .shadow(4.dp, RoundedCornerShape(14.dp))
+            .then(if (isTv) Modifier else Modifier.shadow(4.dp, RoundedCornerShape(14.dp)))
             .clip(RoundedCornerShape(14.dp))
             .background(IosDarkCard),
         contentAlignment = Alignment.Center
@@ -302,10 +310,13 @@ fun HomeFavoriteTracksSection(
                 Column(
                     modifier = Modifier
                         .width(115.dp)
+                        .tvFocusHighlight(accentColor = themeColors.accent, shape = RoundedCornerShape(14.dp), focusedScale = 1.04f)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onPlayTrack(track, tracks)
                         }
+                        .padding(3.dp)
                 ) {
                     ArtworkBox(artworkUrl = track.displayArtworkUrl, contentDescription = track.title)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -358,10 +369,14 @@ fun HomePlaylistsSection(
                 color = themeColors.accent,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable {
-                    AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                    onCreatePlaylist()
-                }
+                modifier = Modifier
+                    .tvFocusHighlight(accentColor = themeColors.accent, shape = RoundedCornerShape(8.dp), focusedScale = 1.06f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                        onCreatePlaylist()
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
         LazyRow(
@@ -372,10 +387,13 @@ fun HomePlaylistsSection(
                 Column(
                     modifier = Modifier
                         .width(115.dp)
+                        .tvFocusHighlight(accentColor = themeColors.accent, shape = RoundedCornerShape(14.dp), focusedScale = 1.04f)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onCreatePlaylist()
                         }
+                        .padding(3.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -424,10 +442,13 @@ fun HomePlaylistsSection(
                 Column(
                     modifier = Modifier
                         .width(115.dp)
+                        .tvFocusHighlight(accentColor = themeColors.accent, shape = RoundedCornerShape(14.dp), focusedScale = 1.04f)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onSelectPlaylist(playlist)
                         }
+                        .padding(3.dp)
                 ) {
                     PlaylistMosaicCover(
                         artworks = playlist.mosaicArtworks,
@@ -481,10 +502,13 @@ fun HomeFavoritePlaylistsSection(
                 Column(
                     modifier = Modifier
                         .width(115.dp)
+                        .tvFocusHighlight(accentColor = themeColors.accent, shape = RoundedCornerShape(14.dp), focusedScale = 1.04f)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onSelectPlaylist(playlist)
                         }
+                        .padding(3.dp)
                 ) {
                     PlaylistMosaicCover(
                         artworks = playlist.mosaicArtworks,
@@ -535,10 +559,13 @@ fun HomeQuickAccessSection(
                 Column(
                     modifier = Modifier
                         .width(96.dp)
+                        .tvFocusHighlight(accentColor = themeColors.accent, shape = RoundedCornerShape(14.dp), focusedScale = 1.04f)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onViewArtist(artist)
-                        },
+                        }
+                        .padding(3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     val artwork = tracks.firstOrNull { it.artist == artist }?.displayArtworkUrl
@@ -575,10 +602,13 @@ fun HomeQuickAccessSection(
                 Column(
                     modifier = Modifier
                         .width(96.dp)
+                        .tvFocusHighlight(accentColor = themeColors.accent, shape = RoundedCornerShape(14.dp), focusedScale = 1.04f)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onPlayTrack(track, tracks)
                         }
+                        .padding(3.dp)
                 ) {
                     Box(
                         modifier = Modifier

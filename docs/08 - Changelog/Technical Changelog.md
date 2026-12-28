@@ -2,7 +2,7 @@
 type: changelog
 status: active
 created: 2026-12-18
-updated: 2026-12-26
+updated: 2026-12-28
 ---
 
 # Technical Changelog
@@ -11,13 +11,19 @@ updated: 2026-12-26
 
 ---
 
-## 2026-12-26 — Android `v1.7.6` / PC `v1.7.4` (Rust)
+## 2026-12-28 — Android `v1.7.7` (Android TV + AutoBackup) y retirada de `desktop-rs`
+- **Android (`v1.7.7`, `versionCode 41`):**
+  - **Android TV / Leanback:** `LEANBACK_LAUNCHER`, `tv_banner.png`, detección `isAndroidTv()` + `LocalIsTv`, navegación lateral `CypherTvNavRail`, foco D-pad global (`TvFocusIndication`, `tvFocusHighlight`, `tvTextFieldFocusEscape`), controles de mando en `MainActivity`, servidor LAN `CypherTvConnectServer` (puerto `8484`, `SO_REUSEADDR` antes de `bind`, volumen redondeado) y reproducción *ExoPlayer audio-only first* en `MusicPlayerManager.kt`.
+  - **Android Auto & Connect:** Toggle de favorito en `CypherMediaLibraryCallback.kt`, `onJumpToQueueIndex` en `CypherForwardingPlayer.kt` y reconexión en un toque `reconnectLastPc` en `CypherConnectManager.kt`.
+  - **Estabilidad y utilidades:** `AutoBackupManager.kt`, `SearchTextMatcher.kt` (+ `SearchTextMatcherAndAutoBackupTest.kt`), `LibraryDetailViews.kt`, `baseline-prof.txt` y `collectAsStateWithLifecycle`.
+- **Windows PC:** Eliminación completa del experimento `desktop-rs` (Rust) y de la release `pc-v1.7.4`; `:desktop` (Kotlin/Compose) queda como cliente oficial único (`pc-v1.7.3`).
+
+## 2026-12-26 — Android `v1.7.6`
 - **Android (`v1.7.6`, `versionCode 40`):**
   - **Android Auto:** Arranque en frío sin `MainActivity` pasando directamente a stream `ExoPlayer` + watchdog con espera encadenada (`MusicPlayerManager.kt`, `IFramePlaybackController.kt`); `onSearch`/`onGetSearchResult`, `onPlaybackResumption`, orden real por `position`, resolución de pistas locales `MediaStore` y recientes no guardadas en `tracks`, eliminación de URI `cypher://` y paginación segura en `Long` (`CypherMediaLibraryCallback.kt`); overrides `setPlayWhenReady`, `seekTo(Int, Long)` y guarda `setMediaItems` (`CypherForwardingPlayer.kt`). Suite de 24 pruebas aisladas en `AndroidAutoIsolatedTest.kt`.
   - **Rendimiento y build:** Inicialización diferida de `yt-dlp`/`FFmpeg` y caché Coil RGB_565 (`CypherApplication.kt`), caché de géneros locales (`LocalMusicRepository.kt`), fase *Draw* sin recomposición en `LiquidGlass.kt`, y soporte `cypherCodename` en `app/build.gradle.kts`.
-- **Windows PC (`pc-v1.7.4` — Rust nativo en `desktop-rs/`):**
-  - Reescritura completa en Rust (`crates/cypher-core` + `crates/cypher-desktop`): interfaz `iced 0.13` + `wgpu` (shader Liquid Glass WGSL), audio nativo `symphonia` (MP3/FLAC/OGG/Opus/M4A/WAV) + `cpal`/WASAPI con EQ 10 bandas y Bass Boost, YouTube en ventana WebView2 bajo demanda, SMTC WinRT, Discord RPC, GlobalHotkeys, SystemTray, SingleInstance, Cypher Connect LAN, `.cypherpack` bidireccional, importación Spotify/YTM, Wrapped y empaquetado portable (`CypherMusic-1.7.4-windows-portable.zip`).
-  - `:desktop` (JVM): centralización de atajos de teclado respetando foco de texto (`KeyboardShortcuts.kt` + `KeyboardShortcutsTest.kt`) y mejoras de portadas/UI.
+- **Windows PC (`:desktop` JVM):**
+  - Centralización de atajos de teclado respetando foco de texto (`KeyboardShortcuts.kt` + `KeyboardShortcutsTest.kt`) y mejoras de portadas/UI.
 - **Shared (`:shared`):** Caché de normalización de artistas en `RecommendationDiversifier.kt`.
 
 ## 2026-12-24 — Android `v1.7.5` / PC `v1.7.3`

@@ -25,8 +25,11 @@ fun rememberCypherWidthClass(): CypherWidthClass {
 
 /** Widest a single column of content should get before it starts to stretch. */
 @Composable
-fun cypherContentMaxWidth(): Dp = when (rememberCypherWidthClass()) {
-    CypherWidthClass.COMPACT -> Dp.Infinity
-    CypherWidthClass.MEDIUM -> 760.dp
-    CypherWidthClass.EXPANDED -> 900.dp
+fun cypherContentMaxWidth(): Dp {
+    if (LocalIsTv.current) return Dp.Infinity
+    return when (rememberCypherWidthClass()) {
+        CypherWidthClass.COMPACT -> Dp.Infinity
+        CypherWidthClass.MEDIUM -> 760.dp
+        CypherWidthClass.EXPANDED -> 900.dp
+    }
 }

@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -46,6 +49,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.cypher.music.ui.theme.ResolvedThemeColors
+import com.cypher.music.ui.utils.LocalIsTv
+import com.cypher.music.ui.utils.tvFocusHighlight
+import com.cypher.music.ui.utils.tvTextFieldFocusEscape
 
 /**
  * Shared profile dialog. Used non-dismissible for first-launch onboarding and
@@ -61,7 +67,16 @@ fun UsernameDialog(
     onConfirm: (name: String, avatarUri: Uri?, clearAvatar: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var name by remember(currentName) { mutableStateOf(currentName) }
+    val isTv = LocalIsTv.current
+    val defaultName = if (currentName.isBlank() && isOnboarding && isTv) "Cypher TV" else currentName
+    var name by remember(currentName, isTv) { mutableStateOf(defaultName) }
+    val confirmFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTv, isOnboarding) {
+        if (isTv && isOnboarding) {
+            kotlinx.coroutines.delay(150)
+            runCatching { confirmFocusRequester.requestFocus() }
+        }
+    }
     var pickedAvatarUri by remember(currentAvatarUri) { mutableStateOf<Uri?>(null) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var clearAvatar by remember(currentAvatarUri) { mutableStateOf(false) }
@@ -223,7 +238,11 @@ fun UsernameDialog(
                         onDone = { if (canSave) onConfirm(name, pickedAvatarUri, clearAvatar) }
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvTextFieldFocusEscape(
+                            onEnter = { if (canSave) onConfirm(name, pickedAvatarUri, clearAvatar) }
+                        )
                 )
 
                 Spacer(modifier = Modifier.height(24.dp))
@@ -251,7 +270,14 @@ fun UsernameDialog(
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.padding(start = 8.dp)
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .focusRequester(confirmFocusRequester)
+                            .tvFocusHighlight(
+                                accentColor = Color.White,
+                                shape = RoundedCornerShape(12.dp),
+                                focusedScale = 1.05f
+                            )
                     ) {
                         Text(
                             text = if (isOnboarding) "Empezar" else "Guardar",

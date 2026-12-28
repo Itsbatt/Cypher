@@ -29,7 +29,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -79,8 +79,8 @@ fun DownloadsSectionView(
 ) {
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val trackProgress by MediaCacheManager.downloadProgressMap.collectAsState()
-    val playlistProgress by MediaCacheManager.playlistProgressMap.collectAsState()
+    val trackProgress by MediaCacheManager.downloadProgressMap.collectAsStateWithLifecycle()
+    val playlistProgress by MediaCacheManager.playlistProgressMap.collectAsStateWithLifecycle()
 
     val uniquePlaylists = remember(downloadedPlaylists) {
         downloadedPlaylists.distinctBy { it.playlist.id }

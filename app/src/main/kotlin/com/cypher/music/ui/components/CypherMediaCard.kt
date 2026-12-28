@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,7 @@ import coil.compose.AsyncImage
 import com.cypher.music.ui.theme.IosDarkCard
 import com.cypher.music.ui.theme.IosDarkTextPrimary
 import com.cypher.music.ui.theme.IosDarkTextSecondary
+import com.cypher.music.ui.utils.tvFocusHighlight
 
 @Composable
 fun CypherMediaCard(
@@ -37,7 +39,10 @@ fun CypherMediaCard(
     Column(
         modifier = modifier
             .width(cardSize)
+            .tvFocusHighlight(shape = RoundedCornerShape(14.dp), focusedScale = 1.04f)
+            .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
+            .padding(4.dp)
     ) {
         AsyncImage(
             model = imageUrl,

@@ -11,12 +11,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
 import com.cypher.music.R
 import com.cypher.music.data.room.CypherDatabase
 import com.cypher.music.data.room.dbRead
@@ -27,6 +29,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
+import java.text.Normalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -38,8 +41,29 @@ import kotlinx.coroutines.launch
 internal class CypherMediaLibraryCallback(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val onPlayTracks: (Track, List<Track>) -> Unit
+    private val onPlayTracks: (Track, List<Track>) -> Unit,
+    private val isCurrentTrackFavorite: () -> Boolean = { false },
+    private val onToggleFavoriteCurrent: (() -> Boolean)? = null
 ) : MediaLibrarySession.Callback {
+
+    companion object {
+        const val CUSTOM_ACTION_TOGGLE_FAVORITE = "com.cypher.music.ACTION_TOGGLE_FAVORITE"
+
+        private val COMBINING_MARKS = Regex("\\p{Mn}+")
+
+        internal fun normalizeForSearch(text: String): String =
+            COMBINING_MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase().trim()
+    }
+
+    internal fun buildFavoriteButton(isFavorite: Boolean): CommandButton {
+        val icon = if (isFavorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
+        val label = if (isFavorite) "Quitar de favoritas" else "Añadir a favoritas"
+        return CommandButton.Builder(icon)
+            .setDisplayName(label)
+            .setSessionCommand(SessionCommand(CUSTOM_ACTION_TOGGLE_FAVORITE, Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_OVERFLOW, CommandButton.SLOT_FORWARD_SECONDARY)
+            .build()
+    }
 
     private fun createMediaItemFromTrack(t: Track): MediaItem {
         val uri = if (t.sourceType == AudioSourceType.LOCAL && !t.path.isNullOrEmpty() && File(t.path).exists()) {
@@ -396,6 +420,7 @@ internal class CypherMediaLibraryCallback(
             .add(SessionCommand(SessionCommand.COMMAND_CODE_LIBRARY_GET_ITEM))
             .add(SessionCommand(SessionCommand.COMMAND_CODE_LIBRARY_SEARCH))
             .add(SessionCommand(SessionCommand.COMMAND_CODE_LIBRARY_GET_SEARCH_RESULT))
+            .add(SessionCommand(CUSTOM_ACTION_TOGGLE_FAVORITE, Bundle.EMPTY))
             .build()
         val availablePlayerCommands = connectionResult.availablePlayerCommands.buildUpon()
             .addAll(
@@ -412,7 +437,35 @@ internal class CypherMediaLibraryCallback(
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
             .setAvailableSessionCommands(availableSessionCommands)
             .setAvailablePlayerCommands(availablePlayerCommands)
+            .setCustomLayout(ImmutableList.of(buildFavoriteButton(isCurrentTrackFavorite())))
             .build()
+    }
+
+    override fun onCustomCommand(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        customCommand: SessionCommand,
+        args: Bundle
+    ): ListenableFuture<SessionResult> {
+        if (customCommand.customAction == CUSTOM_ACTION_TOGGLE_FAVORITE) {
+            val nowLiked = onToggleFavoriteCurrent?.invoke() ?: run {
+                val trackId = session.player.currentMediaItem?.mediaId ?: return@run false
+                dbRead {
+                    val dao = CypherDatabase.getInstance(context).trackDao()
+                    val existing = dao.getTrackById(trackId) ?: return@dbRead false
+                    val next = !existing.isLiked
+                    dao.setFavorite(trackId, next, System.currentTimeMillis())
+                    next
+                }
+            }
+            scope.launch(Dispatchers.Main) {
+                runCatching {
+                    session.setCustomLayout(ImmutableList.of(buildFavoriteButton(nowLiked)))
+                }
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+        return super.onCustomCommand(session, controller, customCommand, args)
     }
 
     override fun onSearch(
@@ -448,15 +501,33 @@ internal class CypherMediaLibraryCallback(
 
     private fun searchLibraryItems(rawQuery: String): List<MediaItem> {
         val query = rawQuery.trim()
-        if (query.isEmpty()) return emptyList()
+        val normQuery = normalizeForSearch(query)
+        if (normQuery.isEmpty()) return emptyList()
         val results = mutableListOf<MediaItem>()
         try {
             val roomDb = CypherDatabase.getInstance(context)
-            val tracks = dbRead { roomDb.trackDao().searchTracks(query).map { it.toDomain() } }
-            for (t in tracks) {
-                results.add(createMediaItemFromTrack(t))
+            val seenTrackIds = HashSet<String>()
+            val sqlTracks = dbRead { roomDb.trackDao().searchTracks(query).map { it.toDomain() } }
+            for (t in sqlTracks) {
+                if (seenTrackIds.add(t.id)) results.add(createMediaItemFromTrack(t))
             }
-            val playlists = dbRead { roomDb.playlistDao().searchPlaylists(query) }
+            // Accent-insensitive fallback across library (e.g. "musica" matches "Música")
+            val allFavoritesAndLibrary = dbRead {
+                roomDb.trackDao().getIdAndNames().filter { tuple ->
+                    !seenTrackIds.contains(tuple.id) && (
+                        normalizeForSearch(tuple.title).contains(normQuery) ||
+                            normalizeForSearch(tuple.artist).contains(normQuery)
+                        )
+                }.mapNotNull { roomDb.trackDao().getTrackById(it.id)?.toDomain() }
+            }
+            for (t in allFavoritesAndLibrary) {
+                if (seenTrackIds.add(t.id)) results.add(createMediaItemFromTrack(t))
+            }
+            val playlists = dbRead {
+                roomDb.playlistDao().getAllPlaylists().filter { pl ->
+                    normalizeForSearch(pl.name ?: "").contains(normQuery)
+                }
+            }
             for (pl in playlists) {
                 val count = dbRead { roomDb.playlistDao().getTrackCount(pl.id) }
                 results.add(

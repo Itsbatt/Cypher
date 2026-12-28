@@ -80,7 +80,7 @@ fun BrowseScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                items(collections) { col ->
+                items(collections, key = { it.title }, contentType = { "editorial_card" }) { col ->
                     Box(
                         modifier = Modifier
                             .width(250.dp)
@@ -148,7 +148,7 @@ fun BrowseScreen(
             )
         }
 
-        items(popularTracks.take(8)) { track ->
+        items(popularTracks.take(8), key = { "pop_${it.id}" }, contentType = { "track_row" }) { track ->
             CypherTrackRow(
                 track = track,
                 isPlaying = track.id == currentTrackId,

@@ -656,11 +656,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    data class UndoAction(val message: String, val onUndo: () -> Unit)
+
+    private val _undoAction = MutableStateFlow<UndoAction?>(null)
+    val undoAction: StateFlow<UndoAction?> = _undoAction.asStateFlow()
+
+    fun performUndo() {
+        val action = _undoAction.value ?: return
+        _undoAction.value = null
+        action.onUndo()
+    }
+
+    fun dismissUndo() {
+        _undoAction.value = null
+    }
+
     fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
         viewModelScope.launch {
+            val previousPlaylist = playlistRepository.getPlaylistById(playlistId)
+            val previousTracks = previousPlaylist?.tracks.orEmpty()
+            val removedTrack = previousTracks.firstOrNull { it.id == trackId }
             playlistRepository.removeTrackFromPlaylist(playlistId, trackId)
             if (_selectedPlaylist.value?.id == playlistId) {
                 _selectedPlaylist.value = playlistRepository.getPlaylistById(playlistId)
+            }
+            if (removedTrack != null) {
+                _undoAction.value = UndoAction("Quitada «${removedTrack.title}»") {
+                    viewModelScope.launch {
+                        playlistRepository.addTracksToPlaylist(playlistId, listOf(removedTrack))
+                        if (previousTracks.isNotEmpty()) {
+                            playlistRepository.reorderTracks(playlistId, previousTracks)
+                        }
+                        if (_selectedPlaylist.value?.id == playlistId) {
+                            _selectedPlaylist.value = playlistRepository.getPlaylistById(playlistId)
+                        }
+                    }
+                }
             }
         }
     }
@@ -951,8 +982,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearQueue() {
-        if (connectManager.isRemoteActive.value && connectManager.isConnected.value) connectManager.clearRemoteQueue()
-        else playerManager.clearQueue()
+        if (connectManager.isRemoteActive.value && connectManager.isConnected.value) {
+            connectManager.clearRemoteQueue()
+        } else {
+            val previousState = playerManager.state.value
+            val previousQueue = previousState.queue
+            val previousTrack = previousState.currentTrack
+            playerManager.clearQueue()
+            if (previousQueue.size > 1 && previousTrack != null) {
+                _undoAction.value = UndoAction("Cola vaciada (${previousQueue.size} canciones)") {
+                    playerManager.playTrack(previousTrack, previousQueue, previousState.currentPositionMs)
+                }
+            }
+        }
     }
 
     fun retryDownload(track: Track) = MediaCacheManager.retryDownload(getApplication(), track)

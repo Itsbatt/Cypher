@@ -37,6 +37,7 @@ import com.cypher.music.data.ShaderColorMode
 import com.cypher.music.ui.theme.AmbientArtworkColors
 import com.cypher.music.ui.theme.IosDarkBackground
 import com.cypher.music.ui.theme.LocalReducedMotion
+import com.cypher.music.ui.utils.LocalIsTv
 
 // High-performance solid surface modifier (Anti-Glassmorphism container)
 fun Modifier.liquidGlass(
@@ -177,11 +178,9 @@ fun LiquidGlassBackground(
         }
     }
 
-    // Reduced motion (adjustment in Settings or the system accessibility setting),
-    // paused playback or a backgrounded window: no AGSL shader and no drifting
-    // animation, just the palette frozen in place. This is the battery saver for the
-    // 60 fps `setRequestedFrameRate` loop.
-    if (LocalReducedMotion.current || !animate || !isWindowResumed()) {
+    // Reduced motion, Android TV (1080p Mali GPUs), paused playback or a backgrounded
+    // window: draw the artwork-driven palette once via drawWithCache with no 60 Hz shader loop.
+    if (LocalReducedMotion.current || LocalIsTv.current || !animate || !isWindowResumed()) {
         StaticLiquidGlassRenderer(
             col1 = col1,
             col2 = col2,

@@ -27,8 +27,6 @@ keystore.properties
 
 # artefactos locales de compilacion y estado de la CLI (no versionar)
 build-output/
-desktop-rs/target/
-desktop-rs/dist/
 
 # Scratch: captures, logs and drivers used while testing.
 .tmp/

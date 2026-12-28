@@ -1,0 +1,20 @@
+# Cypher Android Baseline Profile — hot startup, Compose UI, Room, and Media3 paths
+HSPLcom/cypher/music/CypherApplication;->**(**)**
+HSPLcom/cypher/music/MainActivity;->**(**)**
+HSPLcom/cypher/music/ui/main/MainScreenKt;->**(**)**
+HSPLcom/cypher/music/ui/main/MainViewModel;->**(**)**
+HSPLcom/cypher/music/ui/screens/ListenNowScreenKt;->**(**)**
+HSPLcom/cypher/music/ui/screens/LibraryScreenKt;->**(**)**
+HSPLcom/cypher/music/ui/components/CypherTrackRowKt;->**(**)**
+HSPLcom/cypher/music/ui/components/CypherMiniPlayerKt;->**(**)**
+HSPLcom/cypher/music/ui/components/CypherNowPlayingModalKt;->**(**)**
+HSPLcom/cypher/music/ui/components/LiquidGlassKt;->**(**)**
+HSPLcom/cypher/music/playback/MusicPlayerManager;->**(**)**
+HSPLcom/cypher/music/playback/CypherForwardingPlayer;->**(**)**
+HSPLcom/cypher/music/playback/CypherMediaLibraryCallback;->**(**)**
+HSPLcom/cypher/music/service/PlaybackService;->**(**)**
+HSPLcom/cypher/music/data/PlaylistRepository;->**(**)**
+HSPLcom/cypher/music/data/room/CypherDatabase;->**(**)**
+HSPLcom/cypher/music/data/room/CypherDatabase_Impl;->**(**)**
+HSPLandroidx/media3/exoplayer/ExoPlayerImpl;->**(**)**
+HSPLandroidx/media3/session/MediaLibraryService;->**(**)**

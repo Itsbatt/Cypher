@@ -52,7 +52,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -121,8 +121,8 @@ fun PlaylistDetailScreen(
         val coverPicker = androidx.activity.compose.rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
         ) { picked -> picked?.let { onChangeCover(playlist.id, it) } }
-        val playlistProgressMap by MediaCacheManager.playlistProgressMap.collectAsState()
-        val downloadedTrackIds by MediaCacheManager.downloadedTrackIds.collectAsState()
+        val playlistProgressMap by MediaCacheManager.playlistProgressMap.collectAsStateWithLifecycle()
+        val downloadedTrackIds by MediaCacheManager.downloadedTrackIds.collectAsStateWithLifecycle()
         val isDownloadingPlaylist = playlistProgressMap.containsKey(playlist.id)
         val playlistProgress = playlistProgressMap[playlist.id]
         val isFullyDownloaded = remember(playlist.tracks, downloadedTrackIds) {

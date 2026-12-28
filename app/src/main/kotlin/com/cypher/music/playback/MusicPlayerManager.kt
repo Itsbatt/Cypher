@@ -29,6 +29,7 @@ import com.cypher.music.data.room.toDomain
 import com.cypher.music.model.AudioSourceType
 import com.cypher.music.model.Track
 import com.cypher.music.service.PlaybackService
+import com.cypher.music.ui.utils.isAndroidTv
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -443,7 +444,8 @@ class MusicPlayerManager(private val context: Context) {
         onSeekToFraction = { fraction -> seekToProgress(fraction) },
         onPlayNext = { playNext() },
         onPlayPrevious = { playPrevious() },
-        onTogglePlayPause = { togglePlayPause() }
+        onTogglePlayPause = { togglePlayPause() },
+        onJumpToQueueIndex = { index -> jumpToQueueIndex(index) }
     )
 
     // 4. Android System MediaLibrarySession (Android Auto & MediaSession compatible)
@@ -466,7 +468,26 @@ class MusicPlayerManager(private val context: Context) {
         val libraryCallback = CypherMediaLibraryCallback(
             context = context,
             scope = scope,
-            onPlayTracks = { track, queue -> playTrack(track, queue) }
+            onPlayTracks = { track, queue -> playTrack(track, queue) },
+            isCurrentTrackFavorite = {
+                val trackId = _state.value.currentTrack?.id ?: return@CypherMediaLibraryCallback false
+                com.cypher.music.data.room.dbRead {
+                    com.cypher.music.data.room.CypherDatabase.getInstance(context)
+                        .trackDao().getTrackById(trackId)?.isLiked == true
+                }
+            },
+            onToggleFavoriteCurrent = {
+                val track = _state.value.currentTrack ?: return@CypherMediaLibraryCallback false
+                com.cypher.music.data.room.dbRead {
+                    val dao = com.cypher.music.data.room.CypherDatabase.getInstance(context).trackDao()
+                    val existing = dao.getTrackById(track.id)
+                    val nextLiked = !(existing?.isLiked ?: track.isLiked)
+                    if (existing != null) {
+                        dao.setFavorite(track.id, nextLiked, System.currentTimeMillis())
+                    }
+                    nextLiked
+                }
+            }
         )
 
         mediaLibrarySession = MediaLibrarySession.Builder(context, forwardingPlayer, libraryCallback)
@@ -790,6 +811,30 @@ class MusicPlayerManager(private val context: Context) {
                 .build()
             loader.enqueue(request)
         }
+        // On Android TV we stream audio-only via ExoPlayer (avoiding the TV's buggy
+        // hardware video decoder). Pre-resolve the next track's audio URL in the
+        // background so track transitions are near-instant.
+        if (context.isAndroidTv() && nextTrack.sourceType == AudioSourceType.YOUTUBE) {
+            val nextVid = extractVideoId(nextTrack.streamUrl.ifEmpty { nextTrack.id })
+            val existing = streamUrlPrecacheMap[nextVid]
+            val alreadyFresh = existing != null && StreamUrlPolicy.isFresh(existing.resolvedAtMs, System.currentTimeMillis())
+            if (nextVid.isNotBlank() && !alreadyFresh) {
+                precacheJob?.cancel()
+                precacheJob = scope.launch(Dispatchers.IO) {
+                    runCatching {
+                        MediaCacheManager.ensureInitialized(context)
+                        val resolved = kotlinx.coroutines.withTimeoutOrNull(18_000L) {
+                            com.cypher.music.network.streaming.StreamResolvers.resolve(nextVid)
+                        }
+                        if (resolved != null && resolved.url.isNotBlank()) {
+                            MediaCacheManager.registerStreamUserAgent(resolved.url, resolved.userAgent)
+                            streamUrlPrecacheMap[nextVid] = CachedStreamUrl(resolved.url, System.currentTimeMillis())
+                            Log.d("AppleMusicPlayer", "TV precached audio-only stream for next track: $nextVid")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -847,13 +892,25 @@ class MusicPlayerManager(private val context: Context) {
      * path so the queue keeps moving.
      */
     private fun recoverFromStall(track: Track, positionMs: Long) {
+        val videoId = extractVideoId(track.streamUrl.ifEmpty { track.id })
         if (stallReloadTrackId == track.id) {
+            if (exoFallbackTrackId != track.id && track.sourceType == AudioSourceType.YOUTUBE) {
+                exoFallbackTrackId = track.id
+                Log.w("AppleMusicPlayer", "Playback clock stalled again at ${positionMs}ms; switching $videoId to audio-only ExoPlayer")
+                val meta = MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setAlbumTitle(track.album)
+                    .setArtworkUri(track.artworkUrl?.let { Uri.parse(it) })
+                    .build()
+                startStreamingViaExo(track, videoId, loadAttemptToken, meta, positionMs)
+                return
+            }
             stallReloadTrackId = null
             onTrackLoadFailed(track, "playback clock stalled at ${positionMs}ms")
             return
         }
         stallReloadTrackId = track.id
-        val videoId = extractVideoId(track.streamUrl.ifEmpty { track.id })
         Log.w("AppleMusicPlayer", "Playback clock stalled at ${positionMs}ms; reloading $videoId")
         _state.update { it.copy(isBuffering = true) }
         iframeController.loadVideo(videoId, positionMs)
@@ -907,11 +964,16 @@ class MusicPlayerManager(private val context: Context) {
         // IFrame stayed cued, no ENDED event arrived, and the queue froze. Now the
         // buffering state only ends on a real PLAYING/READY event; if the start
         // never happens the track is reloaded once and then skipped honestly.
+        val preferAudioOnlyExo = context.isAndroidTv()
         val loadToken = ++loadAttemptToken
         bufferingWatchdogJob?.cancel()
         bufferingWatchdogJob = scope.launch {
             val streaming = track.sourceType == AudioSourceType.YOUTUBE && !isPlayingOffline
-            val deadline = if (streaming) STREAM_START_DEADLINE_MS else LOCAL_START_DEADLINE_MS
+            val deadline = when {
+                streaming && preferAudioOnlyExo -> 22_000L
+                streaming -> STREAM_START_DEADLINE_MS
+                else -> LOCAL_START_DEADLINE_MS
+            }
             val started = awaitTrackStart(loadToken, deadline)
             if (!started && !iframeController.userPausedDuringLoad && loadToken == loadAttemptToken) {
                 if (streaming) {
@@ -944,7 +1006,9 @@ class MusicPlayerManager(private val context: Context) {
                             "IFrame did not start for '${track.title}'; falling back to ExoPlayer stream"
                         )
                         startStreamingViaExo(track, videoId, loadToken, watchdogMeta, _playbackPositionMs.value)
-                        val exoStarted = awaitTrackStart(loadToken, deadline)
+                        // ExoPlayer fallback may lazily initialize yt-dlp on first use, so wait
+                        // longer than startStreamingViaExo's resolution timeout.
+                        val exoStarted = awaitTrackStart(loadToken, 22_000L)
                         if (exoStarted || iframeController.userPausedDuringLoad || loadToken != loadAttemptToken) {
                             return@launch
                         }
@@ -1024,6 +1088,12 @@ class MusicPlayerManager(private val context: Context) {
                     exoFallbackTrackId = track.id
                     Log.i("AppleMusicPlayer", "Headless playback for $videoId (no WebView); using ExoPlayer stream directly")
                     startStreamingViaExo(track, videoId, loadToken, metadata, safeStartMs)
+                } else if (preferAudioOnlyExo) {
+                    // Android TV: prefer audio-only ExoPlayer so the TV's weak hardware video
+                    // decoder (OMX/AV1) is never invoked. Automatically falls back to IFrame
+                    // inside startStreamingViaExo if no direct audio URL can be resolved.
+                    Log.i("AppleMusicPlayer", "Android TV audio-only ExoPlayer-first for $videoId")
+                    startStreamingViaExo(track, videoId, loadToken, metadata, safeStartMs)
                 } else {
                     iframeController.prepareVideoLoad(videoId)
                     Log.d("AppleMusicPlayer", "Target YouTube videoId: $videoId (IFrame-first)")
@@ -1096,7 +1166,10 @@ class MusicPlayerManager(private val context: Context) {
                 ?.url
             val resolved = if (cachedUrl != null) null else try {
                 withContext(Dispatchers.IO) {
-                    kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    // Ensure yt-dlp is initialized lazily before Tier 2/3 fallback runs;
+                    // CypherApplication defers init on startup for faster cold boot.
+                    MediaCacheManager.ensureInitialized(context)
+                    kotlinx.coroutines.withTimeoutOrNull(18_000L) {
                         com.cypher.music.network.streaming.StreamResolvers.resolve(videoId)
                     }
                 }

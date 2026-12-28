@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,7 +36,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,8 +85,8 @@ fun CypherContextMenu(
     val themePrefs = LocalThemePreferences.current
     val glassConfig = themePrefs.liquidGlassConfig
     val blurRadiusDp = if (glassConfig.isEnabled) (24f * glassConfig.distortionScale.coerceIn(0.6f, 1.8f)).dp else 0.dp
-    val downloadProgressMap by MediaCacheManager.downloadProgressMap.collectAsState()
-    val downloadedTrackIds by MediaCacheManager.downloadedTrackIds.collectAsState()
+    val downloadProgressMap by MediaCacheManager.downloadProgressMap.collectAsStateWithLifecycle()
+    val downloadedTrackIds by MediaCacheManager.downloadedTrackIds.collectAsStateWithLifecycle()
 
     val isDownloading = downloadProgressMap.containsKey(track.id)
     val progressFraction = downloadProgressMap[track.id] ?: 0f
@@ -108,6 +110,7 @@ fun CypherContextMenu(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 36.dp)
             ) {

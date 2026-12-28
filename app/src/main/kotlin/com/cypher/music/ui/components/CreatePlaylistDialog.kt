@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.cypher.music.ui.utils.tvTextFieldFocusEscape
 import com.cypher.music.data.PlaylistSync
 import com.cypher.music.model.Track
 
@@ -95,7 +96,9 @@ fun CreatePlaylistDialog(
                         cursorColor = accentColor
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvTextFieldFocusEscape()
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -115,7 +118,9 @@ fun CreatePlaylistDialog(
                         cursorColor = accentColor
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvTextFieldFocusEscape()
                 )
 
                 Spacer(modifier = Modifier.height(24.dp))

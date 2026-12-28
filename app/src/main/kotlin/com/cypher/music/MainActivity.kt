@@ -19,12 +19,15 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.cypher.music.data.ShortcutAction
 import com.cypher.music.ui.components.CypherTab
 import com.cypher.music.ui.main.MainViewModel
 import com.cypher.music.ui.theme.CypherTheme
+import com.cypher.music.ui.utils.LocalIsTv
+import com.cypher.music.ui.utils.isAndroidTv
 import com.cypher.music.wrapped.WrappedScheduler
 
 class MainActivity : ComponentActivity() {
@@ -56,13 +59,20 @@ class MainActivity : ComponentActivity() {
         requestRequiredPermissions()
         handleIncomingIntent(intent)
 
+        val runningOnTv = isAndroidTv()
+        if (runningOnTv) {
+            com.cypher.music.playback.CypherTvConnectServer.getInstance(this).start()
+        }
+
         setContent {
-            CypherTheme(darkTheme = true) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    MainNavigation()
+            CompositionLocalProvider(LocalIsTv provides runningOnTv) {
+                CypherTheme(darkTheme = true) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        MainNavigation()
+                    }
                 }
             }
         }
@@ -84,6 +94,28 @@ class MainActivity : ComponentActivity() {
             if (connect.isRemoteActive.value && connect.isConnected.value) {
                 val delta = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 0.05f else -0.05f
                 connect.adjustVolumeBy(delta)
+                return true
+            }
+        }
+        when (keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                viewModel.togglePlayPause()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                if (!viewModel.playerState.value.isPlaying) viewModel.togglePlayPause()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> {
+                if (viewModel.playerState.value.isPlaying) viewModel.togglePlayPause()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                viewModel.playNext()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                viewModel.playPrevious()
                 return true
             }
         }

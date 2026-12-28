@@ -39,7 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +72,9 @@ import com.cypher.music.ui.theme.IosDarkCard
 import com.cypher.music.ui.theme.IosDarkSeparator
 import com.cypher.music.ui.theme.IosDarkTextPrimary
 import com.cypher.music.ui.theme.IosDarkTextSecondary
+import com.cypher.music.ui.utils.tvFocusHighlight
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -95,23 +98,33 @@ fun CypherTrackRow(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // The real playback state lives in MusicPlayerManager; screens pass whether this
-    // row is the selected track, not whether audio is actually running.
-    val playerState by MusicPlayerManager.getInstance(context).state.collectAsState()
-    val isCurrentTrack = isPlaying || TrackRowPlayback.isCurrent(track.id, playerState.currentTrack?.id)
-    val isActivelyPlaying = TrackRowPlayback.isActivelyPlaying(
-        rowTrackId = track.id,
-        currentTrackId = playerState.currentTrack?.id,
-        isPlaying = playerState.isPlaying
-    )
+    // Subscribe only to this row's active/playing booleans so unrelated playback ticks
+    // do not recompose every visible row in a LazyColumn (critical on low-end TVs).
+    val playerManager = remember(context) { MusicPlayerManager.getInstance(context) }
+    val rowPlaybackState by remember(track.id, playerManager) {
+        playerManager.state
+            .map { state ->
+                val currentId = state.currentTrack?.id
+                TrackRowPlayback.isCurrent(track.id, currentId) to
+                    TrackRowPlayback.isActivelyPlaying(track.id, currentId, state.isPlaying)
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false to false)
+    val isCurrentTrack = isPlaying || rowPlaybackState.first
+    val isActivelyPlaying = rowPlaybackState.second
 
-    val downloadProgressMap by MediaCacheManager.downloadProgressMap.collectAsState()
-    val downloadedTrackIds by MediaCacheManager.downloadedTrackIds.collectAsState()
-
-    val isDownloading = downloadProgressMap.containsKey(track.id)
-    val downloadProgress = downloadProgressMap[track.id] ?: 0f
+    val isDownloading by remember(track.id) {
+        MediaCacheManager.downloadProgressMap
+            .map { it.containsKey(track.id) }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
+    val isDownloadedFromCache by remember(track.id) {
+        MediaCacheManager.downloadedTrackIds
+            .map { it.contains(track.id) }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
     // Driven by the reactive set (synced at app start) so drawing a row never touches disk.
-    val isDownloaded = track.isDownloaded || downloadedTrackIds.contains(track.id)
+    val isDownloaded = track.isDownloaded || isDownloadedFromCache
 
     val offsetX = remember { Animatable(0f) }
     val density = LocalDensity.current
@@ -200,6 +213,12 @@ fun CypherTrackRow(
                         } else {
                             Modifier
                         }
+                    )
+                    .tvFocusHighlight(
+                        accentColor = accentColor,
+                        shape = RoundedCornerShape(12.dp),
+                        focusedScale = 1.015f,
+                        borderWidth = 2.dp
                     )
                     .combinedClickable(
                         onClick = onClick,
@@ -349,7 +368,9 @@ fun CypherTrackRow(
             // More Options Icon
             IconButton(
                 onClick = { showContextMenu = true },
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier
+                    .size(34.dp)
+                    .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.1f)
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreHoriz,

@@ -51,8 +51,8 @@ fun UpdateBanner(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xF21E1B24))
-            .border(1.dp, accentColor.copy(alpha = 0.32f), RoundedCornerShape(20.dp))
+            .background(Color(0xFF1A1722))
+            .border(1.dp, accentColor.copy(alpha = 0.40f), RoundedCornerShape(20.dp))
             .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.Top) {

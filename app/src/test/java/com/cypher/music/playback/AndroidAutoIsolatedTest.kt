@@ -814,4 +814,123 @@ class AndroidAutoIsolatedTest {
             started || fellBackToExo
         )
     }
+
+    @Test
+    fun t25_forwardingPlayer_exposes_full_queue_timeline_and_jumps_on_seekTo() {
+        val player = ExoPlayer.Builder(context).build().also { exoPlayer = it }
+        val q = listOf(
+            Track(id = "t1", title = "Uno", artist = "A", album = "Al", durationMs = 120_000L, streamUrl = "u1", sourceType = AudioSourceType.YOUTUBE),
+            Track(id = "t2", title = "Dos", artist = "B", album = "Al", durationMs = 150_000L, streamUrl = "u2", sourceType = AudioSourceType.YOUTUBE),
+            Track(id = "t3", title = "Tres", artist = "C", album = "Al", durationMs = 180_000L, streamUrl = "u3", sourceType = AudioSourceType.YOUTUBE)
+        )
+        var jumpedTo = -1
+        val forwarding = CypherForwardingPlayer(
+            exoPlayer = player,
+            getState = { PlayerState(currentTrack = q[0], queue = q, queueIndex = 0, isPlaying = true, durationMs = 120_000L) },
+            isExoOwningAudio = { false },
+            getPlaybackPositionMs = { 10_000L },
+            hasPendingRestore = { false },
+            onSeekToFraction = {},
+            onPlayNext = {},
+            onPlayPrevious = {},
+            onTogglePlayPause = {},
+            onJumpToQueueIndex = { jumpedTo = it }
+        )
+
+        assertEquals(3, forwarding.mediaItemCount)
+        assertEquals(3, forwarding.currentTimeline.windowCount)
+        assertEquals("t2", forwarding.getMediaItemAt(1).mediaId)
+        assertTrue(forwarding.hasNextMediaItem())
+        assertFalse(forwarding.hasPreviousMediaItem())
+
+        forwarding.seekTo(2, 0L)
+        assertEquals(2, jumpedTo)
+    }
+
+    @Test
+    fun t26_custom_favorite_action_button_toggles_favorite() {
+        var liked = false
+        val player = ExoPlayer.Builder(context).build().also { exoPlayer = it }
+        val callback = CypherMediaLibraryCallback(
+            context = context,
+            scope = scope,
+            onPlayTracks = { _, _ -> },
+            isCurrentTrackFavorite = { liked },
+            onToggleFavoriteCurrent = { liked = !liked; liked }
+        )
+        val libSession = MediaLibrarySession.Builder(context, player, callback)
+            .setId("aa-fav-${UUID.randomUUID()}")
+            .build()
+            .also { session = it }
+        val controller = createAndroidAutoController()
+
+        val conn = callback.onConnect(libSession, controller)
+        assertTrue(conn.availableSessionCommands.contains(SessionCommand(CypherMediaLibraryCallback.CUSTOM_ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)))
+
+        val res = callback.onCustomCommand(
+            libSession,
+            controller,
+            SessionCommand(CypherMediaLibraryCallback.CUSTOM_ACTION_TOGGLE_FAVORITE, Bundle.EMPTY),
+            Bundle.EMPTY
+        ).get(5, TimeUnit.SECONDS)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(androidx.media3.session.SessionResult.RESULT_SUCCESS, res.resultCode)
+        assertTrue("El comando personalizado debe alternar el estado de favorito", liked)
+    }
+
+    @Test
+    fun t27_search_is_accent_insensitive() {
+        dbRead {
+            db.trackDao().insertTrack(
+                TrackEntity(
+                    id = "accent_1",
+                    title = "Música Electrónica",
+                    artist = "José Núñez",
+                    album = "Éxitos",
+                    durationMs = 190_000L,
+                    streamUrl = "https://www.youtube.com/watch?v=accent12345",
+                    sourceType = "YOUTUBE",
+                    isLiked = true
+                )
+            )
+        }
+        val (libSession, callback) = buildSessionAndCallback()
+        val controller = createAndroidAutoController()
+
+        val items = callback.onGetSearchResult(libSession, controller, "musica", 0, 10, null)
+            .get(5, TimeUnit.SECONDS).value!!
+        assertTrue("La búsqueda sin tildes ('musica') debe encontrar 'Música Electrónica'", items.any { it.mediaId == "accent_1" })
+    }
+
+    @Test
+    fun t28_mediaLibrarySession_with_restored_queue_at_nonzero_index_does_not_crash() {
+        val player = ExoPlayer.Builder(context).build().also { exoPlayer = it }
+        val q = listOf(
+            Track(id = "t1", title = "Uno", artist = "A", album = "Al", durationMs = 120_000L, streamUrl = "u1", sourceType = AudioSourceType.YOUTUBE),
+            Track(id = "t2", title = "Dos", artist = "B", album = "Al", durationMs = 150_000L, streamUrl = "u2", sourceType = AudioSourceType.YOUTUBE),
+            Track(id = "t3", title = "Tres", artist = "C", album = "Al", durationMs = 180_000L, streamUrl = "u3", sourceType = AudioSourceType.YOUTUBE)
+        )
+        val forwarding = CypherForwardingPlayer(
+            exoPlayer = player,
+            getState = { PlayerState(currentTrack = q[2], queue = q, queueIndex = 2, isPlaying = false, durationMs = 180_000L) },
+            isExoOwningAudio = { false },
+            getPlaybackPositionMs = { 15_000L },
+            hasPendingRestore = { true },
+            onSeekToFraction = {},
+            onPlayNext = {},
+            onPlayPrevious = {},
+            onTogglePlayPause = {}
+        )
+        val callback = CypherMediaLibraryCallback(context = context, scope = scope, onPlayTracks = { _, _ -> })
+        val libSession = MediaLibrarySession.Builder(context, forwarding, callback)
+            .setId("aa-restored-${UUID.randomUUID()}")
+            .build()
+            .also { session = it }
+
+        assertEquals(2, forwarding.currentMediaItemIndex)
+        assertEquals(2, forwarding.currentPeriodIndex)
+        assertEquals("t3", forwarding.currentMediaItem?.mediaId)
+        assertNotNull(libSession.player)
+    }
 }

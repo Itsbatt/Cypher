@@ -3,6 +3,7 @@ package com.cypher.music.ui.components
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -75,7 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,6 +88,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -118,6 +122,8 @@ import com.cypher.music.ui.theme.IosDarkTextPrimary
 import com.cypher.music.ui.theme.IosDarkTextSecondary
 import com.cypher.music.ui.theme.vividConnectAccent
 import com.cypher.music.ui.utils.AppHaptics
+import com.cypher.music.ui.utils.LocalIsTv
+import com.cypher.music.ui.utils.tvFocusHighlight
 import com.cypher.music.ui.theme.PaletteExtractor
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
@@ -201,6 +207,29 @@ fun CypherNowPlayingModal(
     var showLyrics by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showContextMenu by remember { mutableStateOf(false) }
+
+    // Pressing Back on TV remote closes Lyrics/Queue panel first before dismissing fullscreen player.
+    BackHandler(enabled = showLyrics || showQueueSheet) {
+        showLyrics = false
+        showQueueSheet = false
+    }
+
+    val isTv = LocalIsTv.current
+    val prevFocusRequester = remember { FocusRequester() }
+    val playFocusRequester = remember { FocusRequester() }
+    val nextFocusRequester = remember { FocusRequester() }
+    val shuffleFocusRequester = remember { FocusRequester() }
+    val lyricsFocusRequester = remember { FocusRequester() }
+    val connectFocusRequester = remember { FocusRequester() }
+    val repeatFocusRequester = remember { FocusRequester() }
+    val queueFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            kotlinx.coroutines.delay(120L)
+            runCatching { playFocusRequester.requestFocus() }
+        }
+    }
 
     // Downward swipe starting from the upper half of the screen dismisses the player modal.
     var modalHeightPx by remember { mutableFloatStateOf(0f) }
@@ -295,8 +324,8 @@ fun CypherNowPlayingModal(
                 )
             }
 
-            val downloadProgressMap by MediaCacheManager.downloadProgressMap.collectAsState()
-            val downloadedTrackIds by MediaCacheManager.downloadedTrackIds.collectAsState()
+            val downloadProgressMap by MediaCacheManager.downloadProgressMap.collectAsStateWithLifecycle()
+            val downloadedTrackIds by MediaCacheManager.downloadedTrackIds.collectAsStateWithLifecycle()
             val isDownloading = downloadProgressMap.containsKey(track.id)
             val downloadPct = ((downloadProgressMap[track.id] ?: 0f) * 100).toInt()
             val isDownloaded = track.isDownloaded || downloadedTrackIds.contains(track.id) || MediaCacheManager.isTrackDownloaded(context, track.id)
@@ -399,7 +428,7 @@ fun CypherNowPlayingModal(
             }
 
             val bottomPill: @Composable (Boolean) -> Unit = { compact ->
-                val btnMod = if (compact) Modifier.size(36.dp) else Modifier
+                val btnSize = if (compact) 36.dp else 44.dp
                 val iconSz = if (compact) 19.dp else 22.dp
                 Box(
                     modifier = Modifier
@@ -407,17 +436,28 @@ fun CypherNowPlayingModal(
                         .clip(RoundedCornerShape(22.dp))
                         .background(Color.White.copy(alpha = 0.10f))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
-                        .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 2.dp)
+                        .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 4.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            onToggleShuffle()
-                        }, modifier = btnMod) {
+                        IconButton(
+                            onClick = {
+                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                onToggleShuffle()
+                            },
+                            modifier = Modifier
+                                .size(btnSize)
+                                .focusRequester(shuffleFocusRequester)
+                                .focusProperties {
+                                    up = prevFocusRequester
+                                    down = FocusRequester.Cancel
+                                    right = lyricsFocusRequester
+                                }
+                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Shuffle,
                                 contentDescription = "Aleatorio",
@@ -426,11 +466,23 @@ fun CypherNowPlayingModal(
                             )
                         }
 
-                        IconButton(onClick = {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            showQueueSheet = false
-                            showLyrics = !showLyrics
-                        }, modifier = btnMod) {
+                        IconButton(
+                            onClick = {
+                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                showQueueSheet = false
+                                showLyrics = !showLyrics
+                            },
+                            modifier = Modifier
+                                .size(btnSize)
+                                .focusRequester(lyricsFocusRequester)
+                                .focusProperties {
+                                    up = prevFocusRequester
+                                    down = FocusRequester.Cancel
+                                    left = shuffleFocusRequester
+                                    right = connectFocusRequester
+                                }
+                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.FormatQuote,
                                 contentDescription = "Letras",
@@ -439,10 +491,22 @@ fun CypherNowPlayingModal(
                             )
                         }
 
-                        IconButton(onClick = {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            onOpenDevicePicker()
-                        }, modifier = btnMod) {
+                        IconButton(
+                            onClick = {
+                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                onOpenDevicePicker()
+                            },
+                            modifier = Modifier
+                                .size(btnSize)
+                                .focusRequester(connectFocusRequester)
+                                .focusProperties {
+                                    up = playFocusRequester
+                                    down = FocusRequester.Cancel
+                                    left = lyricsFocusRequester
+                                    right = repeatFocusRequester
+                                }
+                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
+                        ) {
                             val connectAccent = remember(accentColor) { accentColor.vividConnectAccent() }
                             Icon(
                                 imageVector = if (isRemoteActive) Icons.Filled.Computer else Icons.Filled.Airplay,
@@ -452,10 +516,22 @@ fun CypherNowPlayingModal(
                             )
                         }
 
-                        IconButton(onClick = {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            onToggleRepeat()
-                        }, modifier = btnMod) {
+                        IconButton(
+                            onClick = {
+                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                onToggleRepeat()
+                            },
+                            modifier = Modifier
+                                .size(btnSize)
+                                .focusRequester(repeatFocusRequester)
+                                .focusProperties {
+                                    up = nextFocusRequester
+                                    down = FocusRequester.Cancel
+                                    left = connectFocusRequester
+                                    right = queueFocusRequester
+                                }
+                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
+                        ) {
                             Icon(
                                 imageVector = if (playerState.repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
                                 contentDescription = "Repetir",
@@ -464,10 +540,22 @@ fun CypherNowPlayingModal(
                             )
                         }
 
-                        IconButton(onClick = {
-                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                            showQueueSheet = !showQueueSheet
-                        }, modifier = btnMod) {
+                        IconButton(
+                            onClick = {
+                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                showQueueSheet = !showQueueSheet
+                            },
+                            modifier = Modifier
+                                .size(btnSize)
+                                .focusRequester(queueFocusRequester)
+                                .focusProperties {
+                                    up = nextFocusRequester
+                                    down = FocusRequester.Cancel
+                                    left = repeatFocusRequester
+                                    right = FocusRequester.Cancel
+                                }
+                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
+                        ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                                 contentDescription = "Cola de reproducción",
@@ -553,10 +641,20 @@ fun CypherNowPlayingModal(
                                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        IconButton(onClick = onPrevious, modifier = Modifier.size(38.dp)) {
+                                        IconButton(
+                                            onClick = onPrevious,
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
+                                        ) {
                                             Icon(Icons.Filled.SkipPrevious, "Anterior", tint = IosDarkTextPrimary, modifier = Modifier.size(26.dp))
                                         }
-                                        IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(48.dp)) {
+                                        IconButton(
+                                            onClick = onTogglePlayPause,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
+                                        ) {
                                             Icon(
                                                 if (playerState.isPlaying) Icons.Filled.PauseCircleFilled else Icons.Filled.PlayCircleFilled,
                                                 "Reproducir/Pausar",
@@ -564,7 +662,12 @@ fun CypherNowPlayingModal(
                                                 modifier = Modifier.size(46.dp)
                                             )
                                         }
-                                        IconButton(onClick = onNext, modifier = Modifier.size(38.dp)) {
+                                        IconButton(
+                                            onClick = onNext,
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
+                                        ) {
                                             Icon(Icons.Filled.SkipNext, "Siguiente", tint = IosDarkTextPrimary, modifier = Modifier.size(26.dp))
                                         }
                                     }
@@ -582,8 +685,9 @@ fun CypherNowPlayingModal(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(30.dp)
+                                                .size(34.dp)
                                                 .clip(CircleShape)
+                                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
                                                 .clickable {
                                                     AppHaptics.actionClick(themePrefs.hapticsEnabled)
                                                     if (showLyrics && !showQueueSheet) {
@@ -604,8 +708,9 @@ fun CypherNowPlayingModal(
                                         }
                                         Box(
                                             modifier = Modifier
-                                                .size(30.dp)
+                                                .size(34.dp)
                                                 .clip(CircleShape)
+                                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
                                                 .clickable {
                                                     AppHaptics.actionClick(themePrefs.hapticsEnabled)
                                                     showQueueSheet = !showQueueSheet
@@ -703,7 +808,10 @@ fun CypherNowPlayingModal(
                                             )
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(onClick = { onToggleFavorite(track) }) {
+                                            IconButton(
+                                                onClick = { onToggleFavorite(track) },
+                                                modifier = Modifier.tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
+                                            ) {
                                                 Icon(
                                                     imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                                     contentDescription = "Favorito",
@@ -711,7 +819,10 @@ fun CypherNowPlayingModal(
                                                     modifier = Modifier.size(22.dp)
                                                 )
                                             }
-                                            IconButton(onClick = { showContextMenu = true }) {
+                                            IconButton(
+                                                onClick = { showContextMenu = true },
+                                                modifier = Modifier.tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
+                                            ) {
                                                 Icon(
                                                     imageVector = Icons.Filled.MoreHoriz,
                                                     contentDescription = "Más opciones",
@@ -735,16 +846,37 @@ fun CypherNowPlayingModal(
                                         horizontalArrangement = Arrangement.SpaceEvenly,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        IconButton(onClick = {
-                                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                                            onPrevious()
-                                        }, modifier = Modifier.size(46.dp)) {
+                                        IconButton(
+                                            onClick = {
+                                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                                onPrevious()
+                                            },
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .focusRequester(prevFocusRequester)
+                                                .focusProperties {
+                                                    right = playFocusRequester
+                                                    down = shuffleFocusRequester
+                                                }
+                                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.14f)
+                                        ) {
                                             Icon(Icons.Filled.SkipPrevious, "Anterior", tint = IosDarkTextPrimary, modifier = Modifier.size(34.dp))
                                         }
-                                        IconButton(onClick = {
-                                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                                            onTogglePlayPause()
-                                        }, modifier = Modifier.size(64.dp)) {
+                                        IconButton(
+                                            onClick = {
+                                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                                onTogglePlayPause()
+                                            },
+                                            modifier = Modifier
+                                                .size(64.dp)
+                                                .focusRequester(playFocusRequester)
+                                                .focusProperties {
+                                                    left = prevFocusRequester
+                                                    right = nextFocusRequester
+                                                    down = connectFocusRequester
+                                                }
+                                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.12f)
+                                        ) {
                                             Icon(
                                                 if (playerState.isPlaying) Icons.Filled.PauseCircleFilled else Icons.Filled.PlayCircleFilled,
                                                 if (playerState.isPlaying) "Pausar" else "Reproducir",
@@ -752,10 +884,20 @@ fun CypherNowPlayingModal(
                                                 modifier = Modifier.size(60.dp)
                                             )
                                         }
-                                        IconButton(onClick = {
-                                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                                            onNext()
-                                        }, modifier = Modifier.size(46.dp)) {
+                                        IconButton(
+                                            onClick = {
+                                                AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                                                onNext()
+                                            },
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .focusRequester(nextFocusRequester)
+                                                .focusProperties {
+                                                    left = playFocusRequester
+                                                    down = queueFocusRequester
+                                                }
+                                                .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.14f)
+                                        ) {
                                             Icon(Icons.Filled.SkipNext, "Siguiente", tint = IosDarkTextPrimary, modifier = Modifier.size(34.dp))
                                         }
                                     }

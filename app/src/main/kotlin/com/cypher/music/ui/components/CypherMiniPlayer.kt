@@ -66,6 +66,7 @@ import com.cypher.music.ui.theme.IosDarkPlayerGlass
 import com.cypher.music.ui.theme.vividConnectAccent
 import com.cypher.music.ui.theme.IosDarkTextSecondary
 import com.cypher.music.ui.utils.AppHaptics
+import com.cypher.music.ui.utils.tvFocusHighlight
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -121,6 +122,7 @@ fun CypherMiniPlayer(
                 color = IosDarkBorder,
                 shape = miniPlayerShape
             )
+            .tvFocusHighlight(accentColor = accentColor, shape = miniPlayerShape, focusedScale = 1.015f)
             .clickable { onExpand() }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -311,7 +313,13 @@ fun CypherMiniPlayer(
                             AppHaptics.actionClick(themePrefs.hapticsEnabled)
                             onTogglePlayPause()
                         },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier
+                            .size(36.dp)
+                            .tvFocusHighlight(
+                                accentColor = accentColor,
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                focusedScale = 1.12f
+                            )
                     ) {
                         Icon(
                             imageVector = if (playerState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -327,7 +335,13 @@ fun CypherMiniPlayer(
                         AppHaptics.actionClick(themePrefs.hapticsEnabled)
                         onSkipNext()
                     },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier
+                        .size(36.dp)
+                        .tvFocusHighlight(
+                            accentColor = accentColor,
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            focusedScale = 1.12f
+                        )
                 ) {
                     Icon(
                         imageVector = Icons.Filled.SkipNext,

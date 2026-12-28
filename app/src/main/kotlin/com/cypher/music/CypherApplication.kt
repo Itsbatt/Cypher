@@ -8,6 +8,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.cypher.music.network.YouTubeArtworkFallbackInterceptor
 import com.cypher.music.network.streaming.YouTubeHttp
+import com.cypher.music.ui.utils.isAndroidTv
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,15 @@ class CypherApplication : Application(), ImageLoaderFactory {
                 com.cypher.music.playback.MediaCacheManager.resumePendingDownloads(this@CypherApplication)
             } catch (e: Exception) {
                 Log.e("CypherApplication", "Failed to resume pending downloads", e)
+            }
+
+            // Automatic weekly rotating local .cypherpack backup.
+            runCatching { com.cypher.music.data.AutoBackupManager.runIfDue(this@CypherApplication) }
+
+            // On Android TV, pre-warm yt-dlp in the background so audio-only ExoPlayer
+            // playback starts quickly without touching the TV's buggy hardware video decoder.
+            if (this@CypherApplication.isAndroidTv()) {
+                runCatching { com.cypher.music.playback.MediaCacheManager.ensureInitialized(this@CypherApplication) }
             }
         }
     }

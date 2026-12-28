@@ -45,7 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +56,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -82,6 +85,8 @@ import com.cypher.music.ui.share.LyricsShareSheet
 import com.cypher.music.ui.share.MAX_SHARE_LINES
 import com.cypher.music.ui.theme.AmbientArtworkColors
 import com.cypher.music.ui.theme.IosDarkTextSecondary
+import com.cypher.music.ui.utils.LocalIsTv
+import com.cypher.music.ui.utils.tvFocusHighlight
 import kotlin.math.roundToInt
 
 @Composable
@@ -101,7 +106,7 @@ fun CypherLyricsSheet(
 ) {
     val context = LocalContext.current
     val settingsManager = remember { LyricsSettingsManager(context) }
-    val lyricsSettings by settingsManager.settings.collectAsState()
+    val lyricsSettings by settingsManager.settings.collectAsStateWithLifecycle()
 
     var lyricsState by remember(track.id) { mutableStateOf<TrackLyrics?>(null) }
     var isLoading by remember(track.id) { mutableStateOf(true) }
@@ -197,9 +202,19 @@ fun CypherLyricsSheet(
     }
 
     val listState = rememberLazyListState()
+    val isTv = LocalIsTv.current
+    val closeFocusRequester = remember { FocusRequester() }
+    var focusedLineIndex by remember(track.id) { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(activeIndex, isSynced, selectionMode) {
-        if (isSynced && activeIndex in lines.indices && !listState.isScrollInProgress && !selectionMode) {
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            kotlinx.coroutines.delay(120L)
+            runCatching { closeFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(activeIndex, isSynced, selectionMode, focusedLineIndex) {
+        if (isSynced && activeIndex in lines.indices && !listState.isScrollInProgress && !selectionMode && focusedLineIndex == null) {
             listState.animateScrollToItem(
                 (activeIndex - 1).coerceAtLeast(0)
             )
@@ -289,6 +304,8 @@ fun CypherLyricsSheet(
                             .size(34.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.15f))
+                            .focusRequester(closeFocusRequester)
+                            .tvFocusHighlight(accentColor = accentColor, shape = CircleShape, focusedScale = 1.1f)
                             .clickable(onClick = onClose),
                         contentAlignment = Alignment.Center
                     ) {
@@ -354,7 +371,7 @@ fun CypherLyricsSheet(
                     }
                     val softTint = liftPastel(activeTone)
                     val softSecondTint = liftPastel(secondTone)
-                    val shaderPhase = if (lyricsSettings.shaderMode != LyricShaderMode.NONE && animate) {
+                    val shaderPhase = if (lyricsSettings.shaderMode != LyricShaderMode.NONE && animate && !isTv) {
                         val transition = rememberInfiniteTransition(label = "lyricsShader")
                         transition.animateFloat(
                             initialValue = 0f,
@@ -439,6 +456,15 @@ fun CypherLyricsSheet(
                                             if (isSelected) accentColor.copy(alpha = 0.14f)
                                             else Color.Transparent
                                         )
+                                        .tvFocusHighlight(
+                                            accentColor = accentColor,
+                                            shape = RoundedCornerShape(10.dp),
+                                            focusedScale = 1.0f,
+                                            onFocusedChanged = { focused ->
+                                                if (focused) focusedLineIndex = index
+                                                else if (focusedLineIndex == index) focusedLineIndex = null
+                                            }
+                                        )
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null
@@ -446,6 +472,7 @@ fun CypherLyricsSheet(
                                             if (selectionMode) {
                                                 selectLine(index, lines.size)
                                             } else if (durationMs > 0) {
+                                                focusedLineIndex = null
                                                 val targetProgress = (line.timeMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                                                 onSeekTo(targetProgress)
                                             }
@@ -534,6 +561,11 @@ fun CypherLyricsSheet(
                                     .background(
                                         if (isSelected) accentColor.copy(alpha = 0.14f)
                                         else Color.Transparent
+                                    )
+                                    .tvFocusHighlight(
+                                        accentColor = accentColor,
+                                        shape = RoundedCornerShape(10.dp),
+                                        focusedScale = 1.0f
                                     )
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },

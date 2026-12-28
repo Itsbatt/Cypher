@@ -37,8 +37,8 @@ android {
     targetSdk = 36
     // Nombre pedido para la publicación en la tienda. El código baja de nombre pero
     // sigue subiendo, porque Google no acepta un código repetido.
-    versionCode = 40
-    versionName = "1.7.6"
+    versionCode = 41
+    versionName = "1.7.7"
 
     // Identifies this exact compilation inside the APK. Two builds that only differ in
     // timestamp get a different id, so a rebuilt 1.0.6 can be told apart from the first one.
@@ -154,6 +154,7 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.activity.compose)
+  implementation(libs.androidx.profileinstaller)
   // Required transitively by appcompat (yt-dlp); pinned so lint accepts the ActivityResult APIs.
   implementation("androidx.fragment:fragment:1.8.5")
 

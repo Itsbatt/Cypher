@@ -1,5 +1,16 @@
 package com.cypher.music.ui.main
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+
 import android.util.Log
 import android.widget.Toast
 import android.content.ClipData
@@ -28,6 +39,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,7 +57,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +90,7 @@ import com.cypher.music.ui.components.CypherDeviceSheet
 import com.cypher.music.ui.components.CypherMiniPlayer
 import com.cypher.music.ui.components.CypherNavBar
 import com.cypher.music.ui.components.CypherNowPlayingModal
+import com.cypher.music.ui.components.CypherTvNavRail
 import com.cypher.music.data.LocalThemePreferences
 import com.cypher.music.data.Playlist
 import com.cypher.music.ui.components.CypherTab
@@ -97,6 +110,8 @@ import com.cypher.music.ui.theme.CypherLavenderDark
 import com.cypher.music.ui.theme.PaletteExtractor
 import com.cypher.music.ui.theme.ThemeResolver
 import com.cypher.music.ui.utils.AppHaptics
+import com.cypher.music.ui.utils.LocalIsTv
+import com.cypher.music.ui.utils.TvFocusIndication
 import com.cypher.music.ui.utils.cypherContentMaxWidth
 import com.cypher.music.update.UpdateViewModel
 import com.cypher.music.ui.wrapped.WrappedScreen
@@ -109,6 +124,36 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayInputStream
 import java.util.concurrent.TimeUnit
+
+private const val TV_DISABLE_AV1_JS = """
+(function() {
+  function patchWindow(w) {
+    try {
+      if (!w || w.__cypherAv1Patched) return;
+      w.__cypherAv1Patched = true;
+      if (w.MediaSource && w.MediaSource.isTypeSupported) {
+        var orig = w.MediaSource.isTypeSupported.bind(w.MediaSource);
+        w.MediaSource.isTypeSupported = function(mime) {
+          if (mime && /av01|av1/i.test(mime)) return false;
+          return orig(mime);
+        };
+      }
+      if (w.HTMLMediaElement && w.HTMLMediaElement.prototype && w.HTMLMediaElement.prototype.canPlayType) {
+        var origCan = w.HTMLMediaElement.prototype.canPlayType;
+        w.HTMLMediaElement.prototype.canPlayType = function(mime) {
+          if (mime && /av01|av1/i.test(mime)) return '';
+          return origCan.call(this, mime);
+        };
+      }
+    } catch (e) {}
+  }
+  patchWindow(window);
+  var frames = document.querySelectorAll('iframe');
+  for (var i = 0; i < frames.length; i++) {
+    try { patchWindow(frames[i].contentWindow); } catch (e) {}
+  }
+})();
+"""
 
 private fun findInternalWebView(view: View): WebView? {
     if (view is WebView) return view
@@ -128,63 +173,63 @@ fun MainScreen(
 ) {
     val context = LocalContext.current
 
-    val currentUser by viewModel.currentUser.collectAsState()
-    val allUsers by viewModel.allUsers.collectAsState()
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val allUsers by viewModel.allUsers.collectAsStateWithLifecycle()
 
-    val currentTab by viewModel.currentTab.collectAsState()
-    val playerState by viewModel.playerState.collectAsState()
-    val isRemoteActive by viewModel.isRemoteActive.collectAsState()
+    val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
+    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val isRemoteActive by viewModel.isRemoteActive.collectAsStateWithLifecycle()
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showRemoteSheet by remember { mutableStateOf(false) }
-    val isNowPlayingExpanded by viewModel.isNowPlayingExpanded.collectAsState()
-    val isSettingsOpen by viewModel.isSettingsOpen.collectAsState()
-    val isOffline by viewModel.isOffline.collectAsState()
+    val isNowPlayingExpanded by viewModel.isNowPlayingExpanded.collectAsStateWithLifecycle()
+    val isSettingsOpen by viewModel.isSettingsOpen.collectAsStateWithLifecycle()
+    val isOffline by viewModel.isOffline.collectAsStateWithLifecycle()
     var selectedOfflinePlaylist by remember { mutableStateOf<Playlist?>(null) }
-    val reducedMotion by viewModel.reducedMotion.collectAsState()
-    val themePrefs by viewModel.themePreferences.collectAsState()
+    val reducedMotion by viewModel.reducedMotion.collectAsStateWithLifecycle()
+    val themePrefs by viewModel.themePreferences.collectAsStateWithLifecycle()
 
-    val localTracks by viewModel.localTracks.collectAsState()
-    val searchQuery by viewModel.searchQuery.collectAsState()
-    val unifiedResults by viewModel.unifiedSearchResults.collectAsState()
-    val searchResults by viewModel.searchResults.collectAsState()
-    val isSearching by viewModel.isSearching.collectAsState()
-    val recentSearches by viewModel.recentSearches.collectAsState()
+    val localTracks by viewModel.localTracks.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val unifiedResults by viewModel.unifiedSearchResults.collectAsStateWithLifecycle()
+    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
 
-    val favoriteTracks by viewModel.favoriteTracks.collectAsState()
-    val favoriteTrackIds by viewModel.favoriteTrackIds.collectAsState()
-    val downloadedTracks by viewModel.downloadedTracks.collectAsState()
-    val volumeFraction by viewModel.volumeFraction.collectAsState()
-    val librarySection by viewModel.librarySection.collectAsState()
-    val selectedArtist by viewModel.selectedArtist.collectAsState()
-    val selectedAlbum by viewModel.selectedAlbum.collectAsState()
+    val favoriteTracks by viewModel.favoriteTracks.collectAsStateWithLifecycle()
+    val favoriteTrackIds by viewModel.favoriteTrackIds.collectAsStateWithLifecycle()
+    val downloadedTracks by viewModel.downloadedTracks.collectAsStateWithLifecycle()
+    val volumeFraction by viewModel.volumeFraction.collectAsStateWithLifecycle()
+    val librarySection by viewModel.librarySection.collectAsStateWithLifecycle()
+    val selectedArtist by viewModel.selectedArtist.collectAsStateWithLifecycle()
+    val selectedAlbum by viewModel.selectedAlbum.collectAsStateWithLifecycle()
 
-    val playlists by viewModel.playlists.collectAsState()
-    val recentlyPlayed by viewModel.recentlyPlayed.collectAsState()
-    val dynamicRecommendations by viewModel.dynamicRecommendations.collectAsState()
-    val selectedPlaylist by viewModel.selectedPlaylist.collectAsState()
-    val isCreatePlaylistOpen by viewModel.isCreatePlaylistOpen.collectAsState()
-    val pendingPlaylistTrack by viewModel.pendingPlaylistTrack.collectAsState()
-    val trackForPlaylistSheet by viewModel.trackForPlaylistSheet.collectAsState()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val recentlyPlayed by viewModel.recentlyPlayed.collectAsStateWithLifecycle()
+    val dynamicRecommendations by viewModel.dynamicRecommendations.collectAsStateWithLifecycle()
+    val selectedPlaylist by viewModel.selectedPlaylist.collectAsStateWithLifecycle()
+    val isCreatePlaylistOpen by viewModel.isCreatePlaylistOpen.collectAsStateWithLifecycle()
+    val pendingPlaylistTrack by viewModel.pendingPlaylistTrack.collectAsStateWithLifecycle()
+    val trackForPlaylistSheet by viewModel.trackForPlaylistSheet.collectAsStateWithLifecycle()
 
-    val userListeningStats by viewModel.userListeningStats.collectAsState()
-    val isWrappedOpen by viewModel.isWrappedOpen.collectAsState()
-    val wrappedStats by viewModel.wrappedStats.collectAsState()
-    val ytSession by viewModel.youtubeAccountSession.collectAsState()
-    val isYouTubeLoginOpen by viewModel.isYouTubeLoginOpen.collectAsState()
-    val isSyncingYouTube by viewModel.isSyncingYouTube.collectAsState()
-    val syncStatusMsg by viewModel.syncStatusMsg.collectAsState()
-    val equalizerState by viewModel.equalizerState.collectAsState()
-    val isEqualizerSheetOpen by viewModel.isEqualizerSheetOpen.collectAsState()
-    val isLoudnessNormalizationEnabled by viewModel.isLoudnessNormalizationEnabled.collectAsState()
-    val sleepTimerMode by viewModel.sleepTimerMode.collectAsState()
-    val sleepTimerRemainingSeconds by viewModel.sleepTimerRemainingSeconds.collectAsState()
-    val isSleepTimerSheetOpen by viewModel.isSleepTimerSheetOpen.collectAsState()
-    val playlistToShare by viewModel.playlistToShare.collectAsState()
-    val isScannerOpen by viewModel.isScannerOpen.collectAsState()
-    val isLiquidGlassSettingsOpen by viewModel.isLiquidGlassSettingsOpen.collectAsState()
-    val pendingImportPayload by viewModel.pendingImportPayload.collectAsState()
-    val spotifyImport by viewModel.spotifyImport.collectAsState()
-    val spotifyTransfer by viewModel.spotifyTransfer.collectAsState()
+    val userListeningStats by viewModel.userListeningStats.collectAsStateWithLifecycle()
+    val isWrappedOpen by viewModel.isWrappedOpen.collectAsStateWithLifecycle()
+    val wrappedStats by viewModel.wrappedStats.collectAsStateWithLifecycle()
+    val ytSession by viewModel.youtubeAccountSession.collectAsStateWithLifecycle()
+    val isYouTubeLoginOpen by viewModel.isYouTubeLoginOpen.collectAsStateWithLifecycle()
+    val isSyncingYouTube by viewModel.isSyncingYouTube.collectAsStateWithLifecycle()
+    val syncStatusMsg by viewModel.syncStatusMsg.collectAsStateWithLifecycle()
+    val equalizerState by viewModel.equalizerState.collectAsStateWithLifecycle()
+    val isEqualizerSheetOpen by viewModel.isEqualizerSheetOpen.collectAsStateWithLifecycle()
+    val isLoudnessNormalizationEnabled by viewModel.isLoudnessNormalizationEnabled.collectAsStateWithLifecycle()
+    val sleepTimerMode by viewModel.sleepTimerMode.collectAsStateWithLifecycle()
+    val sleepTimerRemainingSeconds by viewModel.sleepTimerRemainingSeconds.collectAsStateWithLifecycle()
+    val isSleepTimerSheetOpen by viewModel.isSleepTimerSheetOpen.collectAsStateWithLifecycle()
+    val playlistToShare by viewModel.playlistToShare.collectAsStateWithLifecycle()
+    val isScannerOpen by viewModel.isScannerOpen.collectAsStateWithLifecycle()
+    val isLiquidGlassSettingsOpen by viewModel.isLiquidGlassSettingsOpen.collectAsStateWithLifecycle()
+    val pendingImportPayload by viewModel.pendingImportPayload.collectAsStateWithLifecycle()
+    val spotifyImport by viewModel.spotifyImport.collectAsStateWithLifecycle()
+    val spotifyTransfer by viewModel.spotifyTransfer.collectAsStateWithLifecycle()
 
     val spotifyFilePicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
@@ -192,11 +237,11 @@ fun MainScreen(
         uri?.let { viewModel.importSpotifyExport(it) }
     }
     val updateViewModel: UpdateViewModel = viewModel()
-    val updateState by updateViewModel.state.collectAsState()
-    val playbackNotice by viewModel.playbackNotice.collectAsState()
-    val downloadStats by viewModel.downloadStats.collectAsState()
-    val proxyStreamingEnabled by viewModel.proxyStreamingEnabled.collectAsState()
-    val proxyInstanceUrl by viewModel.proxyInstanceUrl.collectAsState()
+    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+    val playbackNotice by viewModel.playbackNotice.collectAsStateWithLifecycle()
+    val downloadStats by viewModel.downloadStats.collectAsStateWithLifecycle()
+    val proxyStreamingEnabled by viewModel.proxyStreamingEnabled.collectAsStateWithLifecycle()
+    val proxyInstanceUrl by viewModel.proxyInstanceUrl.collectAsStateWithLifecycle()
 
     // A track that cannot start is reported once instead of being skipped in silence.
     LaunchedEffect(playbackNotice) {
@@ -207,7 +252,7 @@ fun MainScreen(
     }
 
     // A launcher shortcut with nothing to play opens the app and says why.
-    val shortcutNotice by viewModel.shortcutNotice.collectAsState()
+    val shortcutNotice by viewModel.shortcutNotice.collectAsStateWithLifecycle()
     LaunchedEffect(shortcutNotice) {
         shortcutNotice?.let {
             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
@@ -243,8 +288,9 @@ fun MainScreen(
     }
 
     // Dynamic reactive bottom padding: adapts to navigation bar, dock, and miniplayer
+    val isTv = LocalIsTv.current
     val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockHeight = if (isOffline) 0.dp else 64.dp
+    val dockHeight = if (isOffline || isTv) 0.dp else 64.dp
     val miniPlayerHeight = 62.dp
     val isPlayerActive = playerState.currentTrack != null
     val bottomContentPadding = navBarBottomInset + dockHeight + (if (isPlayerActive) miniPlayerHeight + 10.dp else 0.dp) + 24.dp
@@ -313,9 +359,15 @@ fun MainScreen(
         label = "MainBackdropBlur"
     )
 
+    val defaultIndication = LocalIndication.current
+    val effectiveIndication = remember(isTv, themeColors.accent, defaultIndication) {
+        if (isTv) TvFocusIndication(accentColor = themeColors.accent) else defaultIndication
+    }
+
     CompositionLocalProvider(
         LocalThemePreferences provides themePrefs,
-        LocalBackdropBlurController provides backdropBlurController
+        LocalBackdropBlurController provides backdropBlurController,
+        LocalIndication provides effectiveIndication
     ) {
     Box(
         modifier = modifier
@@ -332,7 +384,17 @@ fun MainScreen(
                 }
             }
     ) {
-        // YouTube Audio Engine: Positioned within screen coordinates with minimal alpha
+        // YouTube Audio Engine: Positioned within screen coordinates with minimal alpha.
+        // On Android TV, defer WebView inflation briefly so the first UI frames render at 60fps
+        // without Chromium competing for main-thread CPU on cold launch.
+        var mountYouTubeWebView by remember(isTv) { mutableStateOf(!isTv) }
+        LaunchedEffect(isTv) {
+            if (isTv && !mountYouTubeWebView) {
+                kotlinx.coroutines.delay(1400L)
+                mountYouTubeWebView = true
+            }
+        }
+        if (mountYouTubeWebView) {
         AndroidView(
             factory = { ctx ->
                 Log.d("AppleMusicPlayer", "AndroidView factory creating YouTubePlayerView from XML...")
@@ -341,8 +403,15 @@ fun MainScreen(
                     enableBackgroundPlayback(true)
                     isClickable = false
                     isFocusable = false
+                    isFocusableInTouchMode = false
+                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
 
                     val internalWebView = findInternalWebView(this)
+                    internalWebView?.apply {
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        isClickable = false
+                    }
                     internalWebView?.settings?.let { s ->
                         s.mediaPlaybackRequiresUserGesture = false
                         s.javaScriptEnabled = true
@@ -365,6 +434,12 @@ fun MainScreen(
                     initialize(object : AbstractYouTubePlayerListener() {
                         override fun onReady(youTubePlayer: YouTubePlayer) {
                             Log.d("AppleMusicPlayer", "MainScreen: YouTubePlayer onReady successfully fired!")
+                            if (isTv) {
+                                // MediaTek/MStar Android TVs fail with OMX BadParameter/VA->PA
+                                // errors when YouTube IFrame picks AV1/4K on a hidden WebView.
+                                // Disabling AV1 in MediaSource/canPlayType forces lightweight H.264/VP9.
+                                internalWebView?.evaluateJavascript(TV_DISABLE_AV1_JS, null)
+                            }
                             viewModel.attachYouTubePlayer(youTubePlayer)
                         }
 
@@ -379,34 +454,60 @@ fun MainScreen(
                 }
             },
             modifier = Modifier
-                .size(2.dp, 2.dp)
+                // 16:9 non-degenerate surface on TV avoids MediaTek OMX BadParameter on 4x4px surfaces.
+                .size(if (isTv) 64.dp else 2.dp, if (isTv) 36.dp else 2.dp)
                 .alpha(0.01f)
         )
+        }
 
         // Tab Content: 3 Primary Sections (Inicio, Biblioteca, Buscar).
         // On tablets the column is centred and capped so it never stretches the
         // phone layout across the full panel width.
         val contentMaxWidth = cypherContentMaxWidth()
-        val homePreferencesState by viewModel.homePreferences.collectAsState()
-        val favoritePlaylistIdsState by viewModel.favoritePlaylistIds.collectAsState()
-        val downloadedPlaylistsState by viewModel.downloadedPlaylists.collectAsState()
-        val failedDownloadsState by viewModel.failedDownloads.collectAsState()
-        Box(
+        val homePreferencesState by viewModel.homePreferences.collectAsStateWithLifecycle()
+        val favoritePlaylistIdsState by viewModel.favoritePlaylistIds.collectAsStateWithLifecycle()
+        val downloadedPlaylistsState by viewModel.downloadedPlaylists.collectAsStateWithLifecycle()
+        val failedDownloadsState by viewModel.failedDownloads.collectAsStateWithLifecycle()
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
-            contentAlignment = Alignment.TopCenter
+                .statusBarsPadding()
         ) {
+            if (isTv && !isOffline) {
+                CypherTvNavRail(
+                    currentTab = currentTab,
+                    isSettingsOpen = isSettingsOpen,
+                    hasActiveTrack = playerState.currentTrack != null,
+                    activeTrackTitle = playerState.currentTrack?.title,
+                    accentColor = themeColors.accent,
+                    onSelectTab = { tab ->
+                        if (isSettingsOpen) viewModel.setSettingsOpen(false)
+                        if (currentTab == tab && tab == CypherTab.LIBRARY) {
+                            viewModel.setLibrarySection(null)
+                            viewModel.selectPlaylist(null)
+                        }
+                        viewModel.selectTab(tab)
+                    },
+                    onOpenSettings = { viewModel.setSettingsOpen(true) },
+                    onOpenNowPlaying = { viewModel.setNowPlayingExpanded(true) }
+                )
+            }
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = contentMaxWidth)
-                    .fillMaxHeight()
-                    // Scrolls behind the floating controls so the mini player keeps its
-                    // translucent look; each list's contentPadding keeps its last row clear.
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.TopCenter
             ) {
-            val librarySortState by viewModel.librarySort.collectAsState()
-            val addedDatesState by viewModel.trackAddedDates.collectAsState()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = contentMaxWidth)
+                        .fillMaxHeight()
+                        // Scrolls behind the floating controls so the mini player keeps its
+                        // translucent look; each list's contentPadding keeps its last row clear.
+                ) {
+            val librarySortState by viewModel.librarySort.collectAsStateWithLifecycle()
+            val addedDatesState by viewModel.trackAddedDates.collectAsStateWithLifecycle()
             if (isOffline) {
                 val downloadedIds = remember(downloadedTracks) {
                     downloadedTracks.map { it.id }.toSet()
@@ -476,6 +577,69 @@ fun MainScreen(
                         isOfflineMode = true
                     )
                 }
+            } else if (isTv && isSettingsOpen) {
+                SettingsScreen(
+                    user = currentUser,
+                    listeningStats = userListeningStats,
+                    ytSession = ytSession,
+                    isSyncingYouTube = isSyncingYouTube,
+                    syncStatusMsg = syncStatusMsg,
+                    themePrefs = themePrefs,
+                    themeColors = themeColors,
+                    bottomPadding = bottomContentPadding,
+                    homePreferences = homePreferencesState,
+                    appPlaylists = playlists,
+                    favoritePlaylistIds = favoritePlaylistIdsState,
+                    onMoveHomeSection = { from, to -> viewModel.moveHomeSection(from, to) },
+                    onToggleHomeSection = { section, enabled -> viewModel.setHomeSectionEnabled(section, enabled) },
+                    onResetHomeSections = { viewModel.resetHomeSections() },
+                    onToggleFavoritePlaylist = { viewModel.toggleFavoritePlaylist(it) },
+                    onUpdatePrefs = { viewModel.updateThemePreferences(it) },
+                    onResetDefaults = { viewModel.resetThemePreferences() },
+                    onUpdateUsername = { viewModel.updateUsername(it) },
+                    onUpdateProfile = { name, avatarUri, clearAvatar ->
+                        viewModel.updateProfile(name, avatarUri, clearAvatar)
+                    },
+                    onUpdateAvatar = { viewModel.updateAvatar(it) },
+                    onOpenYouTubeLogin = { viewModel.openYouTubeLoginDialog() },
+                    onSyncYouTube = { viewModel.syncYouTubeMusic() },
+                    onUnlinkYouTube = { viewModel.unlinkYouTubeAccount() },
+                    onOpenSpotifyImport = { viewModel.openSpotifyImport() },
+                    onImportSpotifyFile = { spotifyFilePicker.launch(arrayOf("*/*")) },
+                    onOpenEqualizer = { viewModel.setEqualizerSheetOpen(true) },
+                    isLoudnessNormalizationEnabled = isLoudnessNormalizationEnabled,
+                    onToggleLoudnessNormalization = { viewModel.setLoudnessNormalizationEnabled(it) },
+                    onOpenSleepTimer = { viewModel.setSleepTimerSheetOpen(true) },
+                    onOpenLiquidGlassSettings = { viewModel.openLiquidGlassSettings() },
+                    onOpenWrapped = { viewModel.openWrapped() },
+                    sleepTimerMode = sleepTimerMode,
+                    sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
+                    onExportBackup = { viewModel.exportDatabaseBackup() },
+                    onExportZip = { viewModel.exportBackupZip() },
+                    onImportBackup = { viewModel.importDatabaseBackup(it) },
+                    reducedMotion = reducedMotion,
+                    onToggleReducedMotion = { viewModel.setReducedMotion(it) },
+                    proxyStreamingEnabled = proxyStreamingEnabled,
+                    proxyInstanceUrl = proxyInstanceUrl,
+                    onToggleProxyStreaming = { viewModel.setProxyStreamingEnabled(it) },
+                    onUpdateProxyInstanceUrl = { viewModel.setProxyInstanceUrl(it) },
+                    downloadStats = downloadStats,
+                    onRefreshDownloadStats = { viewModel.refreshDownloadStats() },
+                    onDeleteAllDownloads = {
+                        viewModel.deleteAllDownloads { result ->
+                            val message = when {
+                                result.deleted == 0 && result.skippedActive == 0 ->
+                                    "No había descargas que borrar"
+                                result.skippedActive > 0 ->
+                                    "Borradas ${result.deleted} descargas · ${result.skippedActive} en curso sin tocar"
+                                result.deleted == 1 -> "Descarga borrada"
+                                else -> "Borradas ${result.deleted} descargas"
+                            }
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    onBack = { viewModel.setSettingsOpen(false) }
+                )
             } else {
             when (currentTab) {
                 CypherTab.LISTEN_NOW -> {
@@ -615,6 +779,7 @@ fun MainScreen(
             }
             }
         }
+        }
 
         var modalDragProgress by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
         val miniPlayerVisible = !isNowPlayingExpanded && playerState.currentTrack != null
@@ -627,6 +792,7 @@ fun MainScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .padding(start = if (isTv && !isOffline) 204.dp else 0.dp)
                         .widthIn(max = contentMaxWidth)
                         .navigationBarsPadding(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -648,12 +814,14 @@ fun MainScreen(
                             accentColor = themeColors.accent,
                             currentPositionProvider = { viewModel.playbackProgress.value },
                             sharedTransitionScope = sharedTransitionScope,
-                            animatedVisibilityScope = this
+                            animatedVisibilityScope = this,
+                            modifier = if (isTv) Modifier.padding(bottom = 12.dp) else Modifier
                         )
                     }
 
                     // Solid Floating Capsule Navigation Dock (Inicio, Biblioteca, Buscar)
-                    if (!isOffline) {
+                    // On Android TV, navigation lives in CypherTvNavRail on the left.
+                    if (!isOffline && !isTv) {
                         CypherNavBar(
                             currentTab = currentTab,
                             onTabSelected = { tab ->
@@ -681,8 +849,8 @@ fun MainScreen(
                 ) {
                     // Collected inside the sheet so the 250 ms progress ticks recompose the
                     // modal only, not the whole app.
-                    val playbackProgress by viewModel.playbackProgress.collectAsState()
-                    val playbackPositionMs by viewModel.playbackPositionMs.collectAsState()
+                    val playbackProgress by viewModel.playbackProgress.collectAsStateWithLifecycle()
+                    val playbackPositionMs by viewModel.playbackPositionMs.collectAsStateWithLifecycle()
                     CypherNowPlayingModal(
                         playerState = playerState,
                         isFavorite = viewModel.isFavorite(playerState.currentTrack?.id ?: ""),
@@ -742,9 +910,9 @@ fun MainScreen(
             }
         }
 
-        // Settings Screen
+        // Settings Screen (overlay on phones/tablets; on Android TV it lives in the main pane beside CypherTvNavRail)
         AnimatedVisibility(
-            visible = isSettingsOpen && !isOffline,
+            visible = isSettingsOpen && !isOffline && !isTv,
             enter = slideInVertically(initialOffsetY = { it }),
             exit = slideOutVertically(targetOffsetY = { it })
         ) {
@@ -955,6 +1123,44 @@ fun MainScreen(
                 },
                 onDismiss = { viewModel.closeSpotifySync() }
             )
+        }
+
+        // Discreet Undo pill when removing a playlist track or clearing the queue.
+        val undoAction by viewModel.undoAction.collectAsStateWithLifecycle()
+        LaunchedEffect(undoAction) {
+            if (undoAction != null) {
+                kotlinx.coroutines.delay(5000L)
+                viewModel.dismissUndo()
+            }
+        }
+        undoAction?.let { pendingUndo ->
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 16.dp, end = 16.dp, bottom = bottomContentPadding + 8.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xEE1C1C22))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = pendingUndo.message,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Text(
+                    text = "Deshacer",
+                    color = themeColors.accent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { viewModel.performUndo() }
+                )
+            }
         }
 
         // Discreet GitHub release notice, floating above the dock. A same-version

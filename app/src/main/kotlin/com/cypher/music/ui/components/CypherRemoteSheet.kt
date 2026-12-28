@@ -44,7 +44,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,16 +80,16 @@ fun CypherRemoteSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val connectManager = remember { CypherConnectManager.getInstance(context) }
 
-    val isConnected by connectManager.isConnected.collectAsState()
-    val isScanning by connectManager.isScanning.collectAsState()
-    val savedPcIp by connectManager.pcIp.collectAsState()
-    val remoteState by connectManager.remotePlayerState.collectAsState()
-    val volume by connectManager.remoteVolume.collectAsState()
-    val queue by connectManager.remoteQueue.collectAsState()
-    val queueIndex by connectManager.remoteQueueIndex.collectAsState()
-    val remotePlaylists by connectManager.remotePlaylists.collectAsState()
-    val shuffleOn by connectManager.remoteShuffle.collectAsState()
-    val repeatMode by connectManager.remoteRepeat.collectAsState()
+    val isConnected by connectManager.isConnected.collectAsStateWithLifecycle()
+    val isScanning by connectManager.isScanning.collectAsStateWithLifecycle()
+    val savedPcIp by connectManager.pcIp.collectAsStateWithLifecycle()
+    val remoteState by connectManager.remotePlayerState.collectAsStateWithLifecycle()
+    val volume by connectManager.remoteVolume.collectAsStateWithLifecycle()
+    val queue by connectManager.remoteQueue.collectAsStateWithLifecycle()
+    val queueIndex by connectManager.remoteQueueIndex.collectAsStateWithLifecycle()
+    val remotePlaylists by connectManager.remotePlaylists.collectAsStateWithLifecycle()
+    val shuffleOn by connectManager.remoteShuffle.collectAsStateWithLifecycle()
+    val repeatMode by connectManager.remoteRepeat.collectAsStateWithLifecycle()
 
     // La cola y las listas llegan del PC al conectar; se piden también al abrir el mando.
     LaunchedEffect(isConnected) {
@@ -100,7 +100,7 @@ fun CypherRemoteSheet(
     var ipInput by remember(savedPcIp) { mutableStateOf(savedPcIp ?: "192.168.1.") }
     var isConnectingManual by remember { mutableStateOf(false) }
     // Mientras el dedo arrastra la barra se enseña esa posición; al soltar se pide al PC.
-    val progress by connectManager.remoteProgress.collectAsState()
+    val progress by connectManager.remoteProgress.collectAsStateWithLifecycle()
     var dragProgress by remember { mutableStateOf<Float?>(null) }
 
     val trackTitle = remoteState.currentTrack?.title ?: "Sin reproducción"

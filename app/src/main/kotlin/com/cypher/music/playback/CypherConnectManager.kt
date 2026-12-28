@@ -86,6 +86,34 @@ class CypherConnectManager private constructor(private val context: Context) {
     private val _pcIp = MutableStateFlow<String?>(null)
     val pcIp: StateFlow<String?> = _pcIp.asStateFlow()
 
+    /** Último PC emparejado ("ip:puerto") para reconexión en 1 toque sin re-escanear QR. */
+    private val _lastKnownPc = MutableStateFlow(
+        prefs.getString("last_pc_ip", null)?.takeIf { it.isNotBlank() }?.let { "$it:$remotePort" }
+    )
+    val lastKnownPc: StateFlow<String?> = _lastKnownPc.asStateFlow()
+
+    /** Reconecta en 1 toque al último PC guardado; si cambió de IP por DHCP, escanea la LAN. */
+    fun reconnectLastPc(onResult: (Boolean) -> Unit = {}) {
+        val savedIp = prefs.getString("last_pc_ip", null)?.takeIf { it.count { c -> c == '.' } == 3 }
+        if (savedIp.isNullOrBlank()) {
+            autoScan(
+                onFound = { ip -> connect(ip, silent = false, activateRemote = true, onResult = onResult) },
+                onNotFound = { onResult(false) }
+            )
+            return
+        }
+        connect(savedIp, silent = false, activateRemote = true) { ok ->
+            if (ok) {
+                onResult(true)
+            } else {
+                autoScan(
+                    onFound = { ip -> connect(ip, silent = false, activateRemote = true, onResult = onResult) },
+                    onNotFound = { onResult(false) }
+                )
+            }
+        }
+    }
+
     private val _remotePlayerState = MutableStateFlow(PlayerState())
     val remotePlayerState: StateFlow<PlayerState> = _remotePlayerState.asStateFlow()
 
@@ -215,6 +243,7 @@ class CypherConnectManager private constructor(private val context: Context) {
                         runCatching { MusicPlayerManager.activeInstance?.pause() }
                     }
                     prefs.edit().putString("last_pc_ip", ip).putInt("last_pc_port", remotePort).apply()
+                    _lastKnownPc.value = "$ip:$remotePort"
                     startPolling(ip)
                     // Suma las escuchas de los dos equipos para que el Wrapped sea el total.
                     syncListeningStats(ip)

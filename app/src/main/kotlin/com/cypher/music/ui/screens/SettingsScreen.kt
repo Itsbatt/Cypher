@@ -66,6 +66,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,7 +79,7 @@ import com.cypher.music.data.BackgroundTones
 import com.cypher.music.data.CardTones
 import com.cypher.music.data.HexColor
 import com.cypher.music.data.ThemePreferences
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -126,6 +128,7 @@ import com.cypher.music.ui.screens.settings.SettingsSectionHeader
 import com.cypher.music.ui.screens.settings.SettingsSubheader
 import com.cypher.music.ui.theme.ResolvedThemeColors
 import com.cypher.music.ui.utils.AppHaptics
+import com.cypher.music.ui.utils.LocalIsTv
 import com.cypher.music.data.LegalNoticeStore
 import com.cypher.music.ui.components.LegalNoticeDialog
 import com.cypher.music.utils.DiagnosticsLog
@@ -191,7 +194,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val lyricsSettingsManager = remember { LyricsSettingsManager(context) }
-    val lyricsSettings by lyricsSettingsManager.settings.collectAsState()
+    val lyricsSettings by lyricsSettingsManager.settings.collectAsStateWithLifecycle()
     // The recap only exists inside its end-of-year window; outside it there is no
     // entry here at all, so nothing can open an empty or off-season recap.
     val wrappedYear = WrappedAvailability.activeYear()
@@ -379,14 +382,20 @@ fun SettingsScreen(
 
     var activeCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     val listState = rememberLazyListState()
+    val isTv = LocalIsTv.current
+    val topFocusRequester = remember { FocusRequester() }
 
     BackHandler(enabled = activeCategory != null) {
         AppHaptics.actionClick(themePrefs.hapticsEnabled)
         activeCategory = null
     }
 
-    LaunchedEffect(activeCategory) {
+    LaunchedEffect(activeCategory, isTv) {
         listState.scrollToItem(0)
+        if (isTv) {
+            kotlinx.coroutines.delay(100L)
+            runCatching { topFocusRequester.requestFocus() }
+        }
     }
 
     LazyColumn(
@@ -405,14 +414,17 @@ fun SettingsScreen(
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = {
-                    if (activeCategory != null) {
-                        AppHaptics.actionClick(themePrefs.hapticsEnabled)
-                        activeCategory = null
-                    } else {
-                        onBack()
-                    }
-                }) {
+                IconButton(
+                    onClick = {
+                        if (activeCategory != null) {
+                            AppHaptics.actionClick(themePrefs.hapticsEnabled)
+                            activeCategory = null
+                        } else {
+                            onBack()
+                        }
+                    },
+                    modifier = Modifier.focusRequester(topFocusRequester)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.ArrowBackIosNew,
                         contentDescription = "Volver",
